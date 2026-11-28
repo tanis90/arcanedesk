@@ -62,7 +62,7 @@
 “根 Item”指本次发布里玩家直接选择、并由工具向下推导依赖的文档。五种常见根：
 
 1. **职业 `class`**：`system.identifier` 稳定；逐级 ItemGrant / ItemChoice / AbilityScoreImprovement / Subclass / ScaleValue 等 advancement 使用原生结构，`_id` 稳定；授予目标 UUID 能解析到本次合集文档或已显式声明的外部依赖。
-2. **子职业 `subclass`**：通过主职业的 Subclass advancement 或候选关系被引用；解锁等级、特性等级和法术解锁等级与主职业一致。一次可传主职业 + 多个子职业。
+2. **子职业 `subclass`**：通过主职业的 Subclass advancement 或候选关系被引用；解锁等级、特性等级和法术解锁等级与主职业一致。一次可传主职业 + 多个子职业。主职业来自系统包或其他用户包时，只发布子职业这一侧，详见 3.5。
 3. **种族/物种 `race`**：原生特性引用和 advancement 关系完整；语言、技能、工具等选择项提供完整候选与数量。
 4. **背景 `background`**：原生背景能力、熟练、特性、装备/财富数据完整；授予关系不要只写名称。
 5. **专长 `feat`**：玩家直接选择的专长应使用 `system.type.value: "feat"` 并正确填写 `system.type.subtype`；职业/种族/背景特性通常也是 `type: "feat"` 但使用 `class` / `race` 等类型值并经 advancement 授予。不要把职业特性误做成只能在列表自选的通用专长。
@@ -81,7 +81,7 @@
 ### 3.3 法术与法术列表
 
 - 法术要能被选择还要能被使用：原生活动、攻击/豁免、伤害、效果和持续时间字段必须合法。
-- 法术与职业的关联使用目标版本原生 `system.classes` 字段。需要声明职业法术列表时，使用 `flags.<moduleId>.spellClasses`（或该版本支持的 `spellLists`），值为职业 `system.identifier` 小写数组；不能只靠名称相似或 pack 名推断。
+- 法术与职业的关联使用目标版本原生 `system.classes` 字段。需要声明职业法术列表时，使用 `flags.<moduleId>.spellClasses`（或该版本支持的 `spellLists`），值为职业 `system.identifier` 小写数组；不能只靠名称相似或 pack 名推断。目标职业属于系统包或其他用户包时同样写它的 identifier，不需要把职业复制进本包。
 - 自定义施法职业还要给出目标规则版的原生施法数量进阶，不能只写 `system.spellcasting.progression`。2014 使用 `ScaleValue` 的 `configuration.identifier: "cantrips-known"` / `"spells-known"` 与 `configuration.scale`，例如一级已知法术 6 写成 `{"1":{"value":6}}`；需要数量随等级变化时逐档给出，漏写会让对应法术配额变成 0。
 - 按表准备法术使用特性上的 `flags.<moduleId>.preparedSpellTable`，候选、数量、过滤条件按接收端数据契约完整提供，不能只写布尔开关。
 - 自动化只使用接收端已支持的 flag 和运行时协议；共享 DND 自动化数据按其约定命名，导入时由前端归一，不要并列写多份旧 flag。
@@ -101,6 +101,17 @@
 - 装备组引用的物品必须随包提供或显式声明外部依赖。
 
 武器、护甲、工具文档存在，不等于角色能自动获得起始装备；两条链都要验收。
+
+### 3.5 跨来源组合（系统职业、其他用户包职业、自建职业）
+
+车卡器按 `system.classIdentifier` 匹配子职业，并按 `system.source.rules` 区分规则版本；主职业与子职业不要求来自同一个包。由此：
+
+- 新职业的 `system.identifier` 必须全局唯一，不要复用系统自有职业、其他作者或本包已有职业的标识；新子职业的 `system.identifier` 也避让已有子职业——候选合并时同名条目会互相遮挡。
+- 子职业的 `system.classIdentifier` 必须等于目标职业的 `system.identifier`（例如 `wizard`），`system.source.rules` 与目标职业一致；子职业及其特性的解锁等级与主职业的 Subclass advancement 对应。
+- 给系统职业或他人包职业加子职业时，只发布子职业、其特性与法术。主职业保持原来源：不复制进自己的包，不改他人职业文档，也不写入他人的 `moduleId`。
+- 目标职业所在的包必须在战役中已启用（内置来源或已选用户包），否则规划阶段会按外部依赖缺失拒绝，不会静默复制。
+- 自定义法术要并入该职业的法术列表，用 `flags.<moduleId>.spellClasses` 写目标职业 identifier；不要通过复制职业或修改对方法术表来实现。
+- 子职业、特性与法术都写上目标职业的规则版本（`system.source.rules`）。漏写时回读版本可能落到另一规则面，把带版本标记的法术过滤掉，导致正确发布被报成 `partial`；补字段后用同一 `moduleId` 再发布即可。
 
 ## 4. CoC：技能与职业
 
@@ -145,7 +156,7 @@ Compendium.alice-homebrew.spells.Item.xxxxxxxxxxxxxxxx
 
 ## 7. 更新、替换与兼容边界
 
-- 相同 `moduleId` 的再次发布用于更新同一用户包；不同 `moduleId` 会建立另一个来源。
+- 相同 `moduleId` 的再次发布用于更新同一用户包；不同 `moduleId` 会建立另一个来源。发布只写自己的 `moduleId`：不写他人模块、不复制他人职业绕过来源限制，也不以直接改 Actor 代替发布。
 - 工具按目标 pack 增量合并：本次同 `_id` 内容覆盖旧条目，未涉及的旧条目与旧 pack 保留；首版没有条目删除。
 - 更新包不会自动重写已经取用到世界的角色快照，也不会自动迁移旧来源 UUID。
 - 不承诺旧内测包或旧角色向新自定义包的自动兼容。
@@ -156,7 +167,9 @@ Compendium.alice-homebrew.spells.Item.xxxxxxxxxxxxxxxx
 ### 8.1 结构
 
 - [ ] 只有一个稳定 `moduleId`，同合集后续版本保持一致；
+- [ ] 只写自己的 `moduleId`，没有复制他人职业或改写他人包；
 - [ ] 根 Item 类型合法，`_id` 合法且无冲突；
+- [ ] 新职业 identifier 全局唯一；子职业的 `classIdentifier` 指向真实目标职业的 identifier，规则版本与目标职业一致；
 - [ ] pack 归属与文档类型、系统一致；
 - [ ] 不依赖脚本、宏或运行时入口；
 - [ ] 单条文档小于 8 MiB，素材总量在 32 MiB 内。
@@ -172,6 +185,7 @@ Compendium.alice-homebrew.spells.Item.xxxxxxxxxxxxxxxx
 
 - [ ] 另一 DM 在干净用户库导入成功；
 - [ ] 玩家无需导入即可看到并选择种族、职业、子职业和背景；
+- [ ] 给系统职业或他人包职业加的子职业，能在该职业下被选中，且没有复制主职业到本包；
 - [ ] 专长列表与专长授予都正确，不只验证职业特性；
 - [ ] 法术候选、详情、职业限制和升级新增法术正确；
 - [ ] 起始装备、装备组选择、数量和财富正确；
