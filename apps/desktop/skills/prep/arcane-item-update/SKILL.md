@@ -74,3 +74,4 @@ foundry_image({
 2. 再读 `arcane-builder-source-attach`，用它的 `map_builder_source_attach` 发布为用户合集并给当前战役选包；涉及大厅页面时先读 `arcane-mt-lobby`。
 3. 不要自己上传 ZIP、拼 `module.json`、改 `user-*` 包名、写 revision 或调用裸 HTTP；也不要把“世界 Item 已创建”当成“玩家车卡器已可用”。
 4. 发布回执的 `completed/partial/indeterminate/rejected` 按该 skill 对账；条目/素材失败或回读失败不能报成完成。
+5. 给已有职业（系统或其他用户包）加子职业时，只创作子职业、特性与法术并让 `system.classIdentifier` 指向目标职业，不复制那门职业；发布与回读细节见 `arcane-builder-source-attach`。

@@ -27,6 +27,29 @@ CoC：`skill` 与 `occupation`，以及它们引用的技能与装备。
 
 首版不承诺：商店目录、可执行脚本/宏/runtimeHost、条目删除、真实玩家建卡或升级自动化验收。世界 Item 创建成功不等于玩家可用。
 
+## 跨来源组合：系统职业、其他用户包职业、自建职业
+
+车卡器按 `system.classIdentifier` 匹配子职业、按 `system.source.rules` 区分规则版本，不要求主职业和子职业来自同一个包：
+
+- **自建全新职业**：`system.identifier` 必须唯一，不要复用系统、其他作者或本包已有职业的标识；它的子职业用同一 `system.classIdentifier`。全新子职业也用未被占用的 identifier，避免同名条目互相遮挡。
+- **给系统职业加子职业**：只创建子职业及其特性、法术。`classIdentifier` 填目标职业的 `system.identifier`（例如 `wizard`），`source.rules` 与目标职业一致。
+- **给其他用户包职业加子职业**：同样只创建子职业，`classIdentifier` 指向那门职业的标识。不复制那门职业进自己的包，不改对方的职业文档，不写对方的模块。
+
+主职业无论来自系统包还是他人的包，都不放进 `sourceUuids`；工具把它当外部依赖，目标职业所在的来源需要在战役里已启用（内置来源开着，或那门职业所在的用户包已选包）。
+
+发布并选包后，任意来源的匹配职业都能在车卡器里选到这门子职业。自定义法术要进入该职业的法术列表，用 `flags.<moduleId>.spellClasses` 写目标职业的 identifier。
+
+子职业、它的特性和法术都要写上目标职业的规则版本（`system.source.rules`，例如 `"2024"`）。漏写时回读可能把正确发布的 2024 内容误报成 `partial`（法术列表检查没通过）：先补字段，再用同一 `moduleId` 发布一次即可，不要另建包。
+
+自己发布的内容只写进自己的 `moduleId`（缺省 `homebrew-<campaignId>`）。不要写他人的模块（第三方内容包、汉化包等），也不要为绕过来源限制去复制职业、改包名或把内容直接写进 Actor。
+
+```js
+map_builder_source_attach({
+  sourceUuids: ["Item.<子职业id>", "Item.<法术id>"],
+  title: "星轨学派",
+})
+```
+
 ## 调用方式
 
 ```js
@@ -72,6 +95,7 @@ dry run 中 `issues.errors` 必须为空才继续；`issues.warnings` 要如实�
 - 工具回原 play 后会先用 typed `worldInfo` 确认同一战役的 `game.ready`，再执行回读；未就绪时结果是 `partial`，不会把大厅或登录页当 ready play。
 - 工具回读覆盖：用户包注册、根 UUID 解析、identity 候选（class/subclass/race/background 按 `_id + pack` 进入 `listChoices`）、可选择专长候选、法术选项与职业法术过滤（按 dump 中全部 spell 文档和 `spellClasses`）、内部引用闭包；读面失败会明确标 `readback: failed`。不覆盖真实玩家建卡、升级、战斗或刷新持久化。
 - 世界里看得到 Item、合集导入成功、统一写入门放行，都不是“玩家已能选择并使用”。
+- 回读只证明本次发布的内容进入了候选与法术检查；给系统或他人包职业加的子职业是否在该职业下真实可选，属于车卡器的跨来源匹配结果，需要真实玩家验收，不由本回执证明。
 - 最终报告写清实际发布的 moduleId/version、pack、根 UUID、未覆盖项和失败项，不把 `partial` 写成完成。
 - 发布后要验证玩家侧时，另走真实账号验收；没有执行就明确写“未执行”。
 
