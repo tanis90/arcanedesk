@@ -76,6 +76,7 @@ const REQUIRED_MARKERS = new Map([
     "arcane-journal-update",
     "arcane-builder-source-attach",
     "map_builder_source_attach",
+    "不复制那门职业",
   ]],
   ["skills/prep/arcane-builder-source-attach/SKILL.md", [
     "map_builder_source_attach",
@@ -174,6 +175,42 @@ for (const [file, markers] of REQUIRED_MARKERS) {
     const content = readFileSync(path.join(appRoot, file), "utf8");
     const missing = markers.filter(marker => !content.includes(marker));
     assert.deepEqual(missing, [], `${file} is missing required markers: ${missing.join(", ")}`);
+  });
+}
+
+// 跨来源职业/子职业组合：Map 按 classIdentifier + rules 匹配，Desk 只发子职业这一侧。
+// 以下措辞是运行时教义，删改即失去"不复制职业、不写他人模块"的护栏。
+const CROSS_SOURCE_RULES = new Map([
+  ["skills/prep/arcane-builder-source-attach/SKILL.md", [
+    "跨来源组合：系统职业、其他用户包职业、自建职业",
+    "`system.identifier` 必须唯一",
+    "它的子职业用同一 `system.classIdentifier`",
+    "给系统职业加子职业",
+    "给其他用户包职业加子职业",
+    "只创建子职业",
+    "不复制那门职业进自己的包",
+    "不写对方的模块",
+    "都不放进 `sourceUuids`",
+    "不要写他人的模块",
+    "把内容直接写进 Actor",
+    "`flags.<moduleId>.spellClasses`",
+  ]],
+  ["skills/prep/arcane-builder-source-attach/references/userpack-data-spec.md", [
+    "### 3.5 跨来源组合（系统职业、其他用户包职业、自建职业）",
+    "`system.identifier` 必须全局唯一",
+    "`system.classIdentifier` 必须等于目标职业的 `system.identifier`",
+    "不复制进自己的包，不改他人职业文档，也不写入他人的 `moduleId`",
+    "发布只写自己的 `moduleId`",
+    "不复制他人职业绕过来源限制",
+    "不以直接改 Actor 代替发布",
+  ]],
+]);
+
+for (const [file, markers] of CROSS_SOURCE_RULES) {
+  test(`${file} keeps cross-source composition rules`, () => {
+    const content = readFileSync(path.join(appRoot, file), "utf8");
+    const missing = markers.filter(marker => !content.includes(marker));
+    assert.deepEqual(missing, [], `${file} is missing cross-source markers: ${missing.join(", ")}`);
   });
 }
 

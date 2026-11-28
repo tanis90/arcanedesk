@@ -593,3 +593,12 @@
 - 四态严格区分：任何 entryFailures/assetFailures、选包未完成或回读失败都只能 `partial`；导航/超时/job 未知为 `indeterminate`；写入前失败为 `rejected`。partial/indeterminate 带 jobId 或 operationRef，引导 `map_lobby_import_job` 与选包对账，禁止自动重放；revision 漂移只重读选包，不重跑导入。
 - 回读是 play 页固定只读脚本：`__MT_REGISTER_USER_PACKS__`、`game.packs`、`fromUuid`、身份 identifier 与法术 `spellClasses` 标注；模型输出不含 dump、文档全文或 base64。真实玩家建卡/升级/战斗不冒充验收。
 - 数据规范以 `references/userpack-data-spec.md` 随 skill 自包含分发，覆盖五种 advancement 根 Item、法术列表、装备组与 CoC 技能/职业；不运行时依赖 Map 仓文档。大厅新增 action 不进入旧部署的 preflight required 集，避免新工具阻断既有大厅工具。
+
+### 跨来源职业与子职业组合（2026-11-28，r61）
+
+- Map 前端允许系统职业、用户包职业与不同 homebrew 包中的子职业按 `classIdentifier + rules` 组合。Desk 侧不新增工具、不改 `map_builder_source_attach` 的输入输出形状：不暴露 classUuid/packId/rules 等模型技术参数，父职业不进 `sourceUuids`，由工具当外部依赖处理。
+- 内容规则进 skill：全新职业用唯一 `system.identifier`，其子职业用同一 `system.classIdentifier`；给系统/他人包职业加子职业时只发布子职业、特性与法术，不复制主职业、不改他人职业文档、不写他人模块，也不以直接写 Actor 代替发布。发布目标恒为调用者自己的 `homebrew-<campaignId>`。
+- 回读口径不变：身份候选只看本次发布的根按 `_id + pack` 是否进入 `listChoices`，不要求父职业在本包；法术按 `classIdentifier + 本包 packId` 检查，外部职业标识不会被误拒；引用闭包只拒绝本包未解析引用与残留世界 UUID。四态与“不得伪装 completed”的边界原样保留。
+- 规则版本属于作者数据：跨来源内容要在子职业、特性与法术上写目标职业的 `system.source.rules`。漏写时回读可能落到另一规则面，把正确发布误报成 `partial`；处理方式是补字段后用同一 moduleId 重发，不新增参数、不另建包。
+- 判断依据：现有 `src/main/builder-source.js` 的规划归一、身份期望、法术检查与状态机对跨包关联没有硬编码包约束，因此本轮只补 skill、路由、文档与聚焦测试（静态锁跨包指引、唯一 identifier、禁止改他人包/复制职业绕行、schema 未新增字段），不"为改而改"。
+- skill bundle revision 单调递增到 r61。

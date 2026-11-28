@@ -259,6 +259,7 @@ pack 名采用稳定语义名，例如 `classes/subclasses/races/backgrounds/fea
 - 默认一次 `map_builder_source_attach`；拿不准发布影响时先 `dryRun:true`，由 LLM 自己判断是否继续。
 - 不把世界 Item 创建成功当成玩家可用；必须检查工具回执中的选包与 verification。
 - `partial/indeterminate` 先对账，不盲目重放；真实玩家验收另行报告。
+- 明确跨来源组合：新职业用唯一 `system.identifier`、其子职业用同一 `system.classIdentifier`；给系统职业或其他用户包职业加子职业时只发布子职业一侧，不复制主职业、不写他人模块。
 
 同步更新 `arcane-item-update` 的路由和 skill bundle revision，遵守 skill 自包含约束。
 
@@ -276,6 +277,7 @@ pack 名采用稳定语义名，例如 `classes/subclasses/races/backgrounds/fea
 
 - 参数校验、工具激活、dryRun 零写入。
 - play→lobby→play 状态机、job 等待、选包 revision、回读和四态。
+- 跨来源子职业：父职业在系统包/他人包时，回读不要求父职业在本包，schema 不新增 class/pack 参数。
 - partial/indeterminate 不重放；条目/素材失败不伪装 completed。
 - 更新合并、skill 自包含、bundle revision、全仓 verify。
 
@@ -307,3 +309,35 @@ pack 名采用稳定语义名，例如 `classes/subclasses/races/backgrounds/fea
 - Map coder：实现 play planner、prepared-dump 大厅导入、Map 测试、runtime seams/发布清单/PROGRESS。
 - Desk coder：实现模型工具、状态机、skill、Desk 测试与文档同步。
 - 主 Agent：复核方案与 diff，跑集成测试，处理跨仓契约，执行真实 LLM/玩家验收与清理。
+
+## 13. 跨来源职业/子职业组合（2026-11-28）
+
+Map 前端按 `system.classIdentifier` 与 `system.source.rules` 匹配子职业，匹配不限于同一个包：系统职业、本战役自定义用户包里的职业、不同 homebrew 包里的职业都可以承载自建子职业。Desk 侧只做适配与指引，契约与工具面不变。
+
+### 13.1 契约不变
+
+- 仍只有 `map_builder_source_attach` 一个工具，输入 `{sourceUuids[1..20], moduleId?, title?, version?, dryRun?}` 保持原样：不新增 `classUuid`、`classIdentifier`、`packId`、`rules`、`ownerPid` 等模型技术参数，也不新增计划/应用分离的入口。
+- 根节点仍是当前世界的 `Item.<id>`；主职业无论来自系统包还是他人包都不进 `sourceUuids`，由工具当外部依赖处理。
+- 发布只写调用者自己的 `homebrew-<campaignId>`（或显式给出的自有 `moduleId`）：不复制主职业、不改写他人职业文档、不写他人模块，也不把直接写 Actor 当作发布替代。
+
+### 13.2 回读与状态判定复核（结论：现有实现已通用，不改工具代码）
+
+- **身份候选**：只要求本次发布的根按 `_id + pack` 出现在 `listChoices` 对应 bucket（class/subclass/race/background）。父职业在本包、系统包或他人包都不参与判定，因此不阻挡跨包关联。
+- **法术列表**：`classChecks` 以 `classIdentifier + 本包 packId` 调 `classSpellFilter`；Map 用户包路径按法术自身 `system.classes` 与 `flags` 解析标识，系统/他人包职业的 identifier 不会被误拒。
+- **引用闭包**：只拒绝本模块内部未解析引用与残留世界 UUID；父职业、系统法术表等外部 Compendium 引用原样保留。
+- **规则版本**：`rulesVersion` 依次取 plan 的明确字段与根 Item 的 `system.source.rules`，缺省 2014。跨来源内容必须在自建子职业、特性与法术上写目标职业的规则版本，否则带版本标记的法术会被另一规则面过滤，把正确发布误报成 `partial`。这是作者数据要求，不新增工具参数。
+- **选包**：仍只增量 add 本次发布的必需 pack，保留父职业所在包与其他既有选择；revision 漂移只重读选包，不重跑导入。
+- 四态与回读诚实边界不变：父职业解析、跨包候选合并属于 Map 前端；目标职业所在来源未启用时按规划错误拒绝，Desk 照实转述，不伪装成发布成功。回执只证明本次内容进入候选与法术检查，不证明玩家在目标职业下真实可选；那部分仍需真实玩家验收。
+
+### 13.3 内容规则
+
+- 全新职业的 `system.identifier` 必须唯一；它的子职业用同一 `system.classIdentifier`。
+- 全新子职业的 identifier 也避让已有子职业，避免候选合并时同名互相遮挡。
+- 给系统/他人包职业加子职业时只创建子职业及其特性、法术，`classIdentifier` 指向目标职业 identifier，`source.rules` 与目标职业一致。
+- 自定义法术用 `flags.<moduleId>.spellClasses` 声明目标职业 identifier（可以是系统或他人包职业）。
+
+### 13.4 Desk 改动范围
+
+- 不改 `src/main/builder-source.js`、`mt-lobby-client.js` 的 schema、状态机或回读脚本。
+- 更新 `arcane-builder-source-attach` 的 SKILL.md 与 `references/userpack-data-spec.md`、`arcane-item-update` 路由、本文档与 `skill-design-contract.md` 决策记录；skill bundle revision 单调递增到 r61。
+- 聚焦测试静态锁定跨包指引、唯一 identifier、禁止改他人包/复制职业绕行与 schema 未新增字段；另补一条行为测试证明子职业根在父职业位于外部包时回读仍通过。
