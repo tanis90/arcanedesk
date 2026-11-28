@@ -99,6 +99,88 @@ function makeFeatPlan(moduleId = MODULE_ID) {
   };
 }
 
+const ROOT_SUBCLASS = "Item.cccccccccccccccc";
+const SUBCLASS_UUID = "Compendium.user-alice-homebrew.subclasses.Item.cccccccccccccccc";
+const SUBCLASS_SPELL_UUID = "Compendium.user-alice-homebrew.spells.Item.ffffffffffffffff";
+
+// 跨来源：只发布子职业这一侧，主职业（wizard）住在系统包，不在本模块 dump 里。
+function makeCrossSourceDump(moduleId = MODULE_ID) {
+  return {
+    moduleId,
+    moduleJson: { id: moduleId, title: "Alice 跨来源合集", version: "1.0.0" },
+    title: "Alice 跨来源合集",
+    version: "1.0.0",
+    packs: [
+      {
+        name: "subclasses",
+        label: "自建子职业",
+        type: "Item",
+        system: "dnd5e",
+        entries: [{
+          _id: "cccccccccccccccc",
+          name: "星轨学派",
+          type: "subclass",
+          system: {
+            identifier: "star-track",
+            classIdentifier: "wizard",
+            source: { rules: "2024" },
+            advancement: [{
+              type: "ItemGrant",
+              configuration: { items: [`Compendium.${moduleId}.classfeatures.Item.dddddddddddddddd`] },
+            }],
+          },
+        }],
+      },
+      {
+        name: "classfeatures",
+        label: "子职业特性",
+        type: "Item",
+        system: "dnd5e",
+        entries: [{
+          _id: "dddddddddddddddd",
+          name: "星轨共鸣",
+          type: "feat",
+          system: { type: { value: "class" }, identifier: "star-resonance", source: { rules: "2024" } },
+        }],
+      },
+      {
+        name: "spells",
+        label: "自建法术",
+        type: "Item",
+        system: "dnd5e",
+        entries: [{
+          _id: "ffffffffffffffff",
+          name: "星辉矢",
+          type: "spell",
+          system: { level: 1, source: { rules: "2024" } },
+          flags: { [moduleId]: { spellClasses: ["wizard"] } },
+        }],
+      },
+    ],
+    assets: [],
+    rawAssetBytes: 0,
+    entryCount: 3,
+    outwardEntryCount: 3,
+  };
+}
+
+function makeCrossSourcePlan(moduleId = MODULE_ID) {
+  return {
+    digest: "cross-source-digest",
+    rootCount: 1,
+    dependencyCount: 2,
+    exposure: { subclasses: 1, spells: 1 },
+    packs: [
+      { packId: "subclasses", operation: "create", entries: 1 },
+      { packId: "classfeatures", operation: "create", entries: 1 },
+      { packId: "spells", operation: "create", entries: 1 },
+    ],
+    assets: { reuse: 0, upload: 0, bytes: 0 },
+    coverage: makePlan(moduleId).coverage,
+    issues: { errors: [], warnings: [] },
+  };
+}
+
 function makePlan(moduleId = MODULE_ID) {
   return {
     digest: "digest-1",
@@ -311,6 +393,74 @@ function harness(t, {
 }
 
 const ARGS = { sourceUuids: [ROOT_CLASS, ROOT_SPELL], moduleId: MODULE_ID, title: "灰烬秘法" };
+
+test("the builder source schema stays unchanged and rejects model-level pack/class plumbing", () => {
+  const tools = new Map(createBuilderSourceTools({ profile: { mode: "prep" } }).map(tool => [tool.name, tool]));
+  const schema = tools.get("map_builder_source_attach").parameters;
+  assert.deepEqual(Object.keys(schema.properties).sort(), ["dryRun", "moduleId", "sourceUuids", "title", "version"]);
+  assert.equal(schema.additionalProperties, false);
+  const rejected = [
+    { classUuid: "Compendium.dnd5e.classes.Item.aaaaaaaaaaaaaaaa" },
+    { classUuids: ["Compendium.dnd5e.classes.Item.aaaaaaaaaaaaaaaa"] },
+    { classIdentifier: "wizard" },
+    { packId: "user-alice-homebrew.subclasses" },
+    { packIds: ["user-alice-homebrew.subclasses"] },
+    { rules: "2024" },
+    { ownerPid: "pid-1" },
+  ];
+  for (const extra of rejected) {
+    assert.equal(Value.Check(schema, { sourceUuids: [ROOT_SUBCLASS], ...extra }), false, JSON.stringify(extra));
+  }
+});
+
+test("a subclass published for a system class reads back without the parent class in the module", async t => {
+  const dump = makeCrossSourceDump();
+  const plan = makeCrossSourcePlan();
+  const h = harness(t, { dump, plan });
+  const result = await h.tool.execute("cross-source-subclass", {
+    sourceUuids: [ROOT_SUBCLASS],
+    moduleId: MODULE_ID,
+    title: "星轨学派",
+  });
+  assert.equal(result.details.status, "completed", JSON.stringify(result.details));
+  assert.deepEqual(result.details.published.uuidMap, [{ sourceUuid: ROOT_SUBCLASS, uuid: SUBCLASS_UUID }]);
+  assert.equal(result.details.verification.identityCandidates, "passed");
+  assert.equal(result.details.verification.featCandidates, "not-applicable");
+  assert.equal(result.details.verification.spellLists, "passed");
+  assert.equal(result.details.verification.dependencyResolution, "passed");
+  assert.equal(result.details.navigation.returnedToPlay, true);
+
+  const planCall = h.runtimeCalls.find(call => call.action === "builderSourcePlan");
+  assert.deepEqual(planCall.args.sourceUuids, [ROOT_SUBCLASS]);
+  for (const key of ["classUuid", "classUuids", "classIdentifier", "packId", "rules", "packIds"]) {
+    assert.equal(planCall.args[key], undefined, `${key} must never be sent to the planner`);
+  }
+
+  const pageEval = h.runtimeCalls.find(call => call.action === "pageEval");
+  const expectations = parseExpectations(pageEval.args.code);
+  assert.equal(expectations.rulesVersion, "2024");
+  assert.deepEqual(expectations.identity, [{
+    sourceUuid: ROOT_SUBCLASS,
+    uuid: SUBCLASS_UUID,
+    id: "cccccccccccccccc",
+    packId: "user-alice-homebrew.subclasses",
+    type: "subclass",
+    bucket: "subclasses",
+  }], "identity is checked on the published subclass, not on the parent class");
+  assert.deepEqual(expectations.feats, []);
+  assert.deepEqual(expectations.classChecks, [{
+    id: "ffffffffffffffff",
+    packId: "user-alice-homebrew.spells",
+    uuid: SUBCLASS_SPELL_UUID,
+    classIdentifier: "wizard",
+  }], "spells are checked by the target class identifier across sources");
+  assert.equal(pageEval.args.code.includes("dnd5e.classes"), false, "the parent class is never required from a built-in pack");
+  assert.deepEqual(h.page.state.campaignPacksUpdateCalls.map(call => call.add.join(",")), [
+    "user-alice-homebrew.subclasses,user-alice-homebrew.classfeatures,user-alice-homebrew.spells",
+  ]);
+  const payload = JSON.stringify(result);
+  assert.equal(payload.includes('"dump"'), false);
+});
 
 test("the tool pool exposes only the builder source tool with a strict schema", () => {
   const tools = new Map(createBuilderSourceTools({ profile: { mode: "prep" } }).map(tool => [tool.name, tool]));
