@@ -54,7 +54,7 @@ const REQUIRED_MARKERS = new Map([
     "用户明确授权",
   ]],
   ["skills/prep/arcane-actor-update/SKILL.md", [
-    "arcane-dnd5e-2014-automation",
+    "不拿另一版顶替",
     "arcane-assets",
     "foundry_module_prepare",
     "map_api_search({ prefix: \"game.actors\" })",
@@ -113,6 +113,16 @@ const REQUIRED_MARKERS = new Map([
     "page.update({ \"text.content\": updatedHtml })",
     "不等于已经在玩家屏幕弹窗展示",
     "foundry_image",
+  ]],
+  ["skills/prep/arcane-file-reader/SKILL.md", [
+    "mineru-open-api",
+    "cdn-mineru.openxlab.org.cn",
+    "大胆调用",
+    ".docx",
+    ".xlsx",
+    "那一次提问",
+    "arcane-module-reader",
+    "arcane-actor-update",
   ]],
   ["skills/prep/arcane-mt-lobby/SKILL.md", [
     "大厅写入前必读",

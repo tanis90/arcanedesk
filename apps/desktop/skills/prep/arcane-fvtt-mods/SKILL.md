@@ -41,8 +41,8 @@ macOS Bash 调用形态：
 
 - 目标是奥法地图大厅而不是本地 Foundry Data 目录时：世界包上传转 `arcane-world-import`，个人内容包与战役选包转 `arcane-mt-packs`；不要走本 skill 的安装、启用或本地 Data 流程，也不要在 `lobby.html` 或 `/auth/**` 调用 `world_status` 或 `map_page_eval`。
 - 用户只说 mod 名字（或“帮我装 XX mod”）且没给 URL：走发现流一跳——
-  `web_search` 确认是哪个 mod → 原生工具 `foundry_module_prepare`（备团模式可用）→
-  按返回状态取货安装（见下节「镜像发现流」）。工具不在（旧版本/战斗模式）时回退到
+  `web_search` 可用时先确认是哪个 mod → 原生工具 `foundry_module_prepare`（备团模式可用）→
+  按返回状态出计划、过计划确认门后安装（见下节「镜像发现流」）。工具不在（旧版本/战斗模式）时回退到
   `mirror-catalog` + `inspect`/`stage` 的 CLI 路径。
 - 用户给的是仓库链接（GitHub / GitLab / 作者发布页）而不是 `module.json` 地址：不要自己
   拼 manifest URL，也不要从链接里猜 `module_id`；把整条 URL 原样作为 `query` 调
@@ -70,23 +70,41 @@ macOS Bash 调用形态：
 `catalog` 只对本机【已安装】mod 与镜像对账，枚举不出未安装的镜像 mod。`catalog` / `inspect` / `world-*`
 等默认要求 Data 目录已存在；目录不存在时的硬报错是防错误路径的刻意设计，先核对路径，不要绕过。例外只有两类只读场景可以传
 `--allow-missing-data-dir`（输出带 `dataDirExists` 标记）：`arcane-fvtt-setup` 全新安装流程在计划确认前的检查，以及纯发现场景——
-用户尚未安装 FVTT、Data 目录可能还不存在，只想先看看有什么可下载（如先跑一次 `world-catalog`）。stage/commit 不接受该旗标，永远严格。下载前说明来源、
-目标与已知体积；写入 `<数据目录>/Data/modules`、`<数据目录>/Data/systems` 或
-`<数据目录>/Data/worlds`、停服或重启前展示计划。计划是告知，不是反复追问：用户明确要求
-安装/升级，或在更新表后说“升级”、“全部升级”或点名选择的包，即视为对表中准确版本、体积、
-备份与一次停服重启计划的授权；不要针对相同计划重复追问。只有 mirror 未收录的包需要额外
-一次风险提示（见「共同边界」）。
+用户尚未安装 FVTT、Data 目录可能还不存在，只想先看看有什么可下载（如先跑一次 `world-catalog`）。stage/commit 不接受该旗标，永远严格。
+
+**计划是确认门，不是告知。** 下载载荷、写入 `<数据目录>/Data/modules`、
+`<数据目录>/Data/systems` 或 `<数据目录>/Data/worlds`、停服或重启之前，先把计划摆出来：
+装什么、准确版本与体积、SHA256（索引有就列出，没有写明"下载后计算"）、备份位置、Data
+目标完整路径（不存在标"将新建"）、要不要停服重启、会不会自动启用——等用户一句
+"可以/继续"再动手。用户说"帮我装 XX mod"表达的是意图，不代替对这份具体计划的确认。
+更新表已经展示准确版本与体积时，用户看后说"升级"、"全部升级"或点名某个包，就是对那份
+计划的确认，不再追问；计划里的版本、体积或路径变了，重新展示并等用户放行。同一份计划
+确认一次即可。只有 mirror 未收录的包另需一次大白话风险提示（见「共同边界」），把它并进
+同一次计划确认里问完。经 `arcane-fvtt-setup` 全新安装流程装 Demo 时，Demo 并入 setup 的
+那一次安装计划确认，不另起确认门。
+
+## 用户交互预算
+
+- **恒定 1 点：计划确认门**。每份安装/升级/重置计划一次，摆什么、何时摆见「路由」末段。
+- **条件点，按需出现**：mod 名字有歧义时问一句"是哪一个"；mirror 未收录的包附一次
+  大白话风险提示（与计划确认合成一次）；ArcaneSpark 未配置时引导用户去设置页配置。
+- 来源、版本、下载源、停服重启与自动启用都写进计划一并告知，不单独提问；只读的目录查询
+  与检查不占交互点。
 
 ## 镜像发现流（点名 mod 的一跳路径）
 
 用户只说想装哪个 mod（中文名、英文名或 id）时，不要先让用户去找 URL：
 
-1. `web_search` 查出它是什么（作者、Foundry 包页/仓库），确认分发的模块 id 或标题。
+1. 联网搜索可用时，用 `web_search` 查出它是什么（作者、Foundry 包页/仓库），确认分发的
+   模块 id 或标题；搜索没配置或调用失败时不卡在这一步，直接用用户给的名字进第 2 步，
+   由返回状态（`candidates` 会列出候选）来消歧。
 2. 调原生工具 `foundry_module_prepare`（参数 `query`，需要时再加精确 `version`）。它走
    Arcane 镜像、毫秒级返回，不做任何下载或安装。
 3. 按返回状态走：
-   - `ready`：拿到 `download_url`（预签名短时效）、`sha256`、`size`，直接进入安装。
-   - `preparing`：镜像正在回源。一条命令装完：
+   - `ready`：拿到 `download_url`（预签名短时效）、`sha256`、`size`。连同模块 id、版本和
+     Data 目标整理成计划，过计划确认门后再安装。
+   - `preparing`：镜像正在回源。计划里写明"需要等镜像回源，最多约 120 秒"，确认门通过后
+     一条命令装完：
      `mod-manager mirror-install --poll-url <poll_url> --data-dir <数据目录> --wait 120`
      （内部按 `retry_after` 轮询、下载、sha256/体积比对，再复用本地包校验直接安装；
      `--wait` 默认 120 秒，超时或镜像 5xx/408/429 时退出码 2 = “仍可重试，稍后重试即秒取”，
@@ -166,9 +184,10 @@ foundry_module_prepare(query: "https://gitlab.com/riccisi/foundryvtt-dice-so-nic
   SHA256 与实际体积写入最终报告，它只是本次下载指纹，不能描述成发布方签名或官方哈希，也
   不再向用户二次确认；随后 `commit` 必须传相同的 `--accept-sha256`。
 - `inspect` / `stage` 因网络层失败（连接超时、reset、TLS 中断）且目标 host 是 github.com 或
-  *.githubusercontent.com 时，先用 web_search 搜「GitHub 加速前缀 / github proxy mirror」，挑一个
-  当前搜到可用的加速服务（更迭快，不要凭记忆写死任何前缀），给 `inspect` / `stage` 加
-  `--github-mirror-prefix <前缀>` 重试。前缀只改抓取通道，expected-* 字段仍按原始 URL 取值，
+  *.githubusercontent.com 时，联网搜索可用就用 web_search 搜「GitHub 加速前缀 / github proxy
+  mirror」，挑一个当前搜到可用的加速服务（更迭快，不要凭记忆写死任何前缀），给 `inspect` /
+  `stage` 加 `--github-mirror-prefix <前缀>` 重试。搜索没配置或失败时不要自己编前缀：如实说明
+  GitHub 直连失败，请用户提供一个加速前缀，或稍后再试。前缀只改抓取通道，expected-* 字段仍按原始 URL 取值，
   镜像索引哈希校验口径不变；镜像已收录的包走国内 OSS 直连，永远用不到加速前缀；非索引包的
   一次风险提示照常。
 - 已安装同 id module 不得静默覆盖。`commit` 会把旧目录移到

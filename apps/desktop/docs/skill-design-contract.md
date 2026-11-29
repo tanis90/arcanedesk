@@ -602,3 +602,25 @@
 - 规则版本属于作者数据：跨来源内容要在子职业、特性与法术上写目标职业的 `system.source.rules`。漏写时回读可能落到另一规则面，把正确发布误报成 `partial`；处理方式是补字段后用同一 moduleId 重发，不新增参数、不另建包。
 - 判断依据：现有 `src/main/builder-source.js` 的规划归一、身份期望、法术检查与状态机对跨包关联没有硬编码包约束，因此本轮只补 skill、路由、文档与聚焦测试（静态锁跨包指引、唯一 identifier、禁止改他人包/复制职业绕行、schema 未新增字段），不"为改而改"。
 - skill bundle revision 单调递增到 r61。
+
+### arcane-fvtt-mods 计划确认门与发现流搜索降级（2026-11-29，r62）
+
+- 单个 mod 的安装/升级恢复计划确认门：下载载荷、写入 Data、停服重启之前先摆出计划（装什么、准确版本与体积、SHA256 有无、备份位置、Data 目标完整路径、停服重启与自动启用），用户一句"可以/继续"放行；更新表已展示准确版本与体积、用户看后说"升级/全部升级"或点名某个包，即为对该计划的确认，不重复追问。理由：主文件与 install.md 写成"告知、不等待批准"，与 updates.md / local-module.md / demo-world.md 的既有确认门以及第 4 节不一致。
+- 修订 2026-10-22 的发现流：第一步 web_search 改为"可用时才做"。搜索未配置或调用失败时，直接用用户给的名字或 URL 调 `foundry_module_prepare`，由 `candidates` 消歧；GitHub 加速前缀同理，搜不到就如实报告并停在该步，不凭记忆写前缀。理由：联网搜索是可选能力（系统提示写明"已配置时可用"），不应成为装 mod 的硬前置。
+- 镜像未收录包的一次大白话风险提示与计划确认合成一次问完，"只提示一次"的既有纪律不变。经 `arcane-fvtt-setup` 全新安装流程装 Demo 时，Demo 仍并入 setup 的那一次安装计划确认。
+- skill bundle revision 单调递增到 r62。
+
+### 条目来源取消预设路径（2026-11-29，r63）
+
+- 修订 2026-09-01 与 2026-09-26 的来源优先级：skill 不再规定"默认从 arcane-dnd5e-2014-automation 拿，拿不到才回退 dnd5e.*"，相关的按类别选包清单一并删除。条目来源统一先按 `arcane-content-catalog` 的分工用 browse/search 定位，browse 带上目标角色或模组的规则版本；"模块包优先"由 browse 去重内置，不再写成手工路径的指示。理由：该优先级定于发现工具出现之前，本意是"不凭记忆手写条目"，不是版本选择；browse 已覆盖同一需求且认规则版本。
+- 保留原意"条目数据一律从 compendium 文档拷贝，不凭记忆手写"。目标规则版本里没有的条目如实报告或记进偏差清单，不换版本顶替（修订 dnd5e-pitfalls.md 原来的"miss 后换 rules 重试"）。
+- arcane-world-create 的交互预算写明恒定 1 点：规则选择；登录与创建审批沿用 App 既有流程，不计入预算。
+- skill bundle revision 单调递增到 r63。
+
+### 文件读取独立成 skill：arcane-file-reader（2026-11-29，r64）
+
+- 新增 `arcane-file-reader`，作为所有非纯文本文档的解析入口：PDF、Word（.docx）、Excel（.xlsx/.xls，含角色卡）一律优先用 MinerU（`mineru-open-api`）解析成 Markdown。skill 写明它现已支持这些格式、直接调用，不许退回手工解析（解压 xlsx、Excel COM、另存 CSV）。理由：MinerU 的准备、上传同意、Token 与排障原先只写在 `arcane-module-reader` 里，Excel 角色卡这类文档没有任何解析指引。
+- 「那一次提问」（上传同意）与 MinerU 的安装、Token 持久化、排障原样迁入新 skill，预算恒定 1 次；`arcane-module-reader` 只保留分章建库，自己的预算恒定 1 次（图解提议），读模组 PDF 时合计仍是 2 次，规则不变。
+- 解析后的去向写在路由表里：模组 PDF 转 `arcane-module-reader`，角色卡转 `arcane-actor-update`，其余直接阅读回答。纯文本与图片直接 `read`，不过 MinerU。
+- 系统提示（cn 与 intl）各加一条路由：读 PDF、Word、Excel 先读 `arcane-file-reader`。
+- skill bundle revision 单调递增到 r64。
