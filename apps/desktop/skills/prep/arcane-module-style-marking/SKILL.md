@@ -15,7 +15,7 @@ MinerU（mineru-open-api）的 md 输出**不含字体颜色、斜体、底色**
 
 - 模组已按 arcane-module-reader 拆成章节库（`章节/*.md` + `_原始解析/`）。
 - 样式类别有限且样式语义明确（比如「蓝色斜体=朗读」「绿底=DM 设计建议」）。用户没说清时，从人工确认清单反推，不为猜不清的样式动工。
-- **版面 JSON 只有精准模式能出**：`-f json` 属于 `mineru-open-api extract`（需要已配置 Token）；免 Token 的 `flash-extract` 只出 md，没有 bbox，走不了信号 B。Token 未配置时先按 arcane-module-reader 的持久化流程配置，或只做信号 A 并在报告里说明。
+- **版面 JSON 只有精准模式能出**：`-f json` 属于 `mineru-open-api extract`（需要已配置 Token）；免 Token 的 `flash-extract` 只出 md，没有 bbox，走不了信号 B。Token 未配置时先按 arcane-file-reader 的持久化流程配置，或只做信号 A 并在报告里说明。
 
 ## 第一步：探测（不要急着实现）
 

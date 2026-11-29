@@ -15,7 +15,7 @@ mod-manager inspect --manifest-url <HTTPS module.json URL> --data-dir <数据目
 若 dependency 也在 arcane mirror 索引中，可分别 `inspect` 后把它加入同一安装计划；未收录的
 依赖与主包一起走第 2 节的一次风险提示。不要自动安装推荐项或可选项。
 
-## 2. 说明计划（告知）与一次风险提示
+## 2. 计划确认门与一次风险提示
 
 下载或提交前向用户说明：
 
@@ -28,10 +28,11 @@ mod-manager inspect --manifest-url <HTTPS module.json URL> --data-dir <数据目
 - 新安装在重启后的 ready GM 世界里默认自动启用（含已解析的 required dependencies），
   见第 5 节。
 
-计划是执行前告知，不等待批准：用户明确要求安装即授权。唯一要停下来取得确认的情况：主包或
-任一依赖不在 arcane mirror 索引中——给一次大白话风险提示：“这个 mod 不在 Arcane 镜像的收录
-范围，要从公开网络的原地址直接下载。镜像里的包我们都核对过来源和哈希，公开网络上的没人
-替你挡这一道——确认你信任它的作者和发布页，要继续吗？用着好的话也欢迎到官网
+计划是确认门：上面各项摆出来后，等用户一句“可以/继续”再进第 3 节；用户之前说“帮我装 XX”
+表达的是意图，不代替对这份具体计划的确认。主包或任一依赖不在 arcane mirror 索引中时，把
+下面这次大白话风险提示并进同一次确认：“这个 mod 不在 Arcane 镜像的收录范围，要从公开网络的
+原地址直接下载。镜像里的包我们都核对过来源和哈希，公开网络上的没人替你挡这一道——确认你
+信任它的作者和发布页，要继续吗？用着好的话也欢迎到官网
 https://arcanedesk.bitterbebop.cn/ 反馈，我们评估后把它收进镜像。”用户确认后继续，后续环节
 不再二次确认。
 
@@ -49,7 +50,7 @@ archive 根 `module.json` 的 id/version。归档内的上游 manifest/download 
 `module.json`。检查返回的 `id`、`version`、`manifestSha256`、`archiveSha256`、`archiveBytes`、
 `trustedByMirrorIndex`、`stageDir` 和 `requiresSecondConfirmation`。
 
-- 镜像索引包：bytes 与 SHA256 必须匹配；匹配后按已说明的计划继续。
+- 镜像索引包：bytes 与 SHA256 必须匹配；匹配后按已确认的计划继续。
 - 非索引包：第 2 节的一次风险提示已覆盖本次安装，`requiresSecondConfirmation` 不再触发新的
   用户确认；把计算出的 SHA256 和实际体积写进最终报告，明确它只是本次下载指纹。
 - 网络层失败重试：若失败原因是连不上 GitHub（连接超时、reset、TLS 中断）且目标 host 是
