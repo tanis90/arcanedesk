@@ -12,6 +12,7 @@ const setupSkillMacos = path.join(desktopRoot, "skills", "prep", "arcane-fvtt-se
 const opsSkill = path.join(desktopRoot, "skills", "prep", "arcane-fvtt-ops", "SKILL.md");
 const distributionFile = path.join(desktopRoot, "distribution", "community-distribution.json");
 const moduleReaderSkill = path.join(desktopRoot, "skills", "prep", "arcane-module-reader", "SKILL.md");
+const fileReaderSkill = path.join(desktopRoot, "skills", "prep", "arcane-file-reader", "SKILL.md");
 const desktopPackage = path.join(desktopRoot, "package.json");
 
 test("distribution pins a verified Node artifact for every supported desktop target", async () => {
@@ -164,19 +165,22 @@ test("ops skill uses PowerShell on Windows without reviving the Git Bash prerequ
   assert.doesNotMatch(skill, /netstat -ano \| grep/);
 });
 
-test("module reader never pipes network responses to a shell and asks before cloud upload", async () => {
-  const skill = await readFile(moduleReaderSkill, "utf8");
+test("file reader never pipes network responses to a shell and asks before cloud upload", async () => {
+  const skill = await readFile(fileReaderSkill, "utf8");
   assert.match(skill, /不得把任何网络响应直接送入 shell/);
   assert.match(skill, /先下载到临时目录/);
   assert.match(skill, /无条件计算脚本与二进制的\s+SHA256/s);
   assert.match(skill, /CDN 不提供发布方校验值/);
   assert.match(skill, /未取得用户明确同意前不得上传/);
   assert.match(skill, /不视为同意第三方云上传/);
+  // PDF/Word/Excel 一律优先 MinerU：写明它已支持，不让模型退回手工解析
+  assert.match(skill, /大胆调用/);
+  assert.match(skill, /不要因为“它可能不支持”就改走手工解析/);
 });
 
-test("module reader keeps a constant 2-question budget and persists the token for the user", async () => {
-  const skill = await readFile(moduleReaderSkill, "utf8");
-  assert.match(skill, /交互预算恒定 2 次/);
+test("file reader asks once, prefers MinerU for every document type and persists the token for the user", async () => {
+  const skill = await readFile(fileReaderSkill, "utf8");
+  assert.match(skill, /交互预算恒定 1 次/);
   // 预算单位是"上下文里有没有回答记录"，不是"每份文档"
   assert.match(skill, /已经有用户回答过「那一次提问」的记录/);
   assert.match(skill, /之后的文档沿用这次回答/);
@@ -186,6 +190,19 @@ test("module reader keeps a constant 2-question budget and persists the token fo
   assert.match(skill, /printf '<Token>\\n' \| mineru-open-api auth/);
   assert.match(skill, /下次新对话直接用，不用再注册/);
   assert.doesNotMatch(skill, /用户明确要求长期保存时/);
+  for (const format of [".docx", ".xlsx"]) assert.ok(skill.includes(format), `missing ${format}`);
+  assert.match(skill, /arcane-module-reader/);
+  assert.match(skill, /arcane-actor-update/);
+});
+
+test("module reader keeps a constant 2-question budget and hands PDF parsing to the file reader", async () => {
+  const skill = await readFile(moduleReaderSkill, "utf8");
+  // 两次 = file reader 的上传同意 + 本 skill 的图解提议
+  assert.match(skill, /交互预算恒定 2 次/);
+  assert.match(skill, /`arcane-file-reader` 在解析 PDF 时/);
+  // MinerU 的安装、上传同意、Token 与排障不再在本 skill 重复
+  assert.doesNotMatch(skill, /mineru-open-api auth/);
+  assert.doesNotMatch(skill, /flash-extract/);
 });
 
 test("module reader offers a few mermaid diagrams after the library is built", async () => {

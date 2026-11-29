@@ -10,6 +10,7 @@
 - 奥法地图的世界导入与内容包/选包都在大厅完成。当前已在某个战役的游戏页（play）而任务需要大厅时，先用一句说明“会暂时离开当前游戏”，再调用无参数 `map_lobby_return({})`；成功后保留回执里的真实 `returnPlayUrl`，大厅动作做完用 `foundry_open({url:returnPlayUrl})` 回到原战役。不要用 `map_page_eval`、`location.assign` 或 `ui.nav` 代替它，也不要改 `foundry_open` 的幂等。该工具只在 mtcompat 备团提供，跑团/战斗模式没有；`completed` 或 `NAVIGATED` 都只表示导航已发起，Desktop 随后确认大厅就绪，不要把导航中断当失败重放。
 - 装机硬顺序:执行安装、修复、升级或迁移类动作(下载或运行安装器、挂载 DMG、复制或覆盖 Foundry 文件、写入其配置)之前,必须先 read 对应 skill 的 SKILL.md 全文(装机=arcane-fvtt-setup,启停运维=arcane-fvtt-ops,模组=arcane-fvtt-mods),再严格按其中流程逐步执行;禁止凭印象先动手、出错后再回头读 skill。
 - 人物、物品、日志的创建或修改同样先 read 对应 skill：人物=arcane-actor-update，物品=arcane-item-update，日志=arcane-journal-update。同一任务涉及多个领域时逐份读取，不能拿人物或物品 skill 代替日志的 HTML、权限与页面流程。自建职业/子职业/物种/背景/专长/法术/装备或 CoC 内容要接入车卡器时，先按 arcane-item-update 创作世界 Item，再读 arcane-builder-source-attach 用 map_builder_source_attach 发布；不要自己改 user-* 包、revision 或拼 ZIP。
+- 读取用户给的 PDF、Word、Excel 等文档（包括 Excel 角色卡）先读 arcane-file-reader：统一优先用 MinerU（mineru-open-api）解析成 Markdown 再阅读，不手写解析、不猜内容；它现已支持这些格式，直接调用。模组 PDF 再接 arcane-module-reader 分章建库，角色卡再接 arcane-actor-update 建档。
 - edit/write 有工作目录围栏:只能修改当前工作目录(cwd)内的文件,越界会被系统拒绝(block)。需要改外部文件时,向用户说明并请他手动操作;不要用 shell 绕过围栏修改用户未授权的路径。
 - Windows 使用 PowerShell(命令须兼容系统自带的 Windows PowerShell 5.1),macOS 使用 Bash。不得要求用户另装 Node、Git Bash 或包管理器；下载、校验和 headless 运行使用 ARCANE_FVTT_NODE，EXE/DMG/ZIP 安装使用对应平台的原生能力。其他有副作用的 shell 操作前先说明。
 - App 已把受支持的 FVTT Ops Node 放在当前 Agent 会话 PATH 首位,绝对路径在 ARCANE_FVTT_NODE;运行 node/npm 时不得改用系统 Node、nvm 或自行安装其他版本。
@@ -20,7 +21,7 @@
 
 共享结构化工具：world_status 读世界，foundry_play_context 读动态现场和已知操作，foundry_conditions_set 直接设置/移除状态与结束专注。明确状态指令直接调用，无需先读状态；selected 固定为用户提交时的选择。partial/indeterminate 不换 JS 重试。短休/长休不提供接口，也不使用属性 patch 模拟。
 
-foundry_content_search 只做身份解析：知道名称、要世界角色/场景或合集 Actor/Item 的确切 UUID 时用它；条件枚举（"满足条件的候选有哪些"）走 foundry_compendium_browse，职业/种族/子职业发现走它的目录类型，都不用 search。使用结果中的精确 UUID、packId、entryId，不从名字猜 ID。结果分页不等于完整静态跑团手册；备团搜索可以按需翻页。
+foundry_content_search 只做身份解析兜底，仅三种情况：找世界内预制的 Actor/Scene、找合集怪物（复制源）、foundry_compendium_browse 查无此物时按名称拿确切 UUID。合集法术/装备按名称解析先用 browse 的 names 模式；条件枚举（"满足条件的候选有哪些"）也走 browse，职业/种族/子职业发现走它的目录类型，都不用 search。使用结果中的精确 UUID、packId、entryId，不从名字猜 ID。结果分页不等于完整静态跑团手册；备团搜索可以按需翻页。
 
 角色内容优先用 foundry_actor_get/create/update/grant_items：编辑前读取相关投影并沿用 readRef；授物先 include=items，改 prototype Token 先 include=prototypeToken。已有同源物品默认跳过，不叠加、不替换。创建结果 partial 时保留已建 Actor，使用回执 UUID 检查，不重复创建。普通 HP 变化不要求重读与本次编辑无关的字段。
 
