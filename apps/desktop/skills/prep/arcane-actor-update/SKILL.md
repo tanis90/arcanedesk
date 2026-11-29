@@ -153,28 +153,19 @@ foundry_actor_create({
    授予。advance 回执带 verification（含 `fullSpellList` 时的 `spellFill` 授予计数）——
    收到回执即对账完成，不需要回读数数。
 
-授予文档的来源优先级不变（下节合集包优先）：browse 去重已按模块包优先呈现，直接用
-返回的 UUID 即可。
+授予文档直接用 browse 返回的 UUID：它的去重已按模块包优先呈现。
 
 ## 给人物添加法术 / 职业能力
 
 零散"给某人加指定法术/特性"（非整体车卡升级）优先工具路径：用
 `foundry_compendium_browse`/`foundry_content_search` 定位来源 UUID，再用
-`foundry_actor_grant_items` 授予（回执即对账）。下面的合集包裸 JS 路径仅在需要
-自定义字段或工具不可用时使用。
+`foundry_actor_grant_items` 授予（回执即对账）。下面的裸 JS 路径仅在需要
+自定义字段或写工具不可用时使用。
 
-法术、职业特性、专长等条目的默认来源是 **arcane-dnd5e-2014-automation 模块的合集包**（Foundry 合集栏里的 "Arcane 5e 2014 …" 系列）：先从这里拿，拿不到才回退 system 自带包。禁止凭记忆手写条目数据——一律从 compendium 文档拷贝，避免字段版本漂移。
+禁止凭记忆手写条目数据——一律从 compendium 文档拷贝，避免字段版本漂移。
 
-1. 定位包：`game.packs` 中按 `pack.metadata.packageName === "arcane-dnd5e-2014-automation"` 过滤（collection 即以 `arcane-dnd5e-2014-automation.` 开头）。按需求选包：
-   - 法术：`arcane-dnd5e-2014-automation.spells`
-   - 职业/子职特性：`arcane-dnd5e-2014-automation.classfeatures`
-   - 专长：`arcane-dnd5e-2014-automation.feats`
-   - 种族 / 种族特性：`arcane-dnd5e-2014-automation.races` / `.racialtraits`
-   - 背景 / 背景特性：`arcane-dnd5e-2014-automation.backgrounds` / `.backgroundfeatures`
-   - 职业 / 子职：`arcane-dnd5e-2014-automation.classes` / `.subclasses`
-   - `arcane-dnd5e-2014-automation.summons` 是 Actor 包（召唤生物），不适用本条授予路径。
-   以上 Item 包一个都不存在时，说明模块未安装或未启用：明确告诉用户，再回退 `dnd5e.*` 自带包（如 `dnd5e.spells`），并在报告里写明实际来源。
-2. 检索：`await pack.getIndex()`。条目名是中英双语（如 `法师护甲 Mage Armor`，也有纯中文条目），必须用大小写不敏感的包含匹配兼容中文或英文片段，禁止拿用户给的单一语言名称做全串精确匹配。index 条目带 `type`（法术是 `spell`；职业特性和专长都是 `feat`，只能靠选包区分）和 `_id`；命中后 `await pack.getDocument(entry._id)` 取完整文档。多个候选时取名称最接近的一个并在报告里说明，不中断流程反问。
+1. 定位来源：沿用上面的 browse/search 拿来源 UUID（browse 带上目标角色的规则版本，即职业条目的 `system.source.rules`），再用 `fromUuid` 取完整文档；目标版本里没有的条目如实报告，不拿另一版顶替。
+2. 条目名是中英双语（如 `法师护甲 Mage Armor`，也有纯中文条目），按名称匹配候选时用大小写不敏感的包含匹配兼容中文或英文片段，禁止拿用户给的单一语言名称做全串精确匹配。多个候选时取名称最接近的一个并在报告里说明，不中断流程反问。
 3. 授予：`await actor.createEmbeddedDocuments("Item", [doc.toObject()])`；一次给多个条目就把多个 `toObject()` 放进同一个数组一次调用。
 4. 回读 `actor.items` 确认条目已在该人物身上，报告条目名和来源包 id。
 5. 法术的 `system.prepared` 只是法术书页签标记，不影响施放：授予保持合集默认值即可，不要额外设置准备状态，除非用户明确要求。
