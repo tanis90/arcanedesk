@@ -70,20 +70,28 @@ test("home suggestion chips read: install → open local → read module → con
   );
 });
 
-test("welcome hero carries the Arcane Map capsule feeding the connect prompt", () => {
+test("Arcane Map entry sits in the home suggestion chips and feeds the connect prompt", () => {
   const html = readFileSync(path.join(appRoot, "src/renderer/index.html"), "utf8");
   const chat = readFileSync(path.join(appRoot, "src/renderer/chat.js"), "utf8");
-  // 胶囊长在欢迎区 C 位(welcome 子树),而非 composer 下方的建议 chips 行
+  // 入口在 composer 下方的建议 chips 行(「打开 FVTT」之后、「阅读模组」之前),欢迎区不再挂胶囊
+  const chipsStart = html.indexOf('<div class="home-chips" id="home-chips">');
+  const chipsEnd = html.indexOf("</footer>", chipsStart);
+  const chipsBlock = html.slice(chipsStart, chipsEnd);
+  assert.ok(chipsStart >= 0 && chipsEnd > chipsStart, "home chips block not found");
+  const mapButton = /<button class="example-chip" data-prompt="连接奥法地图"[^>]*data-i18n="welcome\.arcaneMap\.label"[^>]*data-i18n-prompt="welcome\.arcaneMap\.prompt"[^>]*>奥法地图<\/button>/;
+  assert.match(chipsBlock, mapButton);
+  assert.doesNotMatch(chipsBlock, /data-prompt="连接奥法地图"[^>]*data-chip-mode/, "Arcane Map entry stays mode-agnostic on home");
+  const mapIndex = chipsBlock.indexOf('data-i18n="welcome.arcaneMap.label"');
+  assert.ok(
+    mapIndex > chipsBlock.indexOf('data-i18n="welcome.example1.label"')
+    && mapIndex < chipsBlock.indexOf('data-i18n="welcome.example3.label"'),
+    "Arcane Map entry should sit between open-local and read-module",
+  );
   const welcomeStart = html.indexOf('<div class="welcome" id="welcome">');
   const welcomeEnd = html.indexOf("</main>");
-  const welcomeBlock = html.slice(welcomeStart, welcomeEnd);
-  assert.ok(welcomeStart >= 0 && welcomeEnd > welcomeStart, "welcome block not found");
-  assert.match(
-    welcomeBlock,
-    /class="example-chip capsule"[^>]*data-prompt="连接奥法地图"[^>]*data-i18n="welcome\.arcaneMap\.label"[^>]*data-i18n-prompt="welcome\.arcaneMap\.prompt"/,
-  );
-  assert.doesNotMatch(welcomeBlock, /capsule[^>]*data-chip-mode/, "capsule stays mode-agnostic on home");
-  // 点击行为沿用 chips 的「填入不发送」:胶囊不自带 handler,靠 .example-chip 统一绑定
+  assert.doesNotMatch(html.slice(welcomeStart, welcomeEnd), /arcaneMap|capsule/, "welcome hero no longer carries the capsule");
+  assert.doesNotMatch(html, /\.welcome \.capsule/, "capsule-only styles should be removed with the move");
+  // 点击行为沿用 chips 的「填入不发送」:入口不自带 handler,靠 .example-chip 统一绑定
   assert.match(
     chat,
     /querySelectorAll\("\.example-chip"\)[\s\S]*?dataset\.prompt[\s\S]*?input\.focus\(\)/,
