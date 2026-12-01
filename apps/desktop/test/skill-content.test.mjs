@@ -151,6 +151,16 @@ const REQUIRED_MARKERS = new Map([
     "先用原生 `read` 读取 `arcane-mt-lobby/SKILL.md`",
     "复用当前 URL 的 origin",
   ]],
+  ["skills/prep/arcane-compendium-discovery/SKILL.md", [
+    "用户只说“找合集包”或“找内容资源”而未提平台时也应使用",
+    "GitHub Repository Search API",
+    "topic:dnd2014 topic:fvtt",
+    "topic:dnd2024 topic:fvtt",
+    "topic:coc7e topic:fvtt",
+    "web_search",
+    "## 来源汇报",
+    "arcane-mt-packs",
+  ]],
   ["skills/prep/arcane-module-to-fvtt/SKILL.md", [
     "arcane-assets",
     "格式受支持",
@@ -187,6 +197,24 @@ for (const [file, markers] of REQUIRED_MARKERS) {
     assert.deepEqual(missing, [], `${file} is missing required markers: ${missing.join(", ")}`);
   });
 }
+
+test("compendium discovery keeps GitHub entry points generic", () => {
+  const content = readFileSync(
+    path.join(appRoot, "skills/prep/arcane-compendium-discovery/SKILL.md"),
+    "utf8",
+  );
+  assert.doesNotMatch(content, /(?:^|\s)(?:org|user|repo):/i);
+  const urls = content.match(/https:\/\/(?:api\.)?github\.com\/[^\s)`]+/g) ?? [];
+  assert.ok(urls.length >= 3);
+  for (const url of urls) {
+    assert.ok(
+      url.startsWith("https://api.github.com/search/repositories?")
+        || url.startsWith("https://github.com/topics/")
+        || url.startsWith("https://github.com/search?"),
+      `unexpected GitHub URL: ${url}`,
+    );
+  }
+});
 
 // 跨来源职业/子职业组合：Map 按 classIdentifier + rules 匹配，Desk 只发子职业这一侧。
 // 以下措辞是运行时教义，删改即失去"不复制职业、不写他人模块"的护栏。
