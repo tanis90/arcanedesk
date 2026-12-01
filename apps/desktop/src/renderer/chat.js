@@ -210,15 +210,21 @@ function forgetSession(id) {
     historyPage = null; historyRetry = null; historyPageRequest++;
     resetConversation(); input.value = ""; pendingImages = []; draftRevision++; renderAttachStrip();
     attentionDrafts.clear(); attentionAttempts.clear(); showTaskState(null); showPendingModel(null);
+    // 丢的是当前会话时留一句空态说明:只清空的话 body.home 布局下既没有欢迎页也没有任何
+    // 文字(星芒/标题已被 resetConversation 摘出文档),回车也没有会话可发,看着像界面卡死。
+    messages.append(el("p", "nav-empty-selection", t("navigation.emptySelection")));
   }
   return cleanup;
 }
 async function reconcileWorkspaces() {
+  // 先定格"渲染层此刻认识哪些会话",再去问磁盘。sessionIdentities 在会话多时要跑上两秒,
+  // 期间新认识的会话(如选完备团目录后 main 起的新会话)晚于 main 的答案——拿旧答案判它,
+  // 活会话就被当成已删除丢掉:当前会话被清空,回车发送被静默吞掉。
+  const known = new Set([...(await workspaceStore.keys()), ...outboxBySession.keys()]);
+  if (selectedSessionId) known.add(selectedSessionId);
   const result = await window.arcane.sessionIdentities?.();
   if (!result?.ok) return;
   const existing = new Set(result.sessionIds);
-  const known = new Set([...(await workspaceStore.keys()), ...outboxBySession.keys()]);
-  if (selectedSessionId) known.add(selectedSessionId);
   await Promise.all([...known].filter(id => !existing.has(id)).map(forgetSession));
 }
 let workspaceSaveTimer;
