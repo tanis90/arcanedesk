@@ -58,6 +58,13 @@
 
 已拍板的具体决策按 skill 归档，一行一条：决策 + 一句理由。改决策先改这里。
 
+### arcane-compendium-discovery（2026-12-01）
+
+- 用户交互预算 0：公开合集发现、规则/版本/语言筛选及来源核查都是 C 类技术细节；缺少条件时分组报告，不替用户默认规则版本。
+- 发现主路径是 GitHub Repository Search API → GitHub 公开页面 → `web_search` 补充；`web_search` 不冒充等价 topic 过滤，连接失败不等于无结果。
+- 发现只读，不下载 ZIP；本机安装交 `arcane-fvtt-mods`，本地 module ZIP 上传/替换奥法地图个人内容包交 `arcane-mt-packs`，各自的文件边界和写入审批不变。
+- 输出记录实际发现入口、项目公开 URL 与核实证据；只读到摘要的线索不得写成已验证候选。
+
 ### arcane-fvtt-mods 镜像发现流（2026-10-22）
 
 - 点名 mod 的默认路径从「让用户给 manifest URL」改为 web_search → `foundry_module_prepare`
