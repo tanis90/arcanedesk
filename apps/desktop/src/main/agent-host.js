@@ -92,9 +92,16 @@ function loadPrepPreamble(log) {
  * 尚无可恢复模型的会话(全新或只有用户消息)才用设置页全局默认兜底。
  * 这里一旦把全局默认传进 options.model,SDK 就不再恢复会话模型 ——
  * 这是"在 A 切模型导致 B 也跟着变"的第二层机制。
+ *
+ * inheritedModelRef 是全新会话从"用户离开的那个会话"继承的选择(模型选择只记在
+ * 会话上,没有跨会话的"上次使用模型"):还在 runtime 里就优先用它;传了
+ * modelRuntime 而继承的模型已不在其中(provider 被删/模型下线)时退回全局默认。
  */
-export function initialModelRefForAttach(sessionContextModel, providerStore) {
+export function initialModelRefForAttach(sessionContextModel, providerStore, inheritedModelRef = null, modelRuntime = null) {
   if (sessionContextModel?.provider && sessionContextModel?.modelId) return null;
+  if (inheritedModelRef && (!modelRuntime || modelRuntime.getModel(inheritedModelRef.providerId, inheritedModelRef.modelId))) {
+    return { providerId: inheritedModelRef.providerId, modelId: inheritedModelRef.modelId };
+  }
   return providerStore?.effectiveModel?.() ?? null;
 }
 
@@ -388,6 +395,8 @@ export class AgentHost {
     /** @type {import("./conversations/session-navigation.js").SessionNavigation | undefined} */
     this.navigation = undefined;
     this.registry = undefined;
+    /** 全新会话要继承的模型 { providerId, modelId }(registry 在 start 前写入;只在首次 attach 时消费) */
+    this.inheritModelRef = null;
     this.operationWaiters = [];
   }
 
@@ -666,11 +675,16 @@ export class AgentHost {
     // setActiveToolsByName 精确落初始名单。
     this._toolPool = customTools;
     const promptProfileId = normalizePolicyProfile(this.panelProfileId());
-    // 模型按会话生效:已有会话恢复自己的模型,新会话才吃全局默认(见
-    // initialModelRefForAttach)。传 model 对象是为了绕过 pi settings.json
-    // 的默认,而不是覆盖会话选择。
+    // 模型按会话生效:已有会话恢复自己的模型,新会话优先沿用用户离开的那个会话
+    // 所选模型,其次才吃全局默认(见 initialModelRefForAttach)。传 model 对象是为了
+    // 绕过 pi settings.json 的默认,而不是覆盖会话选择。
     const sessionContextModel = sessionManager.buildSessionContext?.().model ?? null;
-    const preferredModelRef = initialModelRefForAttach(sessionContextModel, this.providerStore);    if (preferredModelRef && this.modelRuntime) {
+    const inheritedModelRef = this.inheritModelRef ?? null;
+    this.inheritModelRef = null;
+    const preferredModelRef = initialModelRefForAttach(sessionContextModel, this.providerStore, inheritedModelRef, this.modelRuntime);
+    const inheritsModel = Boolean(inheritedModelRef && preferredModelRef
+      && preferredModelRef.providerId === inheritedModelRef.providerId && preferredModelRef.modelId === inheritedModelRef.modelId);
+    if (preferredModelRef && this.modelRuntime) {
       const preferred = this.modelRuntime.getModel(preferredModelRef.providerId, preferredModelRef.modelId);
       if (preferred) options.model = preferred;
     }
@@ -745,6 +759,9 @@ export class AgentHost {
       ? `${this._currentModelRef.providerId}/${this._currentModelRef.modelId}`
       : null;
     this.supportsImages = selectedModel?.input?.includes("image") ?? true;
+    // 继承来的模型记成本会话自己的选择:空会话的 JSONL 里没有可恢复的模型记录,
+    // 不记的话重启后这个会话又会落回全局默认。
+    if (inheritsModel) this.navigation?.patch(sessionManager.getSessionId(), { selectedModel: preferredModelRef });
     const savedModel = this.navigation?.get(sessionManager.getSessionId()).selectedModel;
     if (savedModel) await this.setCurrentModel(savedModel.providerId, savedModel.modelId, true);
     this.log(`[agent:${this.profile.mode}] session ready (${customTools.length} custom tools, builtin ${this.profile.builtinTools ? "ON" : "off"}, approvals ${APPROVALS_ENABLED ? "ON" : "off"}, id=${sessionManager.getSessionId?.()?.slice(0, 8) ?? "?"})`);

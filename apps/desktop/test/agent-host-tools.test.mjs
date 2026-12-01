@@ -105,6 +105,21 @@ test("attach keeps a session's own model by refusing the global default", () => 
   assert.equal(initialModelRefForAttach(null, null), null);
 });
 
+test("a fresh session starts on the model inherited from the session the user is leaving", () => {
+  const providerStore = { effectiveModel: () => ({ providerId: "arcane-spark", modelId: "arcane-spark" }) };
+  const inherited = { providerId: "kimi", modelId: "k3" };
+  const runtime = { getModel: (providerId, modelId) => (providerId === "kimi" && modelId === "k3" ? { id: "k3" } : null) };
+  // 全新会话:继承的模型还在 runtime 里就优先用它,而不是设置页的全局默认
+  assert.deepEqual(initialModelRefForAttach(null, providerStore, inherited, runtime), inherited);
+  // 已有会话恢复自己的模型,继承不参与
+  assert.equal(initialModelRefForAttach({ provider: "deepseek", modelId: "deepseek-flash" }, providerStore, inherited, runtime), null);
+  // 继承的模型已不在 runtime(provider 被删/模型下线):退回全局默认
+  assert.deepEqual(
+    initialModelRefForAttach(null, providerStore, { providerId: "gone", modelId: "gone-model" }, runtime),
+    { providerId: "arcane-spark", modelId: "arcane-spark" },
+  );
+});
+
 test("model changes during a task are deferred until the next task begins", async () => {
   let release;
   const gate = new Promise(resolve => { release = resolve; });
