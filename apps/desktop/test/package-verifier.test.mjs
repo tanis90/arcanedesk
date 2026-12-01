@@ -96,6 +96,14 @@ test("packaged app verifier requires the lobby pack and world-import skills", ()
   assert.equal(exactDirectories.get("skills/prep").includes("arcane-world-import"), true);
 });
 
+test("packaged app verifier requires the builder source attach and compendium discovery skills", () => {
+  assert.equal(requiredFiles.includes("skills/prep/arcane-builder-source-attach/SKILL.md"), true);
+  assert.equal(requiredFiles.includes("skills/prep/arcane-builder-source-attach/references/userpack-data-spec.md"), true);
+  assert.equal(requiredFiles.includes("skills/prep/arcane-compendium-discovery/SKILL.md"), true);
+  assert.equal(exactDirectories.get("skills/prep").includes("arcane-builder-source-attach"), true);
+  assert.equal(exactDirectories.get("skills/prep").includes("arcane-compendium-discovery"), true);
+});
+
 test("old Pi content fails even when all expected files exist", () => {
   const input = fixture();
   input.directPackages.find(({ name }) => name === "@earendil-works/pi-coding-agent").package.version = "0.84.1";
