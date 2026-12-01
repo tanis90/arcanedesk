@@ -24,7 +24,10 @@ module.exports = async ({ window, evaluate, ui }) => {
     assert.equal(await contents.executeJavaScript('document.querySelector("p").textContent'), await evaluate('t("panel.connectionFailed")'));
     assert.equal(await evaluate('document.querySelector("#panel-command, #activity-bar, #activity-jump")'), null);
     const output = path.resolve(__dirname, "../../docs/interaction-evidence"); mkdirSync(output, { recursive: true });
-    writeFileSync(path.join(output, "foundry-failure.json"), JSON.stringify({ attempts, url: contents.getURL(), message: await contents.executeJavaScript('document.body.innerText') }, null, 2));
+    // 只记页面相对地址:file:// 的绝对路径带着本机用户目录,证据文件入库会把它带进仓库。
+    const failureUrl = new URL(contents.getURL());
+    const failurePage = `${path.basename(failureUrl.pathname)}${failureUrl.search}`;
+    writeFileSync(path.join(output, "foundry-failure.json"), JSON.stringify({ attempts, url: failurePage, message: await contents.executeJavaScript('document.body.innerText') }, null, 2));
     await new Promise(resolve => site.listen(port, "127.0.0.1", resolve));
     // Same host entry point used by the agent; recovery replaces the failure document.
     assert.equal((await host.openFoundry(target)).ok, true);

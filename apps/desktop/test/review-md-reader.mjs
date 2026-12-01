@@ -25,6 +25,13 @@ const here = fileURLToPath(new URL(".", import.meta.url));
 const scratch = mkdtempSync(path.join(tmpdir(), "arcane-md-reader-review-"));
 const evidence = path.resolve(here, "../docs/md-reader-evidence");
 mkdirSync(evidence, { recursive: true });
+// 证据里只记页面相对地址:file:// 的绝对路径带着本机用户目录,review.json 入库会把它带进仓库。
+const evidenceUrl = (url) => {
+  try {
+    const parsed = new URL(url);
+    return parsed.protocol === "file:" ? `file:${path.basename(parsed.pathname)}${parsed.search}` : url;
+  } catch { return url; }
+};
 const readyFile = path.join(scratch, "review-ready.txt");
 const doneFile = path.join(scratch, "review-done.txt");
 
@@ -197,7 +204,7 @@ try {
   await until(async () => (await panelOpen()) === true, "① opens the pane");
   await until(async () => Boolean(await foundryTarget()), "the Foundry surface is a page target of its own");
   const foundry = await foundryTarget();
-  report.targets.foundry = { id: foundry.id, url: foundry.url };
+  report.targets.foundry = { id: foundry.id, url: evidenceUrl(foundry.url) };
   assert.equal(await readerTarget(), null, "FOUNDRY has no reader view");
   note("① 开面板 → Foundry surface 是独立 page target(本地没有 FVTT,落到既有的连接失败页)");
   foundrySession = await connect(foundry.webSocketDebuggerUrl);
@@ -214,7 +221,7 @@ try {
   await shoot(chat, "02-chat-anchor.png");
   await click(first.id);
   const opened = await attachReader();
-  report.targets.reader = { id: opened.id, url: opened.url };
+  report.targets.reader = { id: opened.id, url: evidenceUrl(opened.url) };
   assert.ok(opened.url.startsWith("file:"), "the reader page is a local file, never a remote origin");
   assert.notEqual(opened.id, report.targets.chat, "the reader is not the chat page");
   note(`② 点击后多出一个独立 page target(${opened.id})——阅读器是 WebContentsView,不是 chat 页里的 DOM`);
