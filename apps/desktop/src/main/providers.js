@@ -7,12 +7,13 @@ import { isPlausibleApiKey } from "./api-key.js";
 import { decodeBoundCredential, encodeBoundCredential } from "./bound-credential.js";
 import { err } from "./i18n-error.mjs";
 import { providerCredentialTarget } from "./provider-endpoint.js";
+import { resolveContextWindow } from "./provider-catalog.js";
 import { createUnavailableSecretStorage } from "./secret-storage.js";
 import { regionConfig } from "./region.mjs";
 
-// Keep the default product budget aligned with the 256K context exposed by
-// current coding-plan models such as Kimi K2.7 (`262144` in provider configs).
-// Pi reserves response headroom from this value before triggering compaction.
+// 兜底值:模型条目没写 contextWindow、provider-catalog.json 的 contextWindow 表也
+// 查不到时使用(对齐 256K 编码套餐模型)。Pi reserves response headroom from this
+// value before triggering compaction. 已知模型走目录表,不要再靠调大这个数。
 const DEFAULT_CONTEXT_WINDOW = 262144;
 const DEFAULT_MAX_TOKENS = 8192;
 const ZERO_COST = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
@@ -422,7 +423,8 @@ export class ProviderStore {
             reasoning: Boolean(m.reasoning),
             input: m.vision ? ["text", "image"] : ["text"],
             cost: { ...ZERO_COST },
-            contextWindow: m.contextWindow ?? DEFAULT_CONTEXT_WINDOW,
+            // 显式字段优先,其次目录表,最后兜底值。登记时解析,已保存的 provider 升级即生效。
+            contextWindow: m.contextWindow ?? resolveContextWindow(m.id) ?? DEFAULT_CONTEXT_WINDOW,
             maxTokens: m.maxTokens ?? DEFAULT_MAX_TOKENS,
             ...modelCompatibility(p, m),
           })),
