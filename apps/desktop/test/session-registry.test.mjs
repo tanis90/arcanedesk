@@ -250,3 +250,20 @@ test("renderer ignores another session and a previous task's terminal event", ()
   context.onEvent({ type: "task_state", mode: "prep", sessionId: "B", taskId: "new", task: { id: "new", state: "completed" } });
   assert.deepEqual(states, [false]);
 });
+
+test("a fresh session inherits the model of the session the user is leaving", async () => {
+  const rows = {};
+  const { registry } = harness();
+  registry.navigation = { get: id => ({ ...(rows[id] ?? {}) }) };
+  await registry.select("session-a", false);
+  // 离开的会话自己没选过模型(只是全局默认兜底):不算继承,不把默认钉成新会话的显式选择
+  assert.equal((await registry.select(null, true)).inheritModelRef, null);
+  registry.activeHost._currentModelRef = { providerId: "kimi", modelId: "k3" };
+  assert.deepEqual((await registry.select(null, true)).inheritModelRef, { providerId: "kimi", modelId: "k3" });
+  // 显式选择优先于会话实际持有的模型:任务进行中改选的模型先记在会话元数据上
+  const leaving = registry.activeHost;
+  rows[leaving.describeCurrent().id] = { selectedModel: { providerId: "deepseek", modelId: "deepseek-flash" } };
+  assert.deepEqual((await registry.select(null, true)).inheritModelRef, { providerId: "deepseek", modelId: "deepseek-flash" });
+  // 打开已有会话不走继承:它恢复自己的模型
+  assert.equal((await registry.select("session-opened", false)).inheritModelRef, null);
+});
