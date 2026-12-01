@@ -1,12 +1,12 @@
 name: Release Arcane Desktop
 
-# Official four-platform Desktop build entrypoint — build only, never publishes.
+# Official Desktop build entrypoint — mac cn legs only; build only, never publishes.
 # 分阶段发布·阶段 0（设计见 apps/desktop/docs/phased-release-design.md）：
 # 阶段 1 Stage Arcane Desktop Release 上传 mac 产物；Windows 全程本机
 # sign-windows.mjs 签名后 publish-release.mjs --finalize 收口。CI 全量发布
 # （未签名 Windows 直接上线）的旧 publish job 已按拍板移除——紧急场景的答案是
-# 不发。国际化方案 D5 发布双轨：每平台构建 cn（OSS）与 intl（R2）两个 flavor，
-# intl 包名带 -intl 后缀、默认 releaseId 带 -intl 后缀，两侧 latest 互不影响。
+# 不发。2026-12-01：intl flavor 不再迭代，CI 只构建 cn（OSS）两条 mac 腿；
+# intl 的本地构建/发布脚本原样保留，确有需要时按 runbook 手工走，不进 CI。
 # 2026-09 重构：Windows 腿整体撤出 CI（mac 仍必须云端——签名/公证凭证在
 # secrets 里不可本地化；Windows 产物未签名本就不需要 CI），本机走
 # scripts/build-windows-release.mjs 构建+校验，消掉构件跨境下载与签名等待。
@@ -52,24 +52,12 @@ jobs:
             node_platform: darwin-arm64
             builder: dist:mac
             region: cn
-          - platform: macos-arm64
-            os: macos-15
-            arch: arm64
-            node_platform: darwin-arm64
-            builder: dist:mac
-            region: intl
           - platform: macos-x64
             os: macos-15-intel
             arch: x64
             node_platform: darwin-x64
             builder: dist:mac
             region: cn
-          - platform: macos-x64
-            os: macos-15-intel
-            arch: x64
-            node_platform: darwin-x64
-            builder: dist:mac
-            region: intl
 
     steps:
       - name: Check out source
@@ -178,15 +166,12 @@ jobs:
           mkdir -p "staging/${{ matrix.platform }}"
           cd apps/desktop/dist
           shopt -s nullglob
-          # 国际化方案 D5（评审 P4 修复）：intl 产物文件名是 -<arch>-intl.<ext>，
-          # 后缀插在 arch 与扩展名之间；按 region 拼精确模式，错 flavor 宁可 0 件报错。
-          suffix=""
-          if [[ "${{ matrix.region }}" == "intl" ]]; then suffix="-intl"; fi
+          # 按 arch 拼精确模式：错 flavor 宁可 0 件报错。
           copied=0
           for ext in dmg zip; do
             for file in *.${ext}; do
               case "$file" in
-                *-${{ matrix.arch }}${suffix}.*)
+                *-${{ matrix.arch }}.*)
                   cp "$file" "$GITHUB_WORKSPACE/staging/${{ matrix.platform }}/"
                   copied=$((copied + 1))
                   ;;

@@ -35,10 +35,14 @@ check. Rollback revalidates an existing release and changes only `latest.json`.
 
 ## GitHub credentials
 
-The `Stage Arcane Desktop Release` workflow publishes to both regions from CI
-and reads these repository-level secrets:
+The `Stage Arcane Desktop Release` workflow publishes the cn leg from CI and
+reads this repository-level secret pair:
 
 - `OSS_RELEASE_KEY_ID` / `OSS_RELEASE_KEY_SECRET` (cn, Aliyun OSS)
+
+The intl leg left CI on 2026-12-01 (intl is no longer iterated). The R2 secrets
+stay in the repository only for a manual local intl publish, if ever needed:
+
 - `CF_ACCOUNT_ID` / `R2_ACCESS_KEY_ID` / `R2_SECRET_ACCESS_KEY` (intl, R2)
 
 Their values are the same credentials the local ops file
@@ -126,8 +130,9 @@ it), Windows builds on the local machine, sign locally BEFORE anything
 touches the cloud, stage (mac from CI, windows zips from local), finalize
 locally:
 
-1. Dispatch `Release Arcane Desktop` at the commit to ship. The four mac
-   matrix legs must pass; artifacts come out signed and notarized.
+1. Dispatch `Release Arcane Desktop` at the commit to ship. Both mac matrix
+   legs (cn only; the intl legs left CI on 2026-12-01) must pass; artifacts
+   come out signed and notarized.
 2. Dispatch `Stage Arcane Desktop Release` with `build_run_id` (and the same
    explicit `release_id`, if any). It uploads the mac objects into
    `releases/<id>/<platform>/`, emits `release-fragment-<region>` artifacts
