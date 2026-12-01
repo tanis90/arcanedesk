@@ -40,6 +40,9 @@ export const requiredFiles = [
   "skills/prep/arcane-fvtt-mods/scripts/node_modules/yauzl/package.json",
   "skills/prep/arcane-fvtt-mods/scripts/node_modules/pend/package.json",
   "skills/prep/arcane-actor-update/SKILL.md",
+  "skills/prep/arcane-builder-source-attach/SKILL.md",
+  "skills/prep/arcane-builder-source-attach/references/userpack-data-spec.md",
+  "skills/prep/arcane-compendium-discovery/SKILL.md",
   "skills/prep/arcane-content-catalog/SKILL.md",
   "skills/prep/arcane-file-reader/SKILL.md",
   "skills/prep/arcane-item-update/SKILL.md",
@@ -98,7 +101,7 @@ const forbiddenPaths = [
 
 export const exactDirectories = new Map([
   ["system-prompts", ["combat.md", "prep.md"]],
-  ["skills/prep", ["arcane-actor-update", "arcane-content-catalog", "arcane-dnd5e-rules", "arcane-file-reader", "arcane-fvtt-mods", "arcane-fvtt-ops", "arcane-fvtt-setup", "arcane-item-update", "arcane-journal-update", "arcane-module-reader", "arcane-module-style-marking", "arcane-module-to-fvtt", "arcane-mt-lobby", "arcane-mt-packs", "arcane-scene-import", "arcane-world-create", "arcane-world-import", "bundle.json"]],
+  ["skills/prep", ["arcane-actor-update", "arcane-builder-source-attach", "arcane-compendium-discovery", "arcane-content-catalog", "arcane-dnd5e-rules", "arcane-file-reader", "arcane-fvtt-mods", "arcane-fvtt-ops", "arcane-fvtt-setup", "arcane-item-update", "arcane-journal-update", "arcane-module-reader", "arcane-module-style-marking", "arcane-module-to-fvtt", "arcane-mt-lobby", "arcane-mt-packs", "arcane-scene-import", "arcane-world-create", "arcane-world-import", "bundle.json"]],
   ["skills/prep/arcane-fvtt-mods/scripts", ["archive-zip.mjs", "mod-manager.mjs", "node_modules"]],
   ["scripts", ["archive-zip.mjs", "archive.mjs"]],
   ["distribution", ["community-distribution.json"]],
