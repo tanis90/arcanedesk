@@ -202,5 +202,45 @@
       "step-3": true
     },
     "patterns": ["-vl", "vision", "^gpt-(4o|4\\.1|5)", "claude", "gemini", "^glm-4v", "^glm-4\\.\\d+v", "^kimi-k2\\.[5-9]", "^kimi-k[3-9]"]
+  },
+  "contextWindow": {
+    "comment": "模型上下文窗口(token)。来源为 2026-12-02 核对的各家官方文档;有歧义时取较小的数——窗口写大了超限请求会被服务端直接拒绝,写小了只是压缩得早。阿里云的 K/M 按千进制,其余按二进制。exact 查不到的走 patterns,再查不到走 providers.js 的 DEFAULT_CONTEXT_WINDOW;unknown 是明知查不到、暂用默认值的白名单,测试据此做覆盖率门禁。",
+    "exact": {
+      "deepseek-flash": 1000000,
+      "deepseek-v4-pro": 1000000,
+      "deepseek-v4.1-flash": 1000000,
+      "deepseek-v4-pro-0813": 1000000,
+      "deepseek-v4-flash-0731": 1000000,
+      "deepseek-v4-flash-vision": 1000000,
+      "qwen3.8-max": 1000000,
+      "qwen3.8-flash": 1000000,
+      "qwen3.7-max": 1000000,
+      "qwen3.7-plus": 1000000,
+      "qwen3.8-27b": 262144,
+      "k3": 262144,
+      "k3-256k": 262144,
+      "kimi-for-coding": 1048576,
+      "kimi-for-coding-highspeed": 262144,
+      "kimi-k2.6": 262144,
+      "glm-5.3": 1000000,
+      "glm-5.3-flash": 1000000,
+      "glm-5.2": 1000000,
+      "glm-4.6v-flash": 128000,
+      "glm-4v-plus": 16384,
+      "doubao-seed-2-1-pro": 262144,
+      "doubao-seed-1-6": 262144,
+      "doubao-1-5-vision-pro": 32768,
+      "minimax-m2": 204800,
+      "minimax-m3": 1048576,
+      "step-3": 262144,
+      "gpt-5.5": 400000,
+      "gpt-5.6-sol": 1050000,
+      "intern-s2": 262144
+    },
+    "patterns": [
+      { "pattern": "^kimi-k2\\.[5-9]", "value": 262144 },
+      { "pattern": "^glm-4v-plus", "value": 16384 }
+    ],
+    "unknown": ["Agents-A1", "Atria-Dawn-Preview", "qwen3.6-flash", "qwen-vl-max"]
   }
 }
