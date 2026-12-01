@@ -105,3 +105,53 @@ test("history restore preserves a running tool, marks missing results unknown an
   assert.equal(finished[0][0], "done");
   assert.equal(bubbles.get("m").textContent, "partial");
 });
+
+// chat.js 的 forgetSession + reconcileWorkspaces 原样切片,依赖全部桩掉;只验证对账的时序语义。
+function reconcileHarness() {
+  const source = chatSource.slice(chatSource.indexOf("function forgetSession("), chatSource.indexOf("let workspaceSaveTimer;"));
+  const reset = [], notes = [];
+  const context = vm.createContext({
+    stopRequests: new Map(), deletedSessions: new Set(), workspaceReady: new Set(), syncingSessions: new Map(),
+    outboxBySession: new Map(), workspaceStore: { keys: async () => [], remove: async () => {} },
+    selectedSessionId: "old", selectedTaskId: null, snapshotRequest: 0, historyPageRequest: 0,
+    historyPage: null, historyRetry: null, draftRevision: 0, attentionDrafts: new Map(), attentionAttempts: new Map(),
+    input: {}, resetConversation() { reset.push("reset"); }, renderAttachStrip() {}, showTaskState() {}, showPendingModel() {},
+    messages: { append: node => notes.push(node) }, el: (tag, cls, text) => ({ tag, cls, text }), t: key => key,
+  });
+  vm.runInContext(source, context);
+  return { context, reset, notes };
+}
+
+test("a session adopted while the disk listing is in flight is not forgotten as deleted", async () => {
+  // 系统目录对话框关闭 → 窗口 focus → 对账先发出(耗时数秒);main 的新会话在答案回来前被选中。
+  const { context, reset } = reconcileHarness();
+  let answer;
+  context.window = { arcane: { sessionIdentities: () => new Promise(resolve => { answer = resolve; }) } };
+  const run = context.reconcileWorkspaces();
+  await new Promise(resolve => setImmediate(resolve));
+  context.selectedSessionId = "new"; context.outboxBySession.set("new", new Map());
+  answer({ ok: true, sessionIds: ["old"] });
+  await run;
+  assert.deepEqual(reset, []);
+  assert.equal(context.deletedSessions.has("new"), false);
+  assert.equal(context.selectedSessionId, "new");
+});
+
+test("a session missing from the disk listing is still forgotten", async () => {
+  const { context, reset } = reconcileHarness();
+  context.outboxBySession.set("gone", new Map());
+  context.window = { arcane: { sessionIdentities: async () => ({ ok: true, sessionIds: ["old"] }) } };
+  await context.reconcileWorkspaces();
+  assert.deepEqual([...context.deletedSessions], ["gone"]);
+  assert.deepEqual(reset, []);
+  assert.equal(context.selectedSessionId, "old");
+});
+
+test("forgetting the selected session leaves the empty-selection note instead of a blank home screen", async () => {
+  const { context, reset, notes } = reconcileHarness();
+  context.window = { arcane: { sessionIdentities: async () => ({ ok: true, sessionIds: [] }) } };
+  await context.reconcileWorkspaces();
+  assert.deepEqual(reset, ["reset"]);
+  assert.equal(context.selectedSessionId, null);
+  assert.deepEqual(notes, [{ tag: "p", cls: "nav-empty-selection", text: "navigation.emptySelection" }]);
+});
