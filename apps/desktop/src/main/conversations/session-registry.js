@@ -60,6 +60,25 @@ export class SessionRegistry {
     return null;
   }
 
+  /**
+   * 全新空会话应当沿用的模型:用户离开的那个会话的选择(显式选择优先于它实际持有的
+   * 模型——任务进行中改选的模型先记在会话元数据上)。模型选择只记在会话上,没有跨会话的
+   * "上次使用模型";不继承的话换目录/新会话都会落回设置页的全局默认。
+   * 离开的会话自己没选过(只是全局默认兜底)时返回 null,免得把默认值钉成新会话的显式选择。
+   */
+  inheritableModelRef() {
+    const host = this.activeHost;
+    if (!host) return null;
+    const id = host.describeCurrent()?.id;
+    const chosen = id ? this.navigation?.get(id)?.selectedModel : null;
+    if (chosen?.providerId && chosen?.modelId) return { providerId: chosen.providerId, modelId: chosen.modelId };
+    const held = host.currentModelRef?.() ?? null;
+    if (!held?.providerId || !held.modelId) return null;
+    const fallback = host.providerStore?.effectiveModel?.() ?? null;
+    if (fallback?.providerId === held.providerId && fallback.modelId === held.modelId) return null;
+    return { providerId: held.providerId, modelId: held.modelId };
+  }
+
   async deleteSession(sessionPath) {
     const key = pathKey(sessionPath);
     if (this.deleting.has(key)) return this.deleting.get(key);
@@ -114,10 +133,13 @@ export class SessionRegistry {
       const key = requestedKey ?? (fresh ? Symbol("new") : "initial");
       let pending = this.pending.get(key);
       if (!pending) {
+        // 全新空会话沿用用户离开的那个会话所选模型;打开已有会话/启动恢复不走继承
+        const inheritModelRef = fresh && !requestedKey ? this.inheritableModelRef() : null;
         pending = (async () => {
           const created = this.createHost(cwd);
           created.navigation = this.navigation;
           created.registry = this;
+          created.inheritModelRef = inheritModelRef;
           try {
             await created.start({ sessionPath, fresh });
             if (this.closing) throw Object.assign(new Error("Application is stopping"), { code: "APP_STOPPING" });
