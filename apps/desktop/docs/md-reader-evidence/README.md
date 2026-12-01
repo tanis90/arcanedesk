@@ -16,7 +16,7 @@
 | [06](06-reader-restored.png) | READER_C | ① 关闭前是笔记 → 重开恢复笔记，按钮改称「关闭」（origin 重新快照成 closed） |
 | [07](07-reader-mermaid.png) | mermaid | vendored mermaid 在阅读器页 CSP 下真渲染出 SVG，未走失败回退 |
 
-[review.json](review.json) 记录三个 target 的 id、逐条断言与截图清单。
+`review.json`（复跑时生成，只记页面相对地址，不入库）记录三个 target 的 id、逐条断言与截图清单。
 「阅读器是独立 page target」是 §2 的外部可观测证据：它是 main 侧第二个 `WebContentsView`，不是 chat 页里的 DOM。
 
 进程内不变量（同一时刻最多一个 view 可见、隐藏 view 的 `getVisible()` 为 false、③ 与 ④ 绝不重载 Foundry 页）

@@ -53,7 +53,7 @@ auto pack 改造按约定仅交接 TODO：召唤新协议、可选独立视觉�
 ## QA-A 环境交接
 
 - 用户指定使用 `fvtt-qa-farm` skill 和 QA-A。使用现有镜像对应的干净 worktree
-  `C:/Users/yangqi/code/Arcane-Desk/.worktrees/chat-bubbles-farm-a-baseline` 中的 Docker 脚本。
+  `<仓库根目录>/.worktrees/chat-bubbles-farm-a-baseline` 中的 Docker 脚本。
 - 固定环境候选为 `29d9906ed8ecc8366e29e6b621db2921f44eb6c5`，镜像为
   `sha256:056b124107bc9450e657e2061237ae4baad40d550542420e86ebb189ee015eb2`。
   这是测试环境／模块基线，不是本次 App/SDK 实现版本；本次已提交实现为 `ba350d0`。

@@ -135,6 +135,6 @@ node apps/desktop/test/character-benchmark/regrade-v3.mjs C:/qa/character-run-00
 
 对照组并非完全无工具：搜索、授予物品、图片等17个共同工具仍可用；候选仅额外开放foundry_build_query。
 
-本次修正参考卡的ID、HP、熟练和快照指纹见[参考卡v3记录](prep-character-review-v3.json)。
+本次修正参考卡的ID、HP、熟练和快照指纹的 v3 记录 JSON 已随 2026-09 的 benchmark 结果清理。
 
 最新输入版本：character-v4-source-query-defaults，共用skill已统一完成标准，foundry_build_query v2返回实际导入来源并支持选定子职；验收器仍为v3。旧首轮结果不能代表这一版的模型表现，详见技术方案第28节。

@@ -1,6 +1,6 @@
 # DeepSeek Flash / COS 内容目录试验
 
-测试日期：2026-09-10；状态核对：2026-09-11。目标 <http://127.0.0.1:30002/game>，COS，Foundry13.351/dnd5e5.3.3。官方 deepseek-flash，high thinking，300秒，六题各两臂。12次全部终态并独立审计；其中A2工具臂超时，不能算成功，即使终态卡片配置检查通过。原始数据与指纹见 [结果JSON](prep-deepseek-flash-catalog-results.json)。
+测试日期：2026-09-10；状态核对：2026-09-11。目标 <http://127.0.0.1:30002/game>，COS，Foundry13.351/dnd5e5.3.3。官方 deepseek-flash，high thinking，300秒，六题各两臂。12次全部终态并独立审计；其中A2工具臂超时，不能算成功，即使终态卡片配置检查通过。原始数据与指纹的结果 JSON 已随 2026-09 的 benchmark 结果清理。
 
 | 题目 | JS 秒/调用/通过 | Catalog 秒/调用/通过 |
 |---|---|---|

@@ -8,7 +8,7 @@
 
 Pi已有按DeepSeek endpoint识别的thinking及reasoning_content回传适配，测试配置标记model.reasoning=true，未改生产适配。基准记录器补充记录实际payload.thinking，仍只读观测；真实任务请求配置以结果为准。一般接口语义参考[DeepSeek思考模式官方文档](https://api-docs.deepseek.com/guides/thinking_mode/)，灰度模型能否接受参数以实测为准。
 
-两条已完成。原报告 `benchmark-1788931373311.json`，关键数据及会话索引见[结果JSON](prep-deepseek-gray-pilot-results.json)。历史Qwen对照见[三对规则消融记录](prep-rules-ablation-results.md)，其供应商与采样时段不同，不能将差异都归于模型本身。
+两条已完成。原报告 `benchmark-1788931373311.json`，关键数据及会话索引的结果 JSON 已随 2026-09 的 benchmark 结果清理。历史Qwen对照见[三对规则消融记录](prep-rules-ablation-results.md)，其供应商与采样时段不同，不能将差异都归于模型本身。
 
 | 配置 | DeepSeek耗时 | 调用 / 模型工具轮次 | 原9项验收 | Qwen历史耗时（每臂3次） |
 | --- | --- | --- | --- | --- |

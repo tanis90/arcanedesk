@@ -122,7 +122,7 @@ zip 内 `module.json` 在压缩包根目录,解压目标目录即 `<id>/`,不要
 
 1. 第三方包:从生产服务器 `/home/admin/foundryvtt/data/Data/{modules,systems}` 打包(线上即 QA 基线);自有包:从仓库 `foundry-modules/`、`translate/` 打包。zip 根目录必须直接是 `module.json`(不要多套一层目录)。
 2. 发布/校验统一用 `apps/desktop/scripts/oss-mirror-publish.mjs`(替代已废弃的 `.tmp/mirror/*.py` 临时脚本):`add` 上传新包并重生成 index.json、`fix-manifest` 把既有包的 manifest 改写为 OSS 指向、`fix-all` 一次性迁移索引内所有非 OSS 指向的 manifest(结束打印原始 URL JSON 作回滚参照)、`verify` 全量 HEAD + 大小校验。工具自动拒绝覆盖已存在的 id+version(不可变路径),上传后自动跑契约第 3 条校验。manifest 对象键从 index 条目的 manifestUrl 派生,`dnd5e` 的 `system.json` 也能正确回写。
-3. 凭证:本机走 aliyun CLI 当前 profile(`~/.aliyun/config.json`,OAuth 模式;token 过期会用 refresh token 静默续期)。CI 侧可用 `ALIYUN_BIN` 指向可执行文件。历史 ossutil profile(`yangqi` 账户)与 `--profile arcane-package` 用法已由本工具取代。覆盖上传(如 index.json、fix-manifest)工具内部已带 `--force`,不存在"按大小跳过"的静默跳过坑。
+3. 凭证:本机走 aliyun CLI 当前 profile(`~/.aliyun/config.json`,OAuth 模式;token 过期会用 refresh token 静默续期)。CI 侧可用 `ALIYUN_BIN` 指向可执行文件。历史的个人 ossutil profile 与 `--profile arcane-package` 用法已由本工具取代。覆盖上传(如 index.json、fix-manifest)工具内部已带 `--force`,不存在"按大小跳过"的静默跳过坑。
 4. bump 版本 = 新目录 + 重生成 index.json;不要原地覆盖已有版本路径。manifest 的 download/manifest 字段一律改写为本桶地址,Foundry "URL 安装"才不会绕回 GitHub/GitLab。
 
 ## 变更记录
