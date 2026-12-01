@@ -260,6 +260,55 @@ test("registers models with a 256K context budget by default", () => {
   assert.equal(registered.get("custom-provider").models[0].contextWindow, 262144);
 });
 
+test("registers known models with the context window from the catalog table", () => {
+  const { file } = tempConfig();
+  const store = new ProviderStore(file, () => {}, {}, testSecretStorage());
+  store.upsertProvider({
+    id: "byok",
+    name: "BYOK",
+    api: "openai-completions",
+    baseUrl: "https://provider.example/v1",
+    apiKey: "provider-key",
+    models: [{ id: "deepseek-flash", vision: true }, { id: "glm-4v-plus", vision: true }, { id: "custom-model", vision: false }],
+  });
+
+  const registered = new Map();
+  store.applyToRuntime({
+    registerProvider(id, config) {
+      registered.set(id, config);
+    },
+  });
+  const byId = new Map(registered.get("byok").models.map((m) => [m.id, m]));
+  assert.equal(byId.get("deepseek-flash").contextWindow, 1000000, "1M model no longer masquerades as 256K");
+  assert.equal(byId.get("glm-4v-plus").contextWindow, 16384, "16K model no longer masquerades as 256K");
+  assert.equal(byId.get("custom-model").contextWindow, 262144, "unknown model keeps the fallback");
+});
+
+test("an explicit contextWindow on a stored model wins over the catalog table", () => {
+  const { file } = tempConfig();
+  writeFileSync(file, JSON.stringify({
+    schemaVersion: 4,
+    providers: [{
+      id: "hand-tuned",
+      name: "Hand tuned",
+      api: "openai-completions",
+      baseUrl: "https://provider.example/v1",
+      apiKeyProtected: "",
+      models: [{ id: "deepseek-flash", vision: true, contextWindow: 524288 }],
+    }],
+    selectedModel: null,
+  }));
+
+  const store = new ProviderStore(file, () => {}, {}, testSecretStorage());
+  const registered = new Map();
+  store.applyToRuntime({
+    registerProvider(id, config) {
+      registered.set(id, config);
+    },
+  });
+  assert.equal(registered.get("hand-tuned").models[0].contextWindow, 524288);
+});
+
 test("registers Qwen thinking compatibility only for verified official hybrid endpoints", () => {
   const { file } = tempConfig();
   const store = new ProviderStore(file, () => {}, { ARCANE_SPARK_ENABLED: "0" }, testSecretStorage());
