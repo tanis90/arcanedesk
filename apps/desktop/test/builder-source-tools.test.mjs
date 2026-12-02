@@ -299,16 +299,30 @@ function harness(t, {
   let importStartCalls = 0;
   let planCalls = 0;
   const selectedPacks = new Set(["pack-a"]);
-  service.lobbyCampaignPacksGet = async ({ campaignId }) => {
-    page.state.campaignPacksGetCalls.push({ campaignId });
+  const packsPage = ({ campaignId, cursor = null, includeBuiltins = true }) => {
+    const pageSize = Math.max(1, Math.min(50, Number(page.state.campaignPacksPageSize) || 50));
+    const all = [...selectedPacks];
+    const offset = Number(cursor) || 0;
+    const refs = all.slice(offset, offset + pageSize).map(packId => ({
+      packId, ownerPid: "pid-1", addedAt: "2026-01-01T00:00:00.000Z", missing: false,
+    }));
+    const nextRefCursor = offset + refs.length < all.length ? String(offset + refs.length) : null;
     return {
       campaignId,
       revision: page.state.campaignRevision,
-      selected: [...selectedPacks],
-      missing: [],
-      builtIn: [{ id: "srd", readOnly: true }],
+      refs,
+      refTotal: all.length,
+      refLimit: pageSize,
+      nextRefCursor,
+      ...(includeBuiltins === false ? {} : { builtIn: [{ id: "srd", readOnly: true }] }),
       enabledSources: { srd: true },
     };
+  };
+  service.lobbyCampaignPacksGet = async ({ campaignId, cursor = null, limit = null, includeBuiltins = true }) => {
+    page.state.campaignPacksGetCalls.push({
+      campaignId, cursor, limit, includeBuiltins, revision: page.state.campaignRevision,
+    });
+    return packsPage({ campaignId, cursor, includeBuiltins });
   };
   if (!packsUpdate) {
     service.lobbyCampaignPacksUpdate = async ({ campaignId, expectedRevision, add, remove }) => {
@@ -316,7 +330,7 @@ function harness(t, {
       if (String(expectedRevision) !== String(page.state.campaignRevision)) throw Object.assign(new Error("stale revision"), { code: "REVISION_MISMATCH" });
       for (const packId of add ?? []) selectedPacks.add(packId);
       page.state.campaignRevision += 1;
-      return { campaignId, revision: page.state.campaignRevision, selected: [...selectedPacks] };
+      return { ...packsPage({ campaignId }), selected: [...selectedPacks] };
     };
   }
   service.builderSourceImportStart = async payload => {
@@ -826,6 +840,69 @@ test("revision drift re-reads the campaign selection without re-running the impo
   assert.equal(h.page.state.campaignPacksUpdateCalls.length, 2);
   assert.equal(h.importStartCalls(), 1);
   assert.ok(h.page.state.campaignPacksGetCalls.length >= 3, "selection is re-read after drift");
+});
+
+test("attach reads every refs page before deciding an already-selected target beyond page 1", async t => {
+  const h = harness(t);
+  h.page.state.campaignPacksPageSize = 50;
+  h.selectedPacks.clear();
+  for (let i = 0; i < 55; i += 1) h.selectedPacks.add(`user-filler.pack-${String(i).padStart(2, "0")}`);
+  h.selectedPacks.add("user-alice-homebrew.classes");
+  h.selectedPacks.add("user-alice-homebrew.spells");
+  const result = await h.tool.execute("paged-already-selected", ARGS);
+  assert.equal(result.details.status, "completed", JSON.stringify(result.details));
+  assert.equal(h.page.state.campaignPacksUpdateCalls.length, 0, "page 2 target is already selected; no write");
+  assert.equal(h.page.state.campaignPacksGetCalls.length, 3, "one preflight read plus two refs pages");
+  assert.deepEqual(h.page.state.campaignPacksGetCalls.map(call => call.cursor), [null, null, "50"]);
+  assert.deepEqual(result.details.campaign.attachedPackIds, ["user-alice-homebrew.classes", "user-alice-homebrew.spells"]);
+});
+
+test("attach writes a target beyond page 1 and re-reads every page after the write", async t => {
+  const h = harness(t);
+  h.page.state.campaignPacksPageSize = 50;
+  h.selectedPacks.clear();
+  for (let i = 0; i < 55; i += 1) h.selectedPacks.add(`user-filler.pack-${String(i).padStart(2, "0")}`);
+  h.selectedPacks.add("user-alice-homebrew.classes");
+  const result = await h.tool.execute("paged-write", ARGS);
+  assert.equal(result.details.status, "completed", JSON.stringify(result.details));
+  assert.deepEqual(h.page.state.campaignPacksUpdateCalls.map(call => call.add.join(",")), ["user-alice-homebrew.spells"]);
+  assert.equal(h.page.state.campaignPacksGetCalls.length, 5, "one preflight read plus two pages before and after the write");
+  assert.deepEqual(h.page.state.campaignPacksGetCalls.map(call => call.cursor), [null, null, "50", null, "50"]);
+  assert.deepEqual(result.details.campaign.attachedPackIds, ["user-alice-homebrew.classes", "user-alice-homebrew.spells"]);
+});
+
+test("revision drift between refs pages retries the whole selection read without replaying the import", async t => {
+  const h = harness(t);
+  h.page.state.campaignPacksPageSize = 50;
+  h.selectedPacks.clear();
+  for (let i = 0; i < 60; i += 1) h.selectedPacks.add(`user-filler.pack-${String(i).padStart(2, "0")}`);
+  const originalGet = h.service.lobbyCampaignPacksGet;
+  let getCalls = 0;
+  h.service.lobbyCampaignPacksGet = async args => {
+    getCalls += 1;
+    if (getCalls === 2) h.page.state.campaignRevision += 1;
+    return await originalGet(args);
+  };
+  const result = await h.tool.execute("paged-revision-drift", ARGS);
+  assert.equal(result.details.status, "completed", JSON.stringify(result.details));
+  assert.equal(h.importStartCalls(), 1);
+  assert.equal(h.page.state.campaignPacksUpdateCalls.length, 1);
+  assert.ok(h.page.state.campaignPacksGetCalls.length >= 4, "selection read restarts after page revision drift");
+});
+
+test("legacy selected-only campaign response still attaches (old service transition)", async t => {
+  const h = harness(t);
+  h.service.lobbyCampaignPacksGet = async ({ campaignId }) => ({
+    campaignId,
+    revision: h.page.state.campaignRevision,
+    selected: [...h.selectedPacks],
+    missing: [],
+  });
+  const result = await h.tool.execute("legacy-selected", ARGS);
+  assert.equal(result.details.status, "completed", JSON.stringify(result.details));
+  assert.deepEqual(h.page.state.campaignPacksUpdateCalls.map(call => call.add.join(",")), [
+    "user-alice-homebrew.classes,user-alice-homebrew.spells",
+  ]);
 });
 
 test("persistent revision drift is partial with the job id and no import replay", async t => {

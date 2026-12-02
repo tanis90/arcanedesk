@@ -28,11 +28,12 @@ mt compat 大厅里有两层内容资源：**个人内容包库**（上传后归
 - `map_lobby_return`：无参数，把当前游戏页送回大厅；回执给出真实 `returnPlayUrl`，大厅动作结束后用它回原战役（见下节）。
 - `map_lobby_import_start`：上传/替换内容包的写入口，入参 `{sourcePath, expectedKind?, failurePolicy?}`。
 - `map_lobby_import_job`：`{jobId, action:"status", waitMs?}` 或 `{jobId, action:"cancel"}`。
-- `map_api_call（lobbyPacksList / lobbyPackRead）`：只读。`{}` 或 `{moduleId}` 读库清单；`{packId, query?, cursor?, limit?}` 分页预览条目。
+- `map_api_call（lobbyPacksList / lobbyPackRead）`：只读。`{moduleId?, cursor?, limit?}` 读库清单（默认 50 / 最大 100）；`{packId, query?, cursor?, limit?}` 分页预览条目（默认 50 / 最大 100）。
 - `map_api_call({ id: "lobbyCampaignsList", args: {} })`：只读，按名字找战役 `id`。
-- `map_api_call({ id: "lobbyCampaignPacksGet", args: { campaignId } })`：只读，读战役当前选包、missing、内建只读组、SRD 开关与 `revision`。
-- `map_api_call({ id: "lobbyCampaignPacksUpdate", args: { campaignId, expectedRevision, add, remove, enabledSourcesPatch } })`：选包唯一写入口，`{campaignId, expectedRevision, add?, remove?, enabledSourcesPatch?}`。
-- `map_api_call({ id: "lobbyPacksDelete", args: { packIds, expectedRevision } })`：库删除唯一写入口，`{packIds, expectedRevision}`。
+- `map_api_call({ id: "lobbyCampaignPacksGet", args: { campaignId, includeBuiltins?, cursor?, limit? } })`：只读，分页读战役 `refs`（默认 50 / 最大 50），含 `ownerPid`/`addedAt`/`missing`；每页带 `refTotal`/`refLimit`/`nextRefCursor`，`selectedCount`/`missingCount`/`revision` 始终是全量。需要完整选区时按 `nextRefCursor` 收齐；后续页可传 `includeBuiltins:false` 省略内建组。
+- `map_api_call({ id: "lobbyCampaignPacksUpdate", args: { campaignId, expectedRevision, add, remove, enabledSourcesPatch } })`：选包唯一写入口。回执是精简版：`before`/`after`/`readback` 都只有计数与来源，`after` 不再带 `refs`；完整写前/写后状态用上面的分页 `lobbyCampaignPacksGet` 取。
+- `map_api_call({ id: "lobbyPacksDeletePreview", args: { packIds, expectedRevision?, campaignCursor?, campaignLimit? } })`：只读影响预览；受影响战役默认 50 / 最大 50 分页，按 `nextCampaignCursor` 翻页，`affectedCampaignCount` 是全量。
+- `map_api_call({ id: "lobbyPacksDelete", args: { packIds, expectedRevision } })`：库删除唯一写入口；工具会自动先取一次影响预览再审批。
 
 大厅工具不在 `activatedTools` 里、`profile` 不是 `mtcompat`，或 `page.path` 不是大厅时，停下来让用户更新/重开 ArcaneDesk；不要改用页面脚本、裸 HTTP 或旧脚本。登录完成后重试原来的大厅操作，不用 `foundry_open` 轮询，不用 `world_status` 检查大厅，也不在 `lobby.html` 或 `/auth/**` 调用 `map_page_eval`、`foundry_screenshot`。
 
@@ -62,37 +63,37 @@ mt compat 大厅里有两层内容资源：**个人内容包库**（上传后归
 4. 工具解析后会给出 module id、版本、包数量、条目数、素材体积与“同 moduleId 将替换旧包”的判断（以返回的 `plan` 为准）。走 App 现有审批；拒绝则零写入。
 5. 返回 `{jobId, plan}` 后，用 `map_lobby_import_job` 跟进。轮询只说 `phase`/`progress`/`currentItem`/`failureCount`，完整报告在终态读。
 6. 替换语义：同 moduleId 的旧包会在本次素材上传/复用完成后、新包写库前 purge（只清旧包的 meta/条目/批次，保留本次要用的资源），随后写入新包；**其它 moduleId 的包不动**，世界快照不动，可复用的素材继续复用。不要为了“更新”先删旧包——替换会自动完成，先删只会白丢素材与批次。
-7. 完成后用 `map_api_call({ id: "lobbyPacksList", args: {} })` 回读库清单与新的 `revision`，在报告里给出实际包名、条目数与替换结果。
+7. 完成后用 `map_api_call({ id: "lobbyPacksList", args: {} })` 回读库清单与新的 `revision`（`packCount` 是整库包数；有 `moduleId` 过滤时看 `total`），在报告里给出实际包名、条目数与替换结果。
 
 ## 清单与条目预览（只读）
 
-- `map_api_call({ id: "lobbyPacksList", args: {} })`：库清单，含 `revision` 与按 moduleId 分组的包。报告总数、模块数、包名与条目数即可，不倾倒整份清单。
-- `map_api_call({ id: "lobbyPacksList", args: { moduleId } })`：只看某个 module 的全部包；判断“是否已上传/是否需要替换/整组合集删除”时用。
-- `map_api_call({ id: "lobbyPackRead", args: { packId, query, cursor, limit } })`：条目预览，强制分页（`limit` 最大 50）。一次只取一页；用 `query` 缩小范围；需要继续时带上一页返回的 `nextCursor`。不要为了“看全”把几千条一次拉进上下文，也不要逐条复述——只说命中数、首页样例与分页状态。
+- `map_api_call({ id: "lobbyPacksList", args: { cursor?, limit? } })`：库清单，含 `revision` 与按 moduleId 分组的当前页包。默认 50 / 最大 100；`packCount` 是整库包数，`total` 才是当前过滤的命中数。报告总数、模块数、包名与条目数即可，不倾倒整份清单。
+- `map_api_call({ id: "lobbyPacksList", args: { moduleId, cursor?, limit? } })`：只看某个 module 的包；判断“是否已上传/是否需要替换/整组合集删除”时用，按 `nextCursor` 翻到末页再汇总。
+- `map_api_call({ id: "lobbyPackRead", args: { packId, query?, cursor?, limit? } })`：条目预览，强制分页（默认 50 / `limit` 最大 100）。一次只取一页；用 `query` 缩小范围；需要继续时带上一页返回的 `nextCursor`。不要为了“看全”把几千条一次拉进上下文，也不要逐条复述——只说命中数、首页样例与分页状态。
 - 读取失败不等于空库：保留上次已知信息，明确说“读取失败”，不要让用户以为包丢了而重复上传。
 
 ## 战役选包：勾选 / 取消
 
 1. `map_api_call({ id: "lobbyCampaignsList", args: {} })` 按名字找战役；重名且无法唯一确定时只问这一句。不要按列表顺序猜。
-2. `map_api_call({ id: "lobbyCampaignPacksGet", args: { campaignId } })` 读当前状态：已选引用、`missing`、内建只读组（SRD/核心来源）、SRD 两旗与 `revision`。
+2. `map_api_call({ id: "lobbyCampaignPacksGet", args: { campaignId, limit: 50 } })` 读当前状态：当前页 `refs`（`missing` 标在每条引用上）、`refTotal`/`nextRefCursor`、全量 `selectedCount`/`missingCount`、内建只读组（SRD/核心来源）、SRD 两旗与 `revision`；有 `nextRefCursor` 时继续翻页收齐。
 3. 用大白话说明将发生的变化：新增哪些包、取消哪些包、哪些是 missing、哪些内建组只读不可动。新增前用 `lobbyPacksList` 确认包在本人库里；不要引用别人的包。
 4. 调用 `map_api_call({ id: "lobbyCampaignPacksUpdate", args: { campaignId, expectedRevision, add, remove, enabledSourcesPatch } })`：
    - `expectedRevision` 用第 2 步读到的值，原样传；
    - `add`/`remove` 是 `packId` 字符串数组；身份/归属由工具按当前会话合并，不要传对象或手填别人的 `ownerPid`；
    - 只改 SRD 2024/2014 开关时才传 `enabledSourcesPatch`，它是合并补丁，不覆盖其它字段；
    - 增量合并：未涉及的引用、missing 引用、`ownerPid`、其它 `enabledSources` 字段都保留。
-5. 走 App 现有审批；成功后读回真实结果。`packsRev` 由服务在 PUT 后恰好 bump 一次，你不需要手动写；play 端收到广播后重拉聚合内容。世界里已导入的文档不变，新选包从后续取用开始生效。
+5. 走 App 现有审批；成功后用回执的 `after.selectedCount` 核对计数。需要完整 `refs` 时，从首页重新调用分页 `lobbyCampaignPacksGet` 并按 `nextRefCursor` 收齐（`readback` 只有计数与来源，不要再找 `refs`/`selected`/`missing` 数组）。`packsRev` 由服务在 PUT 后恰好 bump 一次，你不需要手动写；play 端收到广播后重拉聚合内容。世界里已导入的文档不变，新选包从后续取用开始生效。
 6. `expectedRevision` 过期：零写入。重新调用 `lobbyCampaignPacksGet`，把新状态重新讲给用户再走审批，不要用旧 revision 重试。
 
 ## 删除内容包
 
-1. 先用 `map_api_call({ id: "lobbyPacksList", args: {} })` 拿最新的库 `revision`；要删整个 module 时用 `{moduleId}` 读出它的全部 `packId`，一次收集、一次提交，不要逐包循环。
+1. 先用 `map_api_call({ id: "lobbyPacksList", args: {} })` 拿最新的库 `revision`；要删整个 module 时用 `{moduleId, cursor?, limit?}` 分页读到末页（默认 50 / 最大 100），收集它的全部 `packId`。超过 100 个时按每批 ≤100 分批，每批前重新读库 revision 并走一次审批，不要写“一次提交全部”或逐包循环。
 2. 讲清影响后再走 App 审批：
    - 删除的是库里的包：meta、全部条目与关联导入批次一起清理；素材按大厅的引用保护规则处理，以工具返回的清理结果为准；
    - 引用它的战役会显示 `missing`，play 聚合跳过；**已导入世界的快照不变**；
    - 引用不会自动移除；用户想清掉引用，事后再用 `lobbyCampaignPacksUpdate` 的 `remove`（另一次审批）；
    - 内建 SRD/未知来源不可删，工具会拒绝。
-3. 调用 `map_api_call({ id: "lobbyPacksDelete", args: { packIds, expectedRevision } })`，`expectedRevision` 必须是第 1 步刚读到的库 revision。工具自动先取影响预览，再审批执行，不要传 JavaScript 或额外文件。
+3. 先用 `map_api_call({ id: "lobbyPacksDeletePreview", args: { packIds, expectedRevision, campaignLimit: 50 } })` 只读汇总影响面；有 `nextCampaignCursor` 就按游标翻页。然后调用 `map_api_call({ id: "lobbyPacksDelete", args: { packIds, expectedRevision } })`，`expectedRevision` 必须是本批刚读到的库 revision。工具自动先取一次影响预览，再审批执行，不要传 JavaScript 或额外文件。每批 ≤100 个 pack，批与批之间重新读 revision 并重新审批。
 4. 成功后报告实际清理结果（包/条目/批次/素材）。`expectedRevision` 过期时零写入，重读后再来；不要盲目重试。
 5. 删除不推送 play 端；用户下次重拉时看到 missing 属正常现象，不要把它当故障自动补包。
 
@@ -107,6 +108,7 @@ mt compat 大厅里有两层内容资源：**个人内容包库**（上传后归
 | `map_lobby_return` 报错 | `CAPABILITY_UNAVAILABLE` = 页面/runtime 版本不足：重开大厅或让用户更新 App；`PROFILE_MISMATCH` = 当前不是 ready 的 mtcompat 游戏页（或 URL 缺 `?campaign=`），从大厅重新打开该战役；`TARGET_CHANGED` = 面板没有落到预期大厅：不重放，先 `foundry_open` 确认当前页面再按实际情况重来；`LOGIN_REQUIRED` = 结束本轮让用户登录；`JOB_INDETERMINATE` = 结果无法确认，不要自动重放。 |
 | `JOB_NOT_FOUND` | 这个 job 不在当前 App 会话里（App 重启或页面已换）：不要重放；回大厅用库清单/战役状态对账。 |
 | `INPUT_INVALID` / `ABORTED` | 参数不合法或调用被取消：修正参数/报告取消；不要原样重试。 |
+| `OUTPUT_TOO_LARGE` | 单次工具输出超过 32,000 字符（按 pretty JSON 计长），整份结果被扣下。不要提高上限或重试同一参数；库/条目/战役选区按 `nextCursor`/`nextRefCursor` 分页，删除预览按 `nextCampaignCursor` 分页，或用 `moduleId`/`query` 收窄。写操作 `retry:false` 且原状态已保留，先用窄读核对实际状态，不要重放写入。 |
 | `REVISION_MISMATCH` | 读后状态已变（当前 revision 已变）：零写入，重新读取并把新状态重新展示、重新审批。 |
 | 选包写入被拒 | 包不存在于本人库、引用了别人的包、或超过战役包数上限：照工具错误说明，不猜、不绕过。 |
 | `JOB_INDETERMINATE` | 页面导航/刷新/崩溃打断：结果未知。重开大厅先用 `lobbyPacksList` / `lobbyCampaignsList` 对账，不自动重放导入。 |

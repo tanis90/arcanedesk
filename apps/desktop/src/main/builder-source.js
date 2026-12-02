@@ -28,6 +28,8 @@ const JOB_WAIT_BUDGET_MS = 5 * 60_000;
 const JOB_STATUS_WAIT_MS = 25_000;
 const PLAY_READY_TIMEOUT_MS = 30_000;
 const PACK_REVISION_READS = 3;
+const PACK_REFS_PAGE_LIMIT = 50;
+const PACK_REFS_MAX_PAGES = 10_000;
 
 const exact = properties => Type.Object(properties, { additionalProperties: false });
 
@@ -747,16 +749,78 @@ function revisionOf(value) {
   return revision === undefined ? null : revision;
 }
 
+function selectedPackIdsFromRefs(refs) {
+  const out = new Set();
+  for (const ref of refs) {
+    if (!ref || ref.missing === true) continue;
+    const id = ref.packId ?? ref.fullId ?? ref.id;
+    if (id) out.add(String(id));
+  }
+  return out;
+}
+
+function refsOf(value) {
+  return Array.isArray(value?.refs) ? value.refs : null;
+}
+
+/**
+ * 读战役选包。新协议 refs 默认 50/页：按 nextRefCursor 收齐并校验每页 revision；
+ * 旧服务/旧夹具只有 selected 时保留兼容，但新协议路径必须完整 refs 才能判 add。
+ */
+async function readCampaignPackSelection(client, { campaignId, signal }) {
+  let revision = null;
+  let cursor = null;
+  let pages = 0;
+  const refs = [];
+  let sawRefs = false;
+  while (true) {
+    if (pages >= PACK_REFS_MAX_PAGES) {
+      throw new MtLobbyError("PACK_SELECTION_INCOMPLETE", "Campaign pack refs pagination exceeded its page limit");
+    }
+    pages += 1;
+    const value = await client.call("lobbyCampaignPacksGet", {
+      campaignId,
+      includeBuiltins: false,
+      limit: PACK_REFS_PAGE_LIMIT,
+      ...(cursor ? { cursor } : {}),
+    }, { signal });
+    const pageRevision = revisionOf(value);
+    if (revision === null) revision = pageRevision;
+    else if (String(pageRevision) !== String(revision)) {
+      throw new MtLobbyError("REVISION_MISMATCH", "Campaign pack selection changed while reading refs; the import was not replayed");
+    }
+    const pageRefs = refsOf(value);
+    if (!pageRefs) return { revision, selected: selectedPackIds(value) };
+    sawRefs = true;
+    refs.push(...pageRefs);
+    cursor = value?.nextRefCursor ?? null;
+    const total = Number(value?.refTotal);
+    if (!cursor) {
+      if (Number.isFinite(total) && refs.length !== total) {
+        throw new MtLobbyError("PACK_SELECTION_INCOMPLETE", `Campaign pack refs read ${refs.length} of ${total}`);
+      }
+      break;
+    }
+  }
+  return { revision, selected: sawRefs ? selectedPackIdsFromRefs(refs) : new Set() };
+}
+
 /** 选包增量 add；revision 漂移只重读选包，绝不重跑导入。 */
 async function attachCampaignPacks(client, { campaignId, packIds, signal }) {
   let lastRevision = null;
+  let wrote = false;
   for (let attempt = 0; attempt < PACK_REVISION_READS; attempt += 1) {
-    const current = await client.call("lobbyCampaignPacksGet", { campaignId }, { signal });
-    lastRevision = revisionOf(current);
-    const selected = selectedPackIds(current);
-    const add = packIds.filter(packId => !selected.has(packId));
+    let current;
+    try {
+      current = await readCampaignPackSelection(client, { campaignId, signal });
+    } catch (error) {
+      if (errorCodeOf(error) === "REVISION_MISMATCH") continue;
+      throw error;
+    }
+    lastRevision = current.revision;
+    const add = packIds.filter(packId => !current.selected.has(packId));
     if (!add.length) {
-      return { attachedPackIds: packIds, packsRev: lastRevision, updated: false };
+      return { attachedPackIds: packIds, packsRev: lastRevision, updated: wrote };
     }
     try {
       await client.call("lobbyCampaignPacksUpdate", {
@@ -764,15 +828,21 @@ async function attachCampaignPacks(client, { campaignId, packIds, signal }) {
         expectedRevision: lastRevision,
         add,
       }, { signal });
+      wrote = true;
     } catch (error) {
       const code = errorCodeOf(error);
       if (code === "REVISION_MISMATCH" || /revision/i.test(String(error?.message ?? ""))) continue;
       throw error;
     }
-    const after = await client.call("lobbyCampaignPacksGet", { campaignId }, { signal });
-    lastRevision = revisionOf(after);
-    const selectedAfter = selectedPackIds(after);
-    const missing = packIds.filter(packId => !selectedAfter.has(packId));
+    let after;
+    try {
+      after = await readCampaignPackSelection(client, { campaignId, signal });
+    } catch (error) {
+      if (errorCodeOf(error) === "REVISION_MISMATCH") continue;
+      throw error;
+    }
+    lastRevision = after.revision;
+    const missing = packIds.filter(packId => !after.selected.has(packId));
     if (!missing.length) {
       return { attachedPackIds: packIds, packsRev: lastRevision, updated: true };
     }
