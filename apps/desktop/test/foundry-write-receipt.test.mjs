@@ -62,3 +62,19 @@ test("an object-shaped verification (actorAdvance) survives normalization with i
   assert.equal(result.steps[0].summary, "class:1:HitPointsAdvancement:0 class");
   assert.doesNotMatch(JSON.stringify(jsonSafe(result)), /\[Circular\]/);
 });
+
+test("HUD receipts keep dryRun, diff, written and readState verbatim", () => {
+  const readState = { actorUuid: "Actor.a", signature: "rules-1:layout" };
+  const diff = [{ op: "move", uuid: "Actor.a.Item.i", before: null, after: { container: "hotbar", index: 0, slot: "0-0" } }];
+  const result = normalizeFoundryWriteReceipt({
+    status: "completed",
+    steps: [{ step: "hudApply", state: "completed", targets: ["Actor.a"], dryRun: true, diff }],
+    verification: [{ actorUuid: "Actor.a", readState, written: false }],
+    warnings: [],
+  }, { action: "hudApply", args: {} });
+  assert.equal(result.steps[0].dryRun, true);
+  assert.deepEqual(result.steps[0].diff, diff);
+  assert.equal(result.steps[0].summary, "hudApply: completed");
+  assert.deepEqual(result.verification, [{ actorUuid: "Actor.a", readState, written: false }]);
+  assert.deepEqual(result.warnings, []);
+});

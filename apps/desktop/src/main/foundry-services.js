@@ -54,6 +54,11 @@ export class FoundryServices {
     return this.readContent("actorRead", params, signal);
   }
 
+  /** BG3 HUD 读：与 actorRead 同一 readRef 词汇表，readState 只留在会话里。 */
+  async hudRead(params, signal) {
+    return this.readContent("hudRead", params, signal);
+  }
+
   async sceneRead(params, signal) {
     return this.readContent("sceneRead", params, signal);
   }
@@ -72,13 +77,22 @@ export class FoundryServices {
     return this.writeContent(action, params, binding, toolCallId, signal);
   }
 
+  /**
+   * BG3 HUD 布局写：hudLayout 是普通 Actor flags，走同一审批/readRef/world/操作日志
+   * 通道。dryRun 也在这里登记（审计不降档），是否真正落库由页面 runtime 的 layout.apply
+   * 保证；桌面不做第二套写入路径。
+   */
+  async hudApply(params, binding, toolCallId, signal) {
+    return this.writeContent("hudApply", params, binding, toolCallId, signal);
+  }
+
   async writeScene(params, binding, toolCallId, signal) {
     return this.writeContent("sceneApply", params, binding, toolCallId, signal);
   }
 
   async writeContent(action, params, binding, toolCallId, signal) {
     const reject = (code, message) => ({ status: "rejected", code, message });
-    if (this.mode !== "prep" || !["actorCreate", "actorEdit", "actorGrantItems", "actorAdvance", "sceneApply", "imageApply"].includes(action)) return reject("MODE_FORBIDDEN", "Content editing is prep-only");
+    if (this.mode !== "prep" || !["actorCreate", "actorEdit", "actorGrantItems", "actorAdvance", "hudApply", "sceneApply", "imageApply"].includes(action)) return reject("MODE_FORBIDDEN", "Content editing is prep-only");
     const replay = this.store.replay({ taskId: binding.taskId, toolCallId, action, input: params });
     if (replay) return replay;
     const { readRef, ...values } = params;

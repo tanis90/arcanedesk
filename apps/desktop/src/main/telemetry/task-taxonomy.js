@@ -15,6 +15,7 @@ export function toolFamily(toolName) {
     case "world_status":
     case "foundry_content_search":
     case "foundry_actor_get":
+    case "foundry_hud_get":
     case "foundry_scene_get":
     // 镜像模块查询只读：解析/排队远端缓存，不写 Foundry 世界。
     case "foundry_module_prepare":
@@ -32,6 +33,7 @@ export function toolFamily(toolName) {
     case "foundry_actor_update":
     case "foundry_image":
     case "foundry_actor_grant_items":
+    case "foundry_hud_apply":
     case "foundry_scene_apply":
       return "combat.execute";
     case "map_builder_source_attach":
@@ -75,6 +77,7 @@ export function actionFamily(action) {
     case "advancementPlan":
     case "compendiumBrowse":
     case "actorRead":
+    case "hudRead":
     case "sceneRead":
     case "builderSourcePlan":
       return "world_info";
@@ -91,6 +94,7 @@ export function actionFamily(action) {
     case "actorEdit":
     case "imageApply":
     case "actorGrantItems":
+    case "hudApply":
     case "sceneApply":
       return "execute_turn";
     default:

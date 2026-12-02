@@ -2,12 +2,12 @@
 // 自写 agent runtime 的只读 + 写集 + 两个战斗 action。
 // 宿主（foundry-sdk 客户端，az packages/foundry-sdk/src/client.ts:331 custom runtimeSource）
 // 以「函数源串」装载本 runtime 替代 412KB Foundry 原版；契约沿用（ADR D8）：签名
-// async (action, args, options)、protocolVersion 握手（v0.9.0 起 = 3：新增 navigateToLobby
-// play→lobby 退出 action，纯增量——v2 词汇原样兼容）、错误码约定
+// async (action, args, options)、protocolVersion 握手（v0.9.0 = 3：navigateToLobby；
+// v0.10.0 = 4：apiOperationSearch/apiCall；v0.12.0 = 5：大厅 list 摘要/分页读面；v0.12.1 = 5：战役选包精简回执，均为增量）、错误码约定
 // Error("CODE: message")、GM 门 = options.requireGM !== false && !game.user.isGM。
 // 本模块无副作用，只注册两个句柄：
 //   window.__MT_AGENT_RUNTIME__        —— 页内可直接调用的函数（调试/本仓库门槛）
-//   window.__MT_AGENT_RUNTIME_SOURCE__ —— 函数源串（首行 `// mt-agent-runtime v0.9.0`
+//   window.__MT_AGENT_RUNTIME_SOURCE__ —— 函数源串（首行 `// mt-agent-runtime v0.12.1`
 //     协议头 + 括号包裹表达式；az 端 `(source)(action,args,options)` 包装与裸 eval 均可求值）。
 //   宿主装载路径：fetch 本文件 → 取源串（或按协议头行直取源体）→ 装载。
 // 铁律：函数体只允许引用页面全局（globalThis 上的 game/canvas/fromUuid/location 等）——
@@ -23,9 +23,10 @@
 //
 // 方案 B play → lobby（2026-11-13，foundry-open-lobby-return-plan §3.2）：navigateToLobby({})
 // 同样在 game/ready/GM 门之前薄分发到 globalThis.__MT_PLAY_EXIT__（web/play-exit.mjs 自装配，
-// play.html 静态装载）——与用户点设置页「返回战役大厅」同一条实现：URL ?campaign= 取战役
-// 身份、清 live client/续期定时器、保留会话、原生导航 lobby.html。回执形状/失败语义见该
-// 计划 §3.1/§3.3；句柄缺席（旧部署页）CAPABILITY_UNAVAILABLE，由 Desktop fail-closed。
+// play.html 静态装载）——与左缘战役快捷操作入口（web/campaign-quick-actions.mjs）同一条实现：
+// URL ?campaign= 取战役身份、清 live client/续期定时器、保留会话、原生导航 lobby.html。回执
+// 形状/失败语义见该计划 §3.1/§3.3；句柄缺席（旧部署页）CAPABILITY_UNAVAILABLE，由 Desktop
+// fail-closed。
 //
 // M2 语义源：az packages/foundry-sdk/src/runtime-source.ts（同 owner Apache-2.0，逻辑自由
 // 移植，API 调用按本仓库 shim 实况适配）。契约形状以 az contracts.ts 为准：staticContext/
@@ -51,6 +52,20 @@
 // 读面兜底：shim 不在构造期跑系统 _migrateData（会重写 legacy damage.parts 破坏旧消费面），
 // 旧版 preparation.mode → system.method 的归一由 spellMethodOf 兜底（见该函数注释）。
 //
+// BG3 HUD 薄适配（2026-12-02，契约 /tmp/bg3-hud-implementation-contract.md）：hudRead/hudApply
+// 只经页面全局 ui.BG3HOTBAR.layout 转发（read/apply），不复制 BG3 规则库、不实现添加动作
+// （添加继续走 actorGrantItems）。句柄/成员缺席 → CAPABILITY_UNAVAILABLE（hudRead 抛、
+// hudApply 转 rejected），绝不落到 pageEval。hudApply 只接受 move/hide/unhide/activeSet/reset
+// 的精确字段形状；add/extraRefs/任意 JS 一律 INPUT_INVALID。runtime 只把 {dryRun,
+// expectedReadState} 交给 BG3，由 BG3 执行 setFlag/unsetFlag——runtime 不替换 Actor.flags/
+// system/items。requestId 幂等走页内 Symbol 日志（同 Actor + 同操作 + 同 dryRun 重放原回执，
+// 不重复写；同 id 异输入 REQUEST_ID_CONFLICT 零写）；readState 形状在 runtime 校验，signature
+// 漂移由 BG3 以 READ_REF_STALE 拒绝。BG3 写前校验码（INVALID_ACTOR/INVALID_LAYOUT/
+// INVALID_OPERATION/INVALID_OPTION 等）原样 rejected 零写；READBACK_MISMATCH 是写后读回异常，
+// 走 indeterminate/partial，绝不伪装成可安全重试的写前 rejected。回执沿用 PlayWriteReceipt
+// 的 steps/verification/warnings 形状。新增 action 为增量能力，握手版本保持 0.12.1 /
+// protocolVersion 5（同 0.12.1 战役选包回执的精简先例，不制造无谓的协议断点）。
+//
 // 阶段 11 M4：advancementPlan / actorAdvance（az 08/09 fragment 移植；契约 contracts.ts
 // :446/:467/:552-570）。bySlot 槽位寻址（无共享桶）、全有或全无（缺任一必选零写入整拒：
 // ADVANCEMENT_NEEDS_CHOICE 带 need/have；CHOICE_SLOT_UNKNOWN 列合法键）、HP 1 级 max 其余
@@ -71,6 +86,13 @@
 // 阶段 12 M6-C：choices.hp 按级区分——只作用于目标级（掷骰结果整数或显式 "avg"），历史级
 // 重放以卡面 class 物 HitPoints advancement 已存 value 为准（掷骰史不被平均化重写；数字越界
 // 前置整拒 HP_ROLL_OUT_OF_RANGE 零写入）。默认路径（不传 choices.hp）输出与 M6-A/B 逐字节一致。
+//
+// 跨来源职业/子职业（v0.11.1）：来源身份与规则兼容分离。class/subclass 的精确 UUID 是选择
+// 身份；可选集合 = 当前战役可用的系统包 + 模块包 + 已启用用户包（不再限定同一
+// user-<module> 命名空间）。subclass 只按 type=subclass、classIdentifier 与职业一致、规则
+// 版本兼容汇集；ItemGrant/ItemChoice（含显式 pool 与可枚举空池）同样跨包可见/可授，但仍
+// 保留结构化类型/等级/职业关联校验与 userPackEnabled/assertUserPackGrantable/
+// assertAdvancementSourcesEnabled 写前门——停用用户包不因 game.packs 残留回流，未登记包不猜。
 //
 // Agent API 线 M1（task.md 核心契约「apiSurface action」）：读集 action apiSurface——
 // 数据来源 = 页面全局 __MT_API_SURFACE__ 注册表（web/api-surface.mjs 装配：手写声明条目 +
@@ -141,11 +163,66 @@
 //   - 守卫错误码沿用 az 词汇：READ_REF_INVALID（身份/缺失，宿主 foundry-services.js:88
 //     同码预检）/ READ_REF_STALE（受影响字段漂移）。
 (() => {
-  const RUNTIME = { name: "mt-agent-runtime", version: "0.10.0", protocolVersion: 4 };
+  const RUNTIME = { name: "mt-agent-runtime", version: "0.12.1", protocolVersion: 5 };
+
+  // —— already-owned 共享纯模块装载（方案 §3.3 调用点 3 的复用方式）——
+  // 两个函数只有一份实现：web/studio/feat-context.mjs + feat-prereq.mjs。本文件保持**零静态
+  // import**（tools/arcane-e2e/lib/sdk.mjs 以 vm 求值源码提取源串，静态 ESM 语法会 SyntaxError；
+  // runtime 函数体也严禁闭包捕获）。动态 import 在模块作用域执行一次，把编译好的函数挂到页面
+  // 全局；函数体只经 g 取用。无动态 import 的宿主（vm 源串档）里注册缺席 → fail-open。
+  (function installFeatContext() {
+    const target = typeof window !== "undefined" ? window : globalThis;
+    if (!target || target.__MT_FEAT_CONTEXT__) return;
+    try {
+      Promise.all([import("./studio/feat-context.mjs"), import("./studio/feat-prereq.mjs")])
+        .then(([context, prereq]) => {
+          target.__MT_FEAT_CONTEXT__ = {
+            canonicalItemKey: context.canonicalItemKey,
+            featKeyOf: context.featKeyOf,
+            collectGrantedFeatKeys: context.collectGrantedFeatKeys,
+            repeatableOfPrerequisites: context.repeatableOfPrerequisites,
+            featIdentifierContext: context.featIdentifierContext,
+            alreadyOwned: prereq.alreadyOwned,
+            ownershipOf: prereq.ownershipOf,
+            evaluateFeatEligibility: prereq.evaluateFeatEligibility,
+            evaluateFeatSelection: prereq.evaluateFeatSelection,
+            featSelectionGateSlots: prereq.featSelectionGateSlots,
+            prerequisiteItemSummary: prereq.prerequisiteItemSummary,
+          };
+        }, () => { /* 模块不可用：保持缺席（fail-open） */ });
+    } catch { /* 同上 */ }
+  })();
+
+  // —— 书 pack 动态发现（M3）共享纯模块装载 ——
+  // 实现唯一源 = web/content-book-packs.mjs（与 studio/data.mjs 共用）。与 feat-context 同一
+  // 装载方式：模块作用域动态 import，把函数挂到页面全局；函数体只经 g 取用。vm 源串档没有
+  // 动态 import → 句柄缺席，runtime 内联的最小回退只做「bookId 读取 + 缺书文案」，不做别名
+  // 或目录推导（绝不按包名猜书、猜规则）。
+  (function installContentBooks() {
+    const target = typeof window !== "undefined" ? window : globalThis;
+    if (!target || target.__MT_CONTENT_BOOKS__) return;
+    try {
+      import("./content-book-packs.mjs").then((books) => {
+        target.__MT_CONTENT_BOOKS__ = {
+          contentBookOf: books.contentBookOf,
+          packBookDescriptor: books.packBookDescriptor,
+          discoverContentBookSurface: books.discoverContentBookSurface,
+          packEnabledInSurface: books.packEnabledInSurface,
+          missingBookInfo: books.missingBookInfo,
+          bookFieldsOfUuid: books.bookFieldsOfUuid,
+          typePackOf: books.typePackOf,
+          rulesFaceOfPackName: books.rulesFaceOfPackName,
+          bookKeyOf: books.bookKeyOf,
+          packIdParts: books.packIdParts,
+          optionalGrantsOf: books.optionalGrantsOf,
+        };
+      }, () => { /* 模块不可用：保持缺席（内联回退） */ });
+    } catch { /* 同上 */ }
+  })();
 
   window.__MT_AGENT_RUNTIME__ = async (action, args, options) => {
     // 握手常量（内联，勿引用模块作用域；与文件头 RUNTIME 保持同步）
-    const RUNTIME_META = { name: "mt-agent-runtime", version: "0.10.0", protocolVersion: 4 };
+    const RUNTIME_META = { name: "mt-agent-runtime", version: "0.12.1", protocolVersion: 5 };
     const g = globalThis;
 
     if (typeof action !== "string" || !action) {
@@ -175,6 +252,7 @@
     // lobby-service 的 import——只经页面全局句柄薄分发。lobby 页没有 game，故这组动作
     // 必须排在 game/ready/GM 门之前；服务自身按页面会话做鉴权与写门。
     const LOBBY_ACTIONS = ["lobbyImportInspect", "lobbyImportRun", "lobbyImportStatus", "lobbyImportCancel",
+      "builderSourceImportStart",
       "lobbyCampaignsList", "lobbyPacksList", "lobbyPackRead", "lobbyPacksDeletePreview", "lobbyPacksDelete",
       "lobbyCampaignPacksGet", "lobbyCampaignPacksUpdate"];
     if (LOBBY_ACTIONS.includes(action)) {
@@ -185,7 +263,8 @@
       return await lobbyService.dispatch(action, args ?? {});
     }
     // 方案 B play → lobby（../arcanedesk/apps/desktop/docs/foundry-open-lobby-return-plan.md
-    // §3.2）：与设置页「返回战役大厅」同一实现（web/play-exit.mjs），薄分发经页面全局句柄；
+    // §3.2）：与左缘战役快捷操作入口（web/campaign-quick-actions.mjs）同一实现
+    // （web/play-exit.mjs），薄分发经页面全局句柄；
     // 排在 game/ready/GM 门之前——退出动作不许被「未 ready/非 GM」误拦（GM 门语义只管读写集）。
     if (action === "navigateToLobby") {
       const playExit = g.__MT_PLAY_EXIT__;
@@ -198,7 +277,10 @@
       "actorRead", "sceneRead", "contentSearch", "compendiumBrowse",
       "actorCreate", "actorEdit", "actorGrantItems", "actorAdvance", "advancementPlan",
       "advancementItemPlan", "actorAdvanceItem", "sceneApply", "sceneImport", "imageApply", "conditionsSet",
-      "executeTurn", "executeAction", "pageEval", "apiCall"].includes(action)) {
+      "hudRead", "hudApply",
+      "executeTurn", "executeAction", "pageEval", "apiCall",
+      "characterPresetEnsure", "characterPresetList", "characterPresetMoveIn", "characterPresetMoveOut",
+      "actorAssign", "builderSourcePlan"].includes(action)) {
       throw new Error("ACTION_UNKNOWN: " + action);
     }
     // 原版 requireReady 同序：game 在位 → game.ready → GM 门（只读集，门保持 M1 语义）
@@ -1005,7 +1087,14 @@
       return String(packId ?? "").startsWith("arcane-");
     }
     function preferExistingRow(existing, challengerPackId) {
-      return !!existing && (isArcanePack(existing.packId) || !isArcanePack(challengerPackId));
+      if (!existing) return false;
+      // canonical/storage 是同一份用户包的两个身份：候选面优先 canonical（世界 @UUID 引用的一侧）。
+      const existingStorage = userPackStorageIdFor(existing.packId);
+      const challengerStorage = userPackStorageIdFor(challengerPackId);
+      if (existingStorage && challengerStorage && existingStorage === challengerStorage) {
+        return !String(existing.packId).startsWith("user-") || String(challengerPackId).startsWith("user-");
+      }
+      return isArcanePack(existing.packId) || !isArcanePack(challengerPackId);
     }
     async function contentListCandidates(input, type) {
       const rules = input.rules === undefined ? null : String(input.rules);
@@ -1038,22 +1127,19 @@
           throw new Error("SOURCE_NOT_FOUND: exact compendium class required");
         }
         classIdentifier = classSource.system?.identifier ?? null;
-        // 用户职业：法术候选只扫同一 user-<module> 命名空间且启用的包，eligibility 读
-        // flags.spellClasses 注解（不查 dnd5e registry，也不回退内置同名法术）
+        // 用户职业法术：eligibility 读 flags.spellClasses 注解；无注解的用户包 fail-open，
+        // 系统/模块包按 dnd5e registry 职务表回退。候选包面已跨来源（同一战役可用包）。
         userScope = userModuleScope(input.classUuid);
         if (userScope) {
           userScope.classIdentifier = classIdentifier;
           await assertUserPackGrantable(userScope.packId);
         }
         // dnd5e registry 的职业表标识符集合（spellClasses 模块注解缺失时的回退路径）
-        const listEntry = !userScope && classIdentifier ? g.dnd5e?.registry?.spellLists?.forType?.("class:" + classIdentifier) : null;
-        spellListIdentifiers = listEntry?.identifiers ?? null;
+        spellListIdentifiers = classIdentifier ? spellListIdentifiersFor(classIdentifier) : null;
       }
       const byKey = new Map();
-      for (const pack of collectionValues(game.packs)) {
-        if (pack?.metadata?.type !== "Item") continue;
-        const packId = packIdOf(pack);
-        if (userScope && !userPackAllowed(packId, userScope)) continue;
+      for (const { pack, packId } of await availableItemPacks()) {
+        if (!packEnabledInCampaign(packId)) continue;
         const index = await pack.getIndex({ fields: ["type", "system.identifier", "system.level", "system.source.rules", "flags"] }).catch(() => null);
         if (!index) continue;
         for (const value of collectionValues(index)) {
@@ -1067,14 +1153,14 @@
             && !(identifierQuery && String(value.system?.identifier ?? "").toLocaleLowerCase().replace(/[^\p{L}\p{N}]+/gu, "").includes(identifierQuery))) continue;
           const id = value._id ?? value.id;
           const uuid = "Compendium." + packId + ".Item." + id;
-          const key = entryRules + ":" + (value.system?.identifier ?? uuid);
-          if (preferExistingRow(byKey.get(key))) continue;
+          const key = contentRowKey(packId, value, entryRules);
+          const existing = byKey.get(key);
+          if (preferExistingRow(existing, packId)) continue;
           let eligibility;
           if (type === "spell" && classIdentifier) {
             if (userScope) {
-              // 注解缺席 fail-open（legal）；可验证且不匹配 → name-match（仍可搜索，不入职业表）
-              const onList = userSpellOnClassList(value.flags, [lower(classIdentifier)]);
-              eligibility = onList === false ? "name-match" : "legal";
+              // 注解可验证时以注解为准；无注解的用户包 fail-open，系统/模块包查 registry
+              eligibility = userSourceSpellOnList(value, packId, [lower(classIdentifier)]) ? "legal" : "name-match";
             } else {
               // spellClasses 模块注解缺失（降级声明）——registry 标识符集合为准
               const onList = spellListIdentifiers?.has?.(value.system?.identifier);
@@ -1083,7 +1169,7 @@
           }
           byKey.set(key, { uuid, name: value.name, identifier: value.system?.identifier ?? null,
             type: value.type ?? null, level: value.system?.level ?? null,
-            packId, entryId: id, ...(eligibility ? { eligibility } : {}) });
+            packId, entryId: id, ...packBookFields(packId), ...(eligibility ? { eligibility } : {}) });
         }
       }
       const matches = [...byKey.values()];
@@ -1110,7 +1196,7 @@
     }
     async function contentListCatalog(input, type) {
       if (input.names !== undefined) throw new Error("INPUT_INVALID: names mode resolves spell/item candidates; class/subclass/race catalogs fit on one page");
-      const rules = input.rules === undefined ? null : String(input.rules);
+      let rules = input.rules === undefined ? null : String(input.rules);
       if (rules !== null && !["2014", "2024"].includes(rules)) throw new Error("INPUT_INVALID: rules must be 2014 or 2024");
       let classIdentifier = null, userScope = null;
       if (type === "subclass" && input.classUuid !== undefined) {
@@ -1120,18 +1206,21 @@
           throw new Error("SOURCE_NOT_FOUND: exact compendium class required");
         }
         classIdentifier = classSource.system?.identifier ?? null;
+        // 子职业池的规则兼容默认跟主职业走（调用方显式传 rules 时以调用方过滤为准）。
+        if (rules === null) rules = classRulesVersion(classSource, input.classUuid);
         userScope = userModuleScope(input.classUuid);
         if (userScope) {
           userScope.classIdentifier = classIdentifier;
           await assertUserPackGrantable(userScope.packId);
         }
       }
+      // 跨来源汇集：同一战役可用的系统/模块/启用用户包全部参与，subclass 只按 type、
+      // classIdentifier 与规则兼容过滤；精确 UUID 留给选择身份。
       const byIdentifier = new Map();
-      for (const pack of collectionValues(game.packs)) {
-        if (pack?.metadata?.type !== "Item") continue;
-        const packId = packIdOf(pack);
-        if (userScope && !userPackAllowed(packId, userScope)) continue;
-        const index = await pack.getIndex({ fields: ["type", "system.identifier", "system.classIdentifier", "system.source.rules"] });
+      for (const { pack, packId } of await availableItemPacks()) {
+        if (!packEnabledInCampaign(packId)) continue;
+        const index = await pack.getIndex({ fields: ["type", "system.identifier", "system.classIdentifier", "system.source.rules"] }).catch(() => null);
+        if (!index) continue;
         for (const entry of collectionValues(index)) {
           if (entry.type !== type) continue;
           const entryRules = entry.system?.source?.rules ?? (String(packId).endsWith("24") ? "2024" : "2014");
@@ -1139,9 +1228,10 @@
           if (classIdentifier !== null && entry.system?.classIdentifier !== classIdentifier) continue;
           const record = { uuid: "Compendium." + packId + ".Item." + (entry._id ?? entry.id), name: entry.name,
             identifier: entry.system?.identifier ?? null, packId, rules: entryRules,
+            ...packBookFields(packId),
             ...(entry.system?.classIdentifier ? { classIdentifier: entry.system.classIdentifier } : {}) };
-          const key = entryRules + ":" + (record.identifier ?? record.uuid);
-          if (preferExistingRow(byIdentifier.get(key))) continue;
+          const key = contentRowKey(packId, entry, entryRules);
+          if (preferExistingRow(byIdentifier.get(key), packId)) continue;
           byIdentifier.set(key, record);
         }
       }
@@ -1152,13 +1242,13 @@
       return typeof uuid === "string" && uuid.startsWith("Compendium.");
     }
     // —— 用户内容包（`Compendium.user-<module>.<pack>.<Doc>.<id>`）——
-    // 用户包与内置包同形进 game.packs。classUuid 落在 `user-<module>.<pack>` 时，全表授予、
-    // ItemChoice 候选、子职业/职业查找只认同一 `user-<module>.` 命名空间且战役启用的包，
-    // 绝不用 dnd5e 同名条目替代；内置 classUuid 的 userModuleScope 为 null，原逻辑逐字节不变。
+    // 用户包与内置包同形进 game.packs。来源身份（精确 UUID）与规则兼容分离：class/subclass/
+    // race 及其 ItemGrant/ItemChoice 不再限定 `user-<module>.` 命名空间，当前战役可用的系统包、
+    // 模块包与已启用用户包都参与；过滤只按结构化语义（type/classIdentifier/rules/等级/职业表）。
     // 启用面复用 content-sources 的 refs 读面（页面全局转交；runtime 是函数源串，不能静态
     // import）。启用面缺席时只回退 game.settings 的 userPacks 旧档，不把 game.packs 存在当启用。
     // 补充：Auto 导入包同时有 canonical 与 storage 两个身份（见下方注册表说明），故
-    // 「哪些包属于本用户模块」与「是否启用」一律以 storage id 为准，canonical 只作入参身份。
+    // 「是否启用」一律以 storage id 为准；canonical 只作入参身份，候选面优先 canonical 一侧。
     function packIdFromUuid(uuid) {
       const parts = String(uuid ?? "").split(".");
       return parts[0] === "Compendium" && parts.length >= 4 ? parts[1] + "." + parts[2] : "";
@@ -1186,10 +1276,13 @@
       }
       return null;
     }
+    // scope 只承载「来源是启用用户包」这一语义（供 flags.spellClasses 注解校验与 2024 面
+    // 包名回退），不再作为包墙；跨来源候选的可用性由 packAvailableInCampaign/availableItemPacks
+    // 负责，语义过滤（type/classIdentifier/rules）各自在本函数调用点完成。
     function userModuleScope(uuid) {
       let packId = packIdFromUuid(uuid);
       // canonical 源（Auto 导入包、flags.sourceId 不带 user-）经注册表映射成同模块 user scope；
-      // 未登记 canonical（普通内置/第三方模块包）与旧行为一致返回 null。
+      // 未登记 canonical（普通内置/第三方模块包）返回 null。
       if (!String(packId).startsWith("user-")) {
         const storage = storagePackIdForCanonical(packId);
         if (!storage) return null;
@@ -1229,16 +1322,77 @@
     function userPackStorageIdFor(packId) {
       const id = String(packId ?? "");
       if (!id) return null;
-      return id.startsWith("user-") ? id : storagePackIdForCanonical(id);
+      if (id.startsWith("user-")) return id;
+      const registered = storagePackIdForCanonical(id);
+      if (registered) return registered;
+      // 未登记 canonical：显式书模块（书 pack 契约 <bookId>-<类型包>）的停用包也按
+      // user-<module>.<pack> 的存储身份核启用面；其它第三方 canonical 保持 null（旧行为）。
+      const { moduleId, packName } = packIdentityOf(id);
+      if (moduleId && packName && moduleBookMode(moduleId)) return `user-${moduleId}.${packName}`;
+      return null;
     }
-    function userPackAllowed(packId, scope) {
-      if (!scope) return false;
+    // 包在当前战役可用 = 系统/模块包在 game.packs 且未被模块停用；用户包（raw storage 或
+    // 登记过的 canonical）还必须在该战役启用。可用性判断不掺 classIdentifier/rules 等语义，
+    // 语义过滤由调用点各自负责。未登记/不在 game.packs 的背包不在这里凭空可见。
+    function packAvailableInCampaign(packId) {
       const id = String(packId ?? "");
-      // 启用面只认存储 id：raw user 引用本身即存储 id；登记过的 canonical 先回退 storage id，
-      // 再核同 module 命名空间与启用面（绝不直接拿 canonical 查启用集）。
+      if (!id) return false;
+      // 不在 game.packs 的包一律不可用：未登记的 canonical 即便在内容文档里被引用，也不能
+      // 凭「看起来像系统包」或裸 user- 前缀私开一条读取路径。
+      const pack = game.packs?.get?.(id)
+        ?? collectionValues(game.packs).find((candidate) => packIdOf(candidate) === id);
+      if (!pack) return false;
       const storage = userPackStorageIdFor(id);
-      if (!storage || !storage.startsWith(scope.namespace)) return false;
+      if (!storage) return true;
       return userPackEnabled(storage);
+    }
+    // 显式内容引用（ItemChoice pool / classUuid 等）的包可用性：raw user 包与登记过的
+    // canonical 按 storage 启用面核验；未登记 canonical 若在 game.packs 里只剩 raw user 别名，
+    // 说明它是停用/未登记的别名，不得凭 canonical 字符串冒充；系统/模块包保持旧行为。
+    function packRefSourceEnabled(packId) {
+      const id = String(packId ?? "");
+      if (!id) return false;
+      const storage = userPackStorageIdFor(id);
+      if (storage) return userPackEnabled(storage);
+      const { moduleId, packName } = packIdentityOf(id);
+      const alias = moduleId && packName ? `user-${moduleId}.${packName}` : "";
+      if (alias && (game.packs?.get?.(alias)
+        || collectionValues(game.packs).some((candidate) => packIdOf(candidate) === alias))) return false;
+      return true;
+    }
+    function packAllowedInCampaign(packId) {
+      const id = String(packId ?? "");
+      if (!packAvailableInCampaign(id)) return false;
+      const pack = game.packs?.get?.(id)
+        ?? collectionValues(game.packs).find((candidate) => packIdOf(candidate) === id);
+      if (pack?.metadata?.packageType !== "module") return true;
+      const moduleId = pack.metadata?.packageName ?? pack.metadata?.package ?? null;
+      if (!moduleId) return true;
+      const module = collectionValues(game.modules).find((candidate) => candidate?.id === moduleId);
+      return !(module && module.active === false);
+    }
+    // 当前战役的 Item 包扫描面：系统/模块包原样；用户包按 storage 身份去重。canonical/storage
+    // 同文档只保留一个候选；两者都注册时优先 canonical 以稳定旧 Auto 引用，仅注册 storage 的
+    // 新用户包仍使用 storage UUID。停用用户包整包剔除。返回 [{ pack, packId }]。
+    async function availableItemPacks() {
+      await ensureUserPackRefs();
+      const rows = [], aliases = new Map();
+      for (const pack of collectionValues(game.packs)) {
+        if (pack?.metadata?.type !== "Item") continue;
+        const packId = packIdOf(pack);
+        if (!packId || !packAllowedInCampaign(packId)) continue;
+        const storage = userPackStorageIdFor(packId);
+        if (!storage) { rows.push({ pack, packId }); continue; }
+        if (!userPackEnabled(storage)) continue;
+        const index = aliases.get(storage);
+        if (index === undefined) {
+          aliases.set(storage, rows.length);
+          rows.push({ pack, packId });
+        } else if (String(rows[index].packId).startsWith("user-") && !String(packId).startsWith("user-")) {
+          rows[index] = { pack, packId };
+        }
+      }
+      return rows;
     }
     // 停用用户包不得因 game.packs 残留继续授予（class/subclass/race 源与直接 ItemGrant
     // 同闸；启用面未知时 userPackEnabled 回退旧档，不误杀）。登记过的 canonical 引用按同一
@@ -1249,21 +1403,244 @@
       if (!storage) return;
       await ensureUserPackRefs();
       if (!userPackEnabled(storage)) {
+        // 书 pack 给出明确「缺书」错误（含 bookId/书名/packId），不再只报一个包 id；
+        // 无书模块沿用原 CAPABILITY_UNAVAILABLE 词汇，外部契约不变。
+        const book = packBookInfo(storage) ?? packBookInfo(packId);
+        if (book) throw missingBookError(book, storage);
         throw new Error("CAPABILITY_UNAVAILABLE: user content pack is not enabled in this campaign: " + storage);
       }
     }
-    // class/subclass/race 文档里的 ItemGrant/ItemChoice 引用（含子职业 -> 特性/法术）在
-    // 解析期一次核验：停用用户包不得因 game.packs 残留继续授予。写前抛错 = 零写入整拒。
-    async function assertAdvancementSourcesEnabled(datas) {
+    // —— 书身份（M3）——
+    // 包 → 书：metadata.flags["content-book"].bookId（module.json 声明）或持久化 meta
+    // 的 bookId。共享纯模块在场时用同一实现；缺席（vm 源串档）只读这两个协议字段。
+    function contentBooksApi() {
+      const api = g.__MT_CONTENT_BOOKS__;
+      return api && typeof api.contentBookOf === "function" ? api : null;
+    }
+    function packBookOf(pack) {
+      const meta = pack?.metadata ?? pack ?? {};
+      const api = contentBooksApi();
+      if (api) return api.contentBookOf(meta);
+      const flag = meta.flags?.["content-book"];
+      const bookId = typeof flag?.bookId === "string" ? flag.bookId.trim()
+        : (typeof meta.bookId === "string" ? meta.bookId.trim() : "");
+      if (!bookId) return null;
+      const order = meta.bookOrder == null || meta.bookOrder === "" ? NaN : Number(meta.bookOrder);
+      return { bookId, bookTitle: typeof flag?.title === "string" ? flag.title.trim() : (meta.bookTitle ?? null),
+        bookKind: meta.bookKind ?? null, bookOrder: Number.isFinite(order) ? order : null,
+        bookImplicit: meta.bookImplicit === true };
+    }
+    function packBookInfo(packId) {
+      const id = String(packId ?? "");
+      if (!id) return null;
+      const candidates = [id, userPackStorageIdFor(id)].filter(Boolean);
+      for (const candidate of candidates) {
+        const pack = game.packs?.get?.(candidate) ?? null;
+        const book = packBookOf(pack);
+        if (book) {
+          const moduleId = String(candidate).startsWith("user-")
+            ? String(candidate).slice("user-".length).split(".")[0]
+            : String(candidate).split(".")[0];
+          const bookKey = `${moduleId}\u0000${book.bookId}`;
+          return { ...book, packId: candidate, bookKey };
+        }
+      }
+      const registered = g.__MT_USER_PACKS__?.registered;
+      if (Array.isArray(registered)) {
+        for (const entry of registered) {
+          if (String(entry?.id ?? "") !== id && String(entry?.storagePackId ?? "") !== id) continue;
+          const bookId = String(entry?.bookId ?? "").trim();
+          if (!bookId) continue;
+          const moduleId = String(entry?.moduleId ?? "").trim();
+          return { bookId, bookTitle: String(entry.bookTitle ?? "").trim() || null,
+            bookKind: String(entry.bookKind ?? "").trim() || null,
+            bookOrder: entry.bookOrder == null || entry.bookOrder === "" ? null
+              : (Number.isFinite(Number(entry.bookOrder)) ? Number(entry.bookOrder) : null),
+            bookImplicit: entry.bookImplicit === true,
+            packId: String(entry.storagePackId ?? id), bookKey: `${moduleId}\u0000${bookId}` };
+        }
+      }
+      // 停用书/包不在注册面（bootstrap 只为战役选中的包注册），但协议契约保证书 pack 名是
+      // `<bookId>-<声明类型包名>`。只对**显式书模块**按声明类型后缀精确还原 bookId，
+      // 用于缺书文案与候选池过滤；隐式（无 books.json）模块保持旧行为（返回 null）。
+      const { moduleId, packName } = packIdentityOf(id);
+      if (moduleId && moduleBookMode(moduleId)) {
+        const api = contentBooksApi();
+        const type = api && typeof api.typePackOf === "function" ? api.typePackOf(packName) : typePackOfName(packName);
+        const suffix = type ? "-" + type : "";
+        const bookId = suffix && packName.endsWith(suffix) && packName.length > suffix.length
+          ? packName.slice(0, packName.length - suffix.length) : null;
+        const catalogBook = bookId
+          ? (g.__MT_USER_PACKS__?.catalogs?.[moduleId]?.books ?? []).find((row) => String(row?.bookId) === bookId) ?? null
+          : null;
+        return { bookId, bookTitle: String(catalogBook?.title ?? "").trim() || null,
+          bookKind: String(catalogBook?.kind ?? "").trim() || null,
+          bookOrder: catalogBook?.order == null || catalogBook.order === "" ? null
+            : (Number.isFinite(Number(catalogBook.order)) ? Number(catalogBook.order) : null),
+          bookImplicit: false, derived: true,
+          packId: id, bookKey: `${moduleId}\u0000${bookId ?? packName}` };
+      }
+      return null;
+    }
+    // 显式书模块判定：bootstrap 投影的每模块目录（implicit=false 且有书）优先；
+    // 目录缺席时退回注册表里任一带非隐式 bookId 的条目。隐式模块保持旧行为。
+    function moduleBookMode(moduleId) {
+      const id = String(moduleId ?? "");
+      if (!id) return false;
+      const catalog = g.__MT_USER_PACKS__?.catalogs?.[id];
+      if (catalog) return catalog.implicit !== true && Array.isArray(catalog.books) && catalog.books.length > 0;
+      const registered = g.__MT_USER_PACKS__?.registered;
+      if (!Array.isArray(registered)) return false;
+      for (const entry of registered) {
+        if (String(entry?.moduleId ?? "") !== id) continue;
+        if (String(entry?.bookId ?? "").trim() && entry.bookImplicit !== true) return true;
+      }
+      return false;
+    }
+    function missingBookError(book, packId) {
+      const api = contentBooksApi();
+      if (api && typeof api.missingBookInfo === "function") {
+        const info = api.missingBookInfo({ ...book, packId: book.packId ?? packId });
+        const error = new Error(`${info.code}: ${info.message}`);
+        error.code = info.code;
+        return error;
+      }
+      const label = book.bookTitle || book.bookId;
+      return new Error(`CONTENT_BOOK_DISABLED: 所需内容书未启用：「${label}」（${book.bookId}）— pack ${packId}`);
+    }
+    // 包 id → { moduleId, packName }（与共享纯模块同口径；vm 源串档内联最小实现）。
+    function packIdentityOf(packId) {
+      const api = contentBooksApi();
+      if (api && typeof api.packIdParts === "function") return api.packIdParts(packId);
+      const id = String(packId ?? "");
+      const dot = id.indexOf(".");
+      const moduleId = dot < 0 ? "" : id.slice(0, dot);
+      return {
+        moduleId: moduleId.startsWith("user-") ? moduleId.slice("user-".length) : moduleId,
+        packName: dot < 0 ? id : id.slice(dot + 1),
+      };
+    }
+    // 来源包的可选授予索引：持久化 meta（跨用户聚合已到玩家端）优先，其次注册表，
+    // 最后 bootstrap 投影的每模块只读目录。全部按 sourcePack 精确过滤，不做包含匹配。
+    function optionalGrantsForPack(packId) {
+      const id = String(packId ?? "");
+      if (!id) return [];
+      const api = contentBooksApi();
+      const collect = (value) => {
+        if (!value) return [];
+        const rows = api && typeof api.optionalGrantsOf === "function"
+          ? api.optionalGrantsOf(value)
+          : (Array.isArray(value.optionalGrants) ? value.optionalGrants : []);
+        return rows.filter((row) => row && typeof row === "object");
+      };
+      const registered = g.__MT_USER_PACKS__?.registered;
+      if (Array.isArray(registered)) {
+        for (const entry of registered) {
+          if (String(entry?.id ?? "") !== id && String(entry?.storagePackId ?? "") !== id) continue;
+          const grants = collect(entry);
+          if (grants.length) return grants;
+        }
+      }
+      const pack = game.packs?.get?.(id) ?? null;
+      const fromPack = collect(pack?.metadata ?? pack);
+      if (fromPack.length) return fromPack;
+      const { moduleId, packName } = packIdentityOf(id);
+      const fromCatalog = collect(g.__MT_USER_PACKS__?.catalogs?.[moduleId]);
+      return fromCatalog.filter((row) => String(row.sourcePack ?? "") === packName);
+    }
+    // 精确匹配一行公开 optionalGrants：模块 + 原 pack 名 + 来源/进阶/目标稳定 id 全等，
+    // 且目标包登记的书必须与行内 bookId 一致；只对 item.optional === true 生效。
+    // 非 optional 条目、任何一项不等或目标书身份不明都返回 false（继续按固定授予处理）。
+    function optionalGrantMatches({ grant, sourceUuid, data, advancement, item }) {
+      if (!grant || !sourceUuid || item?.optional !== true) return false;
+      const source = packIdentityOf(packIdFromUuid(sourceUuid));
+      const targetPackId = packIdFromUuid(item.uuid);
+      const target = packIdentityOf(targetPackId);
+      if (!source.moduleId || source.moduleId !== target.moduleId) return false;
+      if (source.packName !== String(grant.sourcePack ?? "")) return false;
+      if (target.packName !== String(grant.targetPack ?? "")) return false;
+      if (String(data?._id ?? "") !== String(grant.sourceId ?? "")) return false;
+      if (String(advancement?._id ?? "") !== String(grant.advancementId ?? "")) return false;
+      const targetId = String(item?.uuid ?? "").split(".").pop();
+      if (targetId !== String(grant.targetId ?? "")) return false;
+      const targetBook = packBookInfo(targetPackId);
+      if (targetBook && String(targetBook.bookId) !== String(grant.bookId ?? "")) return false;
+      return true;
+    }
+    // 目标书停用时只跳过**精确登记**的可选授予；提示带书名/书 id/pack 与来源进阶标题。
+    function optionalGrantSkipInfo({ grant, sourceUuid, advancement }) {
+      const moduleId = packIdentityOf(packIdFromUuid(sourceUuid)).moduleId;
+      const packId = `user-${moduleId}.${grant.targetPack}`;
+      const targetBook = packBookInfo(packId);
+      const bookId = String(grant.bookId ?? "");
+      const bookTitle = targetBook?.bookTitle || grant.targetBookTitle || bookId;
+      const label = advancement?.title || advancement?.name || "可选扩展授予";
+      const titlePart = bookTitle && bookTitle !== bookId ? `「${bookTitle}」（${bookId}）` : `（${bookId}）`;
+      return {
+        code: "CONTENT_BOOK_OPTIONAL_SKIPPED",
+        bookId, bookTitle, packId, targetPack: grant.targetPack,
+        sourcePackId: packIdFromUuid(sourceUuid), advancementId: grant.advancementId,
+        targetId: grant.targetId,
+        message: `可选扩展授予已跳过：目标书${titlePart}未启用 — ${label}（目标 pack ${grant.targetPack}）`,
+      };
+    }
+    // 战役启用面（packRefs 唯一权威）：用户包按 storage id 判；内置/普通模块恒 true（旧行为）。
+    // 停用书的包（书开关投影成 packRefs）在这里被排除，不需要再按包名/书名单点判断。
+    function packEnabledInCampaign(packId) {
+      const storage = userPackStorageIdFor(packId);
+      if (!storage) return true;
+      return userPackEnabled(storage);
+    }
+    function packBookFields(packId) {
+      const book = packBookInfo(packId);
+      return book ? { bookId: book.bookId, bookTitle: book.bookTitle || book.bookId, bookKey: book.bookKey } : {};
+    }
+    // class/subclass/race 文档里的固定 ItemGrant 引用（含子职业 -> 特性/法术）在解析期一次核验：
+    // 停用用户包/停用书的包不得因 game.packs 残留继续授予。写前抛错 = 零写入整拒。
+    // ItemChoice pool 不在此断言：池是候选，按启用面投影（见 enumerateItemChoicePoolCandidates
+    // 与 normalizeAdvancementSteps 的 poolUuids 过滤）。
+    // 唯一例外 = 公开 books.json.optionalGrants 精确登记、且 item.optional === true 的可选扩展
+    // 授予：目标书停用时只跳过该条并回传可见提示（不静默跳过任何其它固定授予）。
+    // sourceUuids 与 datas 同序（来源文档的真实 compendium UUID，用于原 pack 名匹配）。
+    async function assertAdvancementSourcesEnabled(datas, sourceUuids = []) {
       const packIds = new Set();
-      for (const data of datas) {
+      const skipped = [];
+      for (let index = 0; index < (datas?.length ?? 0); index += 1) {
+        const data = datas[index];
         if (!data) continue;
+        const sourceUuid = typeof sourceUuids[index] === "string" && sourceUuids[index].startsWith("Compendium.")
+          ? sourceUuids[index] : null;
+        const grants = sourceUuid ? optionalGrantsForPack(packIdFromUuid(sourceUuid)) : [];
         for (const advancement of collectionValues(data.system?.advancement)) {
           const cfg = advancement?.configuration ?? {};
-          const refs = [
-            ...collectionValues(cfg.items).map((item) => (typeof item === "string" ? item : item?.uuid)),
-            ...collectionValues(cfg.pool).map((item) => item?.uuid),
-          ];
+          // 固定授予（configuration.items，含可选标记的条目）恒为结构必需。ItemChoice 的
+          // configuration.pool 对**书 pack** 是候选池：按启用书投影，不在这里整拒；无书模块
+          // 保持旧行为（停用包的 pool 引用仍在解析期整拒，不静默丢候选）。
+          const poolRefs = collectionValues(cfg.pool).map((item) => item?.uuid)
+            .filter((uuid) => typeof uuid === "string" && uuid.startsWith("Compendium."))
+            .filter((uuid) => !packBookInfo(packIdFromUuid(uuid)));
+          const refs = [];
+          for (const raw of collectionValues(cfg.items)) {
+            const uuid = typeof raw === "string" ? raw : raw?.uuid;
+            if (typeof uuid === "string" && uuid.startsWith("Compendium.")) {
+              const grant = grants.find((row) => optionalGrantMatches({
+                grant: row, sourceUuid, data, advancement, item: raw,
+              }));
+              if (grant) {
+                const targetPackId = packIdFromUuid(uuid);
+                if (!packEnabledInCampaign(targetPackId)) {
+                  // 只跳过这一条已登记的可选授予；同一进阶里的固定授予照常核验。
+                  skipped.push(optionalGrantSkipInfo({ grant, sourceUuid, advancement }));
+                  continue;
+                }
+                // 目标书已启用：行为与单体合集一致（可选条目仍由 ItemGrant 的原生 optional
+                // 语义处理，这里不再重复断言）。
+                continue;
+              }
+            }
+            refs.push(uuid);
+          }
+          refs.push(...poolRefs);
           for (const uuid of refs) {
             if (typeof uuid === "string" && uuid.startsWith("Compendium.")) {
               const packId = packIdFromUuid(uuid);
@@ -1273,6 +1650,7 @@
         }
       }
       for (const packId of packIds) await assertUserPackGrantable(packId);
+      return skipped;
     }
     function spellClassesFromFlags(flags) {
       for (const value of Object.values(flags ?? {})) {
@@ -1280,30 +1658,75 @@
       }
       return null;
     }
-    function isSpellsPack(pack) {
-      const name = String(pack?.metadata?.name ?? "").toLowerCase();
-      return (name || String(packIdOf(pack) ?? "").split(".").pop().toLowerCase()) === "spells";
+    function spellListIdentifiersFor(identifier) {
+      if (!identifier) return null;
+      try {
+        const list = g.dnd5e?.registry?.spellLists?.forType?.("class:" + String(identifier).toLowerCase());
+        return list?.identifiers ?? null;
+      } catch { return null; }
     }
-    async function userPackPacksForScope(scope, { spellsOnly = false } = {}) {
-      // canonical 注册包与 storage 别名可能同时在 game.packs（bootstrap 的别名安装）：按存储 id
-      // 去重并优先 canonical 包——canonical 是世界里 @UUID/advancement 实际引用的一侧。
-      const byStorage = new Map();
-      for (const pack of collectionValues(game.packs)) {
-        if (pack?.metadata?.type !== "Item") continue;
-        const packId = packIdOf(pack);
-        const storage = userPackStorageIdFor(packId);
-        if (!storage || !storage.startsWith(scope.namespace) || !userPackEnabled(storage)) continue;
-        const current = byStorage.get(storage);
-        if (!current || (String(current.packId).startsWith("user-") && !String(packId).startsWith("user-"))) {
-          byStorage.set(storage, { pack, packId });
-        }
+    // 声明类型包名（契约 §3.1 的 `<bookId>-<类型包>` 后缀）：只用于把停用书 pack 精确还原到
+    // 书身份（bookId 可自带连字符，故按已知后缀整段匹配，绝不按 "-" 切分或做子串猜测）。
+    // 与 web/content-book-packs.mjs 的同名表一致；共享模块在场时优先用其 typePackOf。
+    const TYPE_PACK_SUFFIXES = [
+      "classes24", "subclasses24", "spells24", "feats24", "origins24", "equipment24", "actors24",
+      "races24", "backgrounds24", "classfeatures24", "racialtraits24", "backgroundfeatures24",
+      "spellitems24", "items24", "summons24",
+      "classes", "subclasses", "spells", "feats", "origins", "equipment", "actors",
+      "races", "backgrounds", "classfeatures", "racialtraits", "backgroundfeatures",
+      "spellitems", "items", "summons", "basicweapons", "basicarmor", "characterpatches",
+      "dragonlancebackgrounds", "dragonlancefeats", "giftweapons",
+    ];
+    function typePackOfName(packName) {
+      const name = String(packName ?? "");
+      for (const type of TYPE_PACK_SUFFIXES) {
+        if (name === type || name.endsWith("-" + type)) return type;
       }
-      const packs = [...byStorage.values()].map((entry) => entry.pack);
-      if (!spellsOnly) return packs;
-      // 「优先/限定本模块 spells」：模块有自己的 spells 包时只扫它；没有才退回同命名空间
-      // 全部启用包（成员判定再按 flags.spellClasses 注解收窄）。
-      const spellPacks = packs.filter((pack) => isSpellsPack(pack));
-      return spellPacks.length ? spellPacks : packs;
+      return null;
+    }
+    // 类型包声明后缀（契约 §3.1：书 pack = <bookId>-<类型包>）：spells / spells24。
+    // 不再要求包名恰好等于 "spells"——2014 分书后是 phb-spells / xge-spells，2024 是
+    // phb2024-spells24，都仍是同一「法术类型包」。这是声明形状，不是品牌/包名猜规则。
+    function isSpellsPack(pack) {
+      const name = String(pack?.metadata?.name ?? String(packIdOf(pack) ?? "").split(".").pop()).toLowerCase();
+      return /(^|-)(spells24|spells)$/.test(name);
+    }
+    // 用户来源的包内法术：有 flags.spellClasses 注解则以注解为准；无注解时用户包 fail-open
+    // （内容作者可能使用旧格式），系统/模块包回退 dnd5e registry 职业表（无法归属则不可见）。
+    function userSourceSpellOnList(doc, packId, wanted) {
+      const annotated = userSpellOnClassList(doc?.flags, wanted);
+      if (annotated !== null) return annotated;
+      if (userPackStorageIdFor(packId)) return true;
+      return wanted.some((identifier) => spellListIdentifiersFor(identifier)?.has?.(doc?.system?.identifier));
+    }
+    // 候选去重键：同一 identifier 视为同一契约条目（保留既有「同名同标识只出现一次」口径）；
+    // 没有 identifier 时按 storage 身份 + entry id 去重，canonical/storage 别名不会重复出现。
+    function contentRowKey(packId, entry, rules) {
+      const identifier = entry?.system?.identifier ?? null;
+      if (identifier !== null && identifier !== "") return String(rules) + ":id:" + identifier;
+      const identity = userPackStorageIdFor(packId) ?? String(packId ?? "");
+      return String(rules) + ":row:" + identity + ":" + (entry?._id ?? entry?.id ?? "");
+    }
+    // 原生 ItemChoice 的 restriction.type/subtype = feature 分类：ItemChoiceFlow 的选物器把
+    // CONFIG.DND5E.featureTypes 锁进 category/subtype 过滤器，_validateItemType 再逐字比对
+    // item.system.type.value/subtype。只对 feat 型选择生效，且像原生一样以 restriction.type
+    // 非空为前提（空 type 时原生整段跳过，subtype 不单独生效）。
+    // 返回 null = 无 restriction（旧行为：不按类型收窄）；否则 type 必填、subtype 可空，均逐字
+    // 相等——不认显示名、包名或「看起来像专长」的启发式。
+    function itemChoiceFeatRestriction(cfg) {
+      if (String(cfg?.type ?? "") !== "feat") return null;
+      const restriction = cfg?.restriction ?? {};
+      const type = typeof restriction.type === "string" ? restriction.type.trim() : "";
+      const subtype = typeof restriction.subtype === "string" ? restriction.subtype.trim() : "";
+      if (!type) return null;
+      return { type, subtype };
+    }
+    function itemChoiceFeatAllowed(restriction, systemType) {
+      const value = typeof systemType?.value === "string" ? systemType.value : "";
+      const subtype = typeof systemType?.subtype === "string" ? systemType.subtype : "";
+      if (value !== restriction.type) return false;
+      if (restriction.subtype && subtype !== restriction.subtype) return false;
+      return true;
     }
     function itemChoiceWantedClasses(cfg, scope) {
       const out = new Set();
@@ -1583,11 +2006,20 @@
       return typeof source?.toObject === "function" ? source.toObject() : JSON.parse(JSON.stringify(source));
     }
     // az prepPrepareGrants：CompendiumGrant[] → 待授予计划（期望名/型漂移守卫 + 批内去重）
+    // `spellConfig`（可选，仅直授兜底链用）：物种/专长被直接授予（绕过原生 apply）时，把该
+    // ItemGrant 的 spell 配置与规则计划层解析出的施法属性一并落到法术物——否则直授会退回
+    // 「裸 UUID + 无属性 + 丢掉 always-prepared / 长休次数」。
+    // `advancementValues`（可选）：{ <advancementId>: <native value> }——把**已经折算进别处**的
+    // advancement 在授予时直接标成已完成。典型 = 2024 背景 ASI：建卡基线（actorCreate.dnd5e.
+    // abilities）已把 fixed+allocated 折入属性，若背景物入卡后再跑一次 ASI 就是二次加点。写在
+    // 待建物品数据上（随同一次 createEmbeddedDocuments 落库），因此天然免疫「写后模型重建」，
+    // 后续 pendingAdvancementInfoForItem 重扫也会看到它已完成。
     async function prepPrepareGrants(entries) {
       if (!Array.isArray(entries) || entries.length > 50) throw new Error("INPUT_INVALID: at most 50 grants");
       const plans = [];
       for (const entry of entries) {
-        writePrepObject(entry, ["uuid", "packId", "entryId", "expectedName", "expectedType", "quantity", "equipped"]);
+        writePrepObject(entry, ["uuid", "packId", "entryId", "expectedName", "expectedType", "quantity", "equipped",
+          "spellConfig", "advancementValues"]);
         if ((entry.uuid && (entry.packId || entry.entryId)) || (!entry.uuid && (!entry.packId || !entry.entryId))) {
           throw new Error("INPUT_INVALID: supply uuid or packId+entryId");
         }
@@ -1650,6 +2082,74 @@
         data.flags ??= {};
         data.flags.arcanedesk = { ...data.flags.arcanedesk, sourceUuid };
         data.flags.dnd5e = { ...data.flags.dnd5e, sourceId: sourceUuid };
+        if (entry.spellConfig !== undefined) {
+          if (sourceType !== "spell") throw new Error("INPUT_INVALID: spellConfig is only valid for spell grants");
+          const cfg = writePrepObject(entry.spellConfig, ["ability", "method", "prepared", "uses"]);
+          data.system ??= {};
+          if (cfg.ability !== undefined) {
+            const ability = String(cfg.ability ?? "").trim().toLowerCase();
+            if (!WRITE_ABILITY_KEYS.includes(ability)) {
+              throw new Error("INPUT_INVALID: spellConfig.ability must be one of " + WRITE_ABILITY_KEYS.join(", "));
+            }
+            data.system.ability = ability;
+          }
+          if (cfg.method !== undefined) {
+            if (typeof cfg.method !== "string" || cfg.method.length > 32) {
+              throw new Error("INPUT_INVALID: spellConfig.method must be a short string");
+            }
+            if (cfg.method) data.system.method = cfg.method;
+          }
+          if (cfg.prepared !== undefined) {
+            if (!Number.isInteger(cfg.prepared) || cfg.prepared < 0 || cfg.prepared > 2) {
+              throw new Error("INPUT_INVALID: spellConfig.prepared must be an integer 0..2");
+            }
+            data.system.prepared = cfg.prepared;
+          }
+          if (cfg.uses !== undefined) {
+            const uses = writePrepObject(cfg.uses, ["max", "per"]);
+            const max = String(uses.max ?? "");
+            const per = String(uses.per ?? "");
+            if (max.length > 32 || per.length > 16) throw new Error("INPUT_INVALID: spellConfig.uses is too long");
+            if (max && per) {
+              data.system.uses = { ...(data.system.uses ?? {}), max,
+                recovery: [{ period: per, type: "recoverAll" }] };
+            }
+          }
+        }
+        if (entry.advancementValues !== undefined) {
+          const values = entry.advancementValues;
+          if (!values || typeof values !== "object" || Array.isArray(values)) {
+            throw new Error("INPUT_INVALID: advancementValues must be an object keyed by advancement id");
+          }
+          const entriesByAdvancement = collectionValues(data.system?.advancement);
+          for (const [advancementId, rawValue] of Object.entries(values)) {
+            const advancement = entriesByAdvancement
+              .find((candidate) => String(candidate?._id ?? candidate?.id ?? "") === advancementId) ?? null;
+            if (!advancement) {
+              throw new Error("INPUT_INVALID: advancementValues references missing advancement " + JSON.stringify(advancementId)
+                + " on " + sourceUuid);
+            }
+            if (!rawValue || typeof rawValue !== "object" || Array.isArray(rawValue)) {
+              throw new Error("INPUT_INVALID: advancementValues[" + JSON.stringify(advancementId) + "] must be an object");
+            }
+            const type = rawValue.type;
+            if (type !== undefined && !["asi", "feat", "trait"].includes(String(type))) {
+              throw new Error("INPUT_INVALID: advancementValues[" + JSON.stringify(advancementId) + "].type is unsupported");
+            }
+            if (rawValue.assignments !== undefined) {
+              const assignments = rawValue.assignments;
+              if (!assignments || typeof assignments !== "object" || Array.isArray(assignments)) {
+                throw new Error("INPUT_INVALID: advancementValues[...].assignments must be an object");
+              }
+              for (const [ability, delta] of Object.entries(assignments)) {
+                if (!WRITE_ABILITY_KEYS.includes(ability) || !Number.isInteger(delta) || delta === 0) {
+                  throw new Error("INPUT_INVALID: advancementValues[...].assignments must map abilities to non-zero integers");
+                }
+              }
+            }
+            advancement.value = { ...(advancement.value ?? {}), ...JSON.parse(JSON.stringify(rawValue)) };
+          }
+        }
         plans.push({ sourceUuid, sourceName, sourceType, data });
       }
       return plans;
@@ -1866,6 +2366,45 @@
         const donorPrepared = donors.reduce((max, item) => Math.max(max, Number(item.system?.prepared ?? 0) || 0), 0);
         if (donorPrepared > keeperPrepared || keeperSystem.prepared === undefined || keeperSystem.prepared === null) {
           patch["system.prepared"] = Math.max(donorPrepared, keeperPrepared);
+        }
+        // 授予语义随同源合流迁移：保留者若只是「职业书里同一条法术」，种族/子职业授予的
+        // 施法属性、独立次数（长休 N 次）与免位施法活动都只存在于被删副本上——只搬 prepared
+        // 会把「授予」悄悄降级成「职业书普通一份」（实测：木精灵 L3 大步奔行 ability 空、
+        // uses 空，而 L1/L5 同伴正常）。同 applySpellChanges 口径：只在保留者缺值时补，
+        // 不覆盖用户/其它来源已有的值。
+        if (!String(keeperSystem.ability ?? "").trim()) {
+          const donor = donors.find((item) => String(item.system?.ability ?? "").trim());
+          if (donor) patch["system.ability"] = donor.system.ability;
+        }
+        const keeperUses = keeperSystem.uses ?? {};
+        if (!String(keeperUses.max ?? "").trim()) {
+          const donor = donors.find((item) => String(item.system?.uses?.max ?? "").trim());
+          if (donor) {
+            const donorUses = donor.system.uses;
+            const recovery = collectionValues(donorUses?.recovery ?? [])
+              .filter((entry) => entry && String(entry.period ?? "").trim())
+              .map((entry) => ({ period: String(entry.period), type: String(entry.type ?? "recoverAll") }));
+            if (recovery.length) {
+              patch["system.uses"] = { ...keeperUses, max: String(donorUses.max),
+                recovery, spent: Number(keeperUses.spent ?? 0) || 0 };
+            }
+          }
+        }
+        // 免位施法（uses.requireSlot === false）靠 itemUses 消耗的 forward 活动表达；
+        // 保留者由职业/其它来源授予时没有这条活动，不补就等于吞掉「每长休免费施放一次」。
+        const keeperActivities = keeperSystem.activities ?? {};
+        const alreadyForward = collectionValues(keeperActivities).some((activity) =>
+          collectionValues(activity?.consumption?.targets ?? []).some((target) => target?.type === "itemUses"));
+        if (!alreadyForward) {
+          const forward = donors.flatMap((item) => collectionValues(item.system?.activities ?? []))
+            .find((activity) => collectionValues(activity?.consumption?.targets ?? [])
+              .some((target) => target?.type === "itemUses"));
+          if (forward) {
+            const copy = JSON.parse(JSON.stringify(forward));
+            if (!copy._id) copy._id = g.foundry?.utils?.randomID?.() ?? "arcanedesk-merge-forward";
+            // dnd5e 自己的点路径惯用法（Item5e#updateActivity 同形），不整体替换集合
+            patch["system.activities." + copy._id] = copy;
+          }
         }
         for (const [flagPatch, read] of [["system.sourceItem", (item) => item.system?.sourceItem],
           ["flags.dnd5e.advancementOrigin", (item) => item.flags?.dnd5e?.advancementOrigin],
@@ -2199,6 +2738,214 @@
       }
     }
     // =========================================================================
+    // BG3 HUD 薄适配（契约 /tmp/bg3-hud-implementation-contract.md）
+    //   hudRead  → ui.BG3HOTBAR.layout.read(actor) 原样上呈；
+    //   hudApply → ui.BG3HOTBAR.layout.apply(actor, operations, {dryRun,
+    //              expectedReadState})，包成 PlayWriteReceipt 风格。
+    // 规则真源全在 BG3（默认投影/槽位规则/hudLayout v1/写回复核）；本段只做入口门、字段
+    // 形状限制、幂等日志与回执包装。缺 BG3 能力绝不伪造完成，也不落到 pageEval。
+    // =========================================================================
+    const HUD_OPERATION_KEYS = {
+      move: ["op", "uuid", "container", "index", "slot"],
+      hide: ["op", "uuid"],
+      unhide: ["op", "uuid"],
+      activeSet: ["op", "index"],
+      reset: ["op"],
+    };
+    function hudRequireLayout(member) {
+      const layout = g.ui?.BG3HOTBAR?.layout;
+      if (!layout || typeof layout[member] !== "function") {
+        throw new Error("CAPABILITY_UNAVAILABLE: bg3 hud layout " + member + " is not installed");
+      }
+      return layout;
+    }
+    // 纯形状限制：合法 op 词汇 + 精确字段集 + 标量范围。物品归属/槽位合法性/上限由 BG3
+    // layout.apply 校验（不在这里复制 rulebase）。
+    function prepHudOperations(operations) {
+      if (!Array.isArray(operations) || !operations.length || operations.length > 100) {
+        throw new Error("INPUT_INVALID: hud operations must be an array of 1..100 entries");
+      }
+      for (const operation of operations) {
+        if (!operation || typeof operation !== "object" || Array.isArray(operation)) {
+          throw new Error("INPUT_INVALID: hud operation must be an object");
+        }
+        const keys = HUD_OPERATION_KEYS[operation.op];
+        if (!keys) throw new Error("INPUT_INVALID: unsupported hud operation");
+        if (Object.keys(operation).length !== keys.length
+          || Object.keys(operation).some((key) => !keys.includes(key))) {
+          throw new Error("INPUT_INVALID: hud " + operation.op + " requires exactly " + keys.join(", "));
+        }
+        if (operation.op === "reset") continue;
+        if (operation.op === "activeSet") {
+          if (!Number.isInteger(operation.index) || operation.index < 0) {
+            throw new Error("INPUT_INVALID: activeSet index must be a non-negative integer");
+          }
+          continue;
+        }
+        if (typeof operation.uuid !== "string" || !operation.uuid.trim() || operation.uuid.length > 512) {
+          throw new Error("INPUT_INVALID: hud operation uuid must be an exact Item UUID");
+        }
+        if (operation.op === "move") {
+          if (!["hotbar", "weapon"].includes(operation.container)) {
+            throw new Error("INPUT_INVALID: hud move container must be hotbar or weapon");
+          }
+          if (!Number.isInteger(operation.index) || operation.index < 0) {
+            throw new Error("INPUT_INVALID: hud move index must be a non-negative integer");
+          }
+          if (typeof operation.slot !== "string" || !/^\d{1,3}-\d{1,3}$/.test(operation.slot)) {
+            throw new Error("INPUT_INVALID: hud move slot must be a row-column pair");
+          }
+        }
+      }
+      if (operations.some((operation) => operation.op === "reset") && operations.length !== 1) {
+        throw new Error("INPUT_INVALID: reset must be the only hud operation");
+      }
+      return operations;
+    }
+    // 幂等指纹：固定字段顺序（对象字面量键序不影响重放），排除 readState（首次写入后它必然
+    // 过期，重放仍应命中同一回执）；dryRun 参与指纹，避免把试算当成真写。
+    function hudOperationIdentity(operation) {
+      if (operation.op === "move") {
+        return { op: "move", uuid: operation.uuid, container: operation.container,
+          index: operation.index, slot: operation.slot };
+      }
+      if (operation.op === "hide" || operation.op === "unhide") {
+        return { op: operation.op, uuid: operation.uuid };
+      }
+      if (operation.op === "activeSet") return { op: "activeSet", index: operation.index };
+      return { op: "reset" };
+    }
+    function hudRequestFingerprint(actorUuid, operations, dryRun) {
+      return JSON.stringify({ actorUuid, dryRun,
+        operations: operations.map(hudOperationIdentity) });
+    }
+    // 页内幂等日志：不能写 Actor.flags 携带 requestId（契约只允许 apply 写 hudLayout），也不
+    // 新增 __MT_* 全局——用页全局上的 Symbol 键挂 Map，随页面生命周期存活、跨 runtime 调用可见。
+    function hudJournal() {
+      const key = Symbol.for("mtcompat.agent-runtime.hud-journal.v1");
+      let journal = g[key];
+      if (!(journal instanceof Map)) {
+        journal = new Map();
+        g[key] = journal;
+      }
+      return journal;
+    }
+    function hudClone(value) {
+      try { return JSON.parse(JSON.stringify(value)); } catch { return value; }
+    }
+    function prepHudReadState(actor, state) {
+      if (!state || typeof state !== "object" || Array.isArray(state)) {
+        throw new Error("READ_REF_INVALID: read the hud layout before applying");
+      }
+      if (state.actorUuid !== actor.uuid) throw new Error("READ_REF_INVALID: read this Actor first");
+      if (typeof state.signature !== "string" || !state.signature) {
+        throw new Error("READ_REF_INVALID: hud readState signature required");
+      }
+      return state;
+    }
+    function prepHudApplyInput(input) {
+      writeInputGuard(input, "hudApply");
+      writePrepObject(input, ["actorUuid", "readState", "operations", "dryRun", "requestId", "world"]);
+      if (typeof input.actorUuid !== "string" || !input.actorUuid || input.actorUuid.length > 256) {
+        throw new Error("INPUT_INVALID: exact Actor UUID required");
+      }
+      if (typeof input.requestId !== "string" || !input.requestId || input.requestId.length > 256) {
+        throw new Error("INPUT_INVALID: requestId required");
+      }
+      if (input.dryRun !== undefined && typeof input.dryRun !== "boolean") {
+        throw new Error("INPUT_INVALID: dryRun must be a boolean");
+      }
+      if (!input.readState || typeof input.readState !== "object" || Array.isArray(input.readState)) {
+        throw new Error("READ_REF_INVALID: read the hud layout before applying");
+      }
+      prepHudOperations(input.operations);
+      return input;
+    }
+    async function hudReadData(input) {
+      writeInputGuard(input, "hudRead");
+      writePrepObject(input, ["actorUuid"]);
+      const layout = hudRequireLayout("read");
+      const actor = await prepActor(input.actorUuid);
+      const result = await layout.read(actor);
+      if (!result || typeof result !== "object" || Array.isArray(result)
+        || result.actorUuid !== actor.uuid
+        || !result.readState || typeof result.readState !== "object"
+        || result.readState.actorUuid !== actor.uuid
+        || typeof result.readState.signature !== "string" || !result.readState.signature) {
+        throw new Error("HUD_READ_INVALID: bg3 hud layout read returned no receipt for this Actor");
+      }
+      return result;
+    }
+    async function hudApplyData(input) {
+      let started = false;
+      const steps = [];
+      try {
+        prepHudApplyInput(input);
+        prepWorld(input.world);
+        const layout = hudRequireLayout("apply");
+        const actor = await prepActor(input.actorUuid);
+        prepHudReadState(actor, input.readState);
+        const dryRun = input.dryRun === true;
+        const fingerprint = hudRequestFingerprint(actor.uuid, input.operations, dryRun);
+        const journal = hudJournal();
+        const prior = journal.get(input.requestId);
+        if (prior) {
+          if (prior.fingerprint !== fingerprint) {
+            throw new Error("REQUEST_ID_CONFLICT: requestId already used for a different hudApply input");
+          }
+          return hudClone(prior.receipt);
+        }
+        started = true;
+        const result = await layout.apply(actor, input.operations, {
+          dryRun,
+          expectedReadState: input.readState,
+        });
+        if (!result || typeof result !== "object" || Array.isArray(result)) {
+          throw new Error("HUD_APPLY_INVALID: bg3 hud layout apply returned no receipt");
+        }
+        const written = result.written === true;
+        if (result.written !== undefined && typeof result.written !== "boolean") {
+          throw new Error("HUD_APPLY_INVALID: bg3 hud layout apply returned an invalid written flag");
+        }
+        if (dryRun && written) {
+          return { status: "indeterminate", retry: false,
+            steps: [{ step: "hudApply", state: "unknown", targets: [actor.uuid], dryRun: true }],
+            message: "dry-run reported a write; inspect hudLayout before retrying" };
+        }
+        if (!result.readState || typeof result.readState !== "object"
+          || result.readState.actorUuid !== actor.uuid
+          || typeof result.readState.signature !== "string" || !result.readState.signature) {
+          throw new Error("HUD_APPLY_INVALID: bg3 hud layout apply did not return a readState for this Actor");
+        }
+        const warnings = Array.isArray(result.warnings)
+          ? result.warnings.filter((warning) => typeof warning === "string") : [];
+        steps.push({ step: "hudApply", state: "completed", targets: [actor.uuid], dryRun,
+          diff: result.diff ?? null });
+        const receipt = { status: "completed", steps,
+          verification: [{ actorUuid: actor.uuid, readState: result.readState, written }],
+          warnings };
+        journal.set(input.requestId, { fingerprint, receipt: hudClone(receipt) });
+        return receipt;
+      } catch (error) {
+        // apply 未发出（形状/世界/BG3 能力/Actor/readState 形状）或 BG3 写前校验码
+        // （INVALID_ACTOR/INVALID_LAYOUT/INVALID_OPERATION/INVALID_OPTION/READ_REF_STALE…）
+        // → rejected 零写；READBACK_MISMATCH 是写后读回异常，即使 dryRun 也不能伪装成写前
+        // rejected；其余已发出的失败结果未知 → indeterminate。
+        const code = writeErrorMessage(error).split(":")[0];
+        const postWrite = code === "READBACK_MISMATCH";
+        const preWrite = !started || (!postWrite
+          && (input?.dryRun === true
+            || ["READ_REF_STALE", "READ_REF_INVALID", "INPUT_INVALID",
+              "INVALID_ACTOR", "INVALID_LAYOUT", "INVALID_OPERATION", "INVALID_OPTION",
+              "WORLD_CHANGED", "ACTOR_NOT_FOUND", "CAPABILITY_UNAVAILABLE",
+              "REQUEST_ID_CONFLICT"].includes(code)));
+        if (preWrite) return writeReject(error);
+        steps.push({ step: "hudApply", state: "unknown",
+          targets: [String(input?.actorUuid ?? "")], dryRun: input?.dryRun === true });
+        return { status: "indeterminate", retry: false, steps, message: writeErrorMessage(error) };
+      }
+    }
+    // =========================================================================
     // —— 阶段 11 M4：advancementPlan / actorAdvance（az 08/09 fragment 移植）——
     // 契约 = az contracts.ts:446 ActorAdvanceInput / :467 AdvancementPlanInput /
     // :552-570 AdvancementPlanResult（bySlot 槽位寻址 / 全有或全无 / 四写 commit）。
@@ -2282,10 +3029,9 @@
       const rawCandidates = (feat.cfg.pool ?? [])
         .map((item) => (typeof item === "string" ? item : item?.uuid))
         .filter((uuid) => typeof uuid === "string" && uuid);
-      // 与 ItemChoice 计划同一启用面：停用用户包里的候选不参与派生（也不可选）
-      const candidates = scope
-        ? rawCandidates.filter((uuid) => userPackAllowed(packIdFromUuid(uuid), scope))
-        : rawCandidates;
+      // 与 ItemChoice 计划同一可用面：停用用户包里的候选不参与派生（也不可选）；跨包候选
+      // 只按战役可用性过滤，不再要求同 module 命名空间。
+      const candidates = rawCandidates.filter((uuid) => packAvailableInCampaign(packIdFromUuid(uuid)));
       if (!candidates.length) return null;
       const byFeat = new Map();
       for (const uuid of candidates) {
@@ -2314,7 +3060,96 @@
     // az normalizeAdvancementSteps：原生 AdvancementManager 步骤 → 计划/执行共用的解析面。
     // bySlot 槽位寻址：每个带选择的节点只读 choices.bySlot[自己的槽键]——无共享桶、无破坏性
     // take()、节点间无消费顺序（v9 半精灵事故在槽位寻址下结构性不可能）。
+    // 专长目录 identifier 闭包（ASI 提交校验用）：只扫启用的 feats24 族 Item 包，
+    // 缓存按 packs 数量失效。`feat:<id>` 前置必须真的存在同名 feat；同名职业特性
+    //（如 weapon-mastery）不能冒充 feat 目标。
+    let knownFeatIdentifiersCache = { size: -1, ids: null };
+    async function knownFeatIdentifiers() {
+      const packs = collectionValues(g.game?.packs);
+      if (knownFeatIdentifiersCache.ids && knownFeatIdentifiersCache.size === packs.length) {
+        return knownFeatIdentifiersCache.ids;
+      }
+      const ids = new Set();
+      for (const pack of packs) {
+        if (pack?.metadata?.type !== "Item") continue;
+        if (!/feats24$/.test(String(packIdOf(pack)))) continue;
+        const index = await pack.getIndex?.({ fields: ["type", "system.identifier"] }).catch(() => null);
+        for (const entry of collectionValues(index)) {
+          if (entry?.type !== "feat") continue;
+          const id = lower(entry.system?.identifier);
+          if (id) ids.add(id);
+        }
+      }
+      knownFeatIdentifiersCache = { size: packs.length, ids };
+      return ids;
+    }
+
+    // 已授予专长候选过滤：分书后 featKeyOf 识别 <book>-feats24；只有 repeatable===true
+    // 才允许再次进入候选面。身份/重复判定与 UI 共用 __MT_FEAT_CONTEXT__，不按名称分支。
+    async function filterGrantedFeatCandidates(ctx, candidates) {
+      const feat = globalThis.__MT_FEAT_CONTEXT__ ?? null;
+      if (typeof feat?.featKeyOf !== "function" || typeof feat?.collectGrantedFeatKeys !== "function"
+        || !Array.isArray(candidates) || !candidates.length) return candidates;
+      let granted;
+      try {
+        const collected = feat.collectGrantedFeatKeys({ actor: ctx.actor ?? null,
+          documents: ctx.grantedFeatDocuments ?? null, targetLevel: ctx.targetLevel ?? 1 });
+        granted = collected?.keys instanceof Set ? collected.keys : new Set(collected?.keys ?? []);
+      } catch { return candidates; }
+      if (!granted.size) return candidates;
+      const out = [];
+      for (const uuid of candidates) {
+        const key = feat.featKeyOf(uuid);
+        if (!key || !granted.has(key)) { out.push(uuid); continue; }
+        let doc = ctx.candidateDocs?.get(uuid);
+        if (!doc) {
+          doc = await g.fromUuid(uuid).catch(() => null);
+          ctx.candidateDocs?.set(uuid, doc);
+        }
+        const repeatable = typeof feat.repeatableOfPrerequisites === "function"
+          ? feat.repeatableOfPrerequisites(doc?.system?.prerequisites) : null;
+        if (repeatable === true) out.push(uuid);
+      }
+      return out;
+    }
+    // 写入前复核：显式 ItemChoice 里已由其它通道授予的专长（repeatable!==true）整拒，
+    // 与候选过滤同一身份面；不做名称跳过，也不把 repeatable=true 的合法复选误杀。
+    async function assertNoDuplicateFeatSelections(ctx, plan, bySlot) {
+      const feat = globalThis.__MT_FEAT_CONTEXT__ ?? null;
+      if (typeof feat?.featKeyOf !== "function" || typeof feat?.collectGrantedFeatKeys !== "function") return;
+      let granted;
+      try {
+        const collected = feat.collectGrantedFeatKeys({ actor: ctx.actor ?? null,
+          documents: ctx.grantedFeatDocuments ?? null, targetLevel: ctx.targetLevel ?? 1 });
+        granted = collected?.keys instanceof Set ? collected.keys : new Set(collected?.keys ?? []);
+      } catch { return; }
+      if (!granted.size) return;
+      const problems = [];
+      for (const req of plan?.choiceRequirements ?? []) {
+        if (req?.kind !== "ItemChoiceAdvancement" || req?.valueFormat !== "pool-uuid") continue;
+        const values = bySlot?.[req.slot];
+        if (!Array.isArray(values)) continue;
+        for (const uuid of values) {
+          const key = feat.featKeyOf(uuid);
+          if (!key || !granted.has(key)) continue;
+          let doc = ctx.candidateDocs?.get(uuid);
+          if (!doc) {
+            doc = await g.fromUuid(uuid).catch(() => null);
+            ctx.candidateDocs?.set(uuid, doc);
+          }
+          const repeatable = typeof feat.repeatableOfPrerequisites === "function"
+            ? feat.repeatableOfPrerequisites(doc?.system?.prerequisites) : null;
+          if (repeatable === true) continue;
+          problems.push(req.slot + " → " + uuid);
+        }
+      }
+      if (problems.length) {
+        throw new Error("FEAT_ALREADY_OWNED: " + problems.slice(0, 4).join("; ")
+          + " (already granted elsewhere; repeatable=false)");
+      }
+    }
     async function normalizeAdvancementSteps(ctx, label, managerSteps, targetLevel, choices, subclassUuid, handledLevel = 0, scope = null) {
+      if (scope) await ensureUserPackRefs();
       const plan = { steps: [], automaticSteps: [], choiceRequirements: [], uncovered: [], unmet: [] }, ordinals = {};
       const bySlot = choices.bySlot ?? {};
       // race 计划/执行共用：血统 ItemChoice 可完整派生 dr 时才隐藏手动 dr 槽；识别面任何
@@ -2372,13 +3207,23 @@
         } else if (kind === "TraitAdvancement") {
           const grants = Array.from(cfg.grants ?? []);
           const pools = (Array.isArray(cfg.choices) ? cfg.choices : []).map((c) => ({ count: c.count ?? 0, pool: Array.from(c.pool ?? []).map(String) }));
-          // 模型可寻址池：skills/tools/languages、武器熟练、防御族 dr/di/ci/dv；其余
-          //（armor/saves/senses）退原生默认（报 uncovered）待矩阵案例
+          // 模型可寻址池：skills/tools/languages、武器熟练、豁免 saves、防御族 dr/di/ci/dv；
+          // 其余（armor/senses）退原生默认（报 uncovered）待矩阵案例
           const isSupportedPool = (pool) => pool.some((k) => k.startsWith("skills:") || k.startsWith("tool:") || k.startsWith("languages:")
-            || k.startsWith("weapon:") || k.startsWith("dr:") || k.startsWith("di:") || k.startsWith("ci:") || k.startsWith("dv:"));
+            || k.startsWith("weapon:") || k.startsWith("saves:") || k.startsWith("dr:") || k.startsWith("di:") || k.startsWith("ci:") || k.startsWith("dv:"));
           // 专家度槽必须重选更早槽（或卡面）已赋予熟练的特质；landedTraits 按步序累积
           //（同调用内的选择对后面的专家度校验可见——规则依赖，非桶消费）
           const expertiseMode = cfg.mode === "expertise";
+          // 固定授予可能是通配池（如「全能专家」skills:*）：专家度资格必须把通配授予视为
+          // 覆盖其下所有具体键，否则同一专长里「先全技能熟练、再选专精」会被误判为不熟练。
+          const landedTraitHas = (key) => {
+            const landed = ctx.landedTraits ?? new Set();
+            if (landed.has(key)) return true;
+            for (const entry of landed) {
+              if (String(entry).endsWith(":*") && String(key).startsWith(String(entry).slice(0, -1))) return true;
+            }
+            return false;
+          };
           if (pools.length && pools.every((p) => isSupportedPool(p.pool))) {
             const derivedDrHere = !!derivedDr && step === derivedDr.drStep;
             if (derivedDrHere) {
@@ -2388,14 +3233,40 @@
             }
             if (consumed) continue; // 已消耗级的选择槽：不重列（幻影必填）、不重放
             const chosen = [...grants];
+            // 已持久化的选择抵扣本槽名额（原生 TraitAdvancement#unfulfilledChoices 语义：
+            // `maxTraits <= selected.item.size` 即无待选）。item 源的多轮补选里，上一轮已落库的
+            // 语言/技能会重扫成 pending，不抵扣就会再问一次（实测侍僧背景语言 2 门变 3 门）。
+            const persistedChosen = itemAdvancementPersistedChosen(advancement);
+            let persistedLeft = persistedChosen.size;
             for (let index = 0; index < pools.length; index += 1) {
               const pool = pools[index], subslot = slot + ".pool" + index;
               if (derivedDrHere) continue;
               const expanded = await expandTraitPool(pool.pool);
-              const available = cfg.mode === "default"
-                ? expanded.filter((key) => !((key.startsWith("skills:") || key.startsWith("tool:"))
-                  && (ctx.landedTraits ?? new Set()).has(key)))
-                : expanded;
+              const persistedHere = [...persistedChosen]
+                .filter((key) => expanded.includes(key) || pool.pool.some((entry) => entry.endsWith(":*") && key.startsWith(entry.slice(0, -1))));
+              const remaining = Math.max(0, Number(pool.count ?? 0) - Math.min(persistedHere.length, persistedLeft));
+              persistedLeft = Math.max(0, persistedLeft - persistedHere.length);
+              if (remaining === 0) {
+                // 本池已被卡面已存选择填满：不列需求、不重放（原生 configuredForLevel 同口径）。
+                chosen.push(...persistedHere);
+                continue;
+              }
+              pool.count = remaining;
+              // 原生 TraitAdvancement#unfulfilledChoices 会 exclude 演员侧已选（selected.actor）：
+              // 语言尤其必须如此——全角色默认会 Common，通配池 `languages:standard:*` 若不排除
+              // 就会把 Common 当新选择再选一次（实测侍僧背景语言 2 门变 3 门、多出 common）。
+              // 技能/工具由 landedTraits 排除（既有口径）；这里补齐语言（其余集合族保持原样）。
+              const actorLanguages = languageTraitPool(ctx.actor?.system?.traits?.languages);
+              const available = expanded
+                .filter((key) => !persistedChosen.has(key))
+                .filter((key) => !(key.startsWith("languages:") && actorLanguages.has(key.split(":").pop())))
+                // saves 池（2024 Resilient 等）：已 proficient 的豁免不再是合法新选择，避免
+                // 把名额花在已有豁免上、导致「值写了但规则收益为零」。
+                .filter((key) => !(key.startsWith("saves:")
+                  && (ctx.actor?.system?.abilities?.[key.split(":").pop()]?.proficient ?? 0) >= 1))
+                .filter((key) => cfg.mode !== "default"
+                  || !((key.startsWith("skills:") || key.startsWith("tool:"))
+                    && (ctx.landedTraits ?? new Set()).has(key)));
               const matches = (value) => expanded.includes(value)
                 || pool.pool.some((key) => key.endsWith(":*") && value.startsWith(key.slice(0, -1)));
               // 原生 UI 的 selected 池：default 熟练项不再作为候选；前序槽已满足的池不再制造必选。
@@ -2425,7 +3296,7 @@
                   : { slot: subslot, label: title, kind, need: pool.count, have: Array.isArray(raw) ? raw.length : 0 };
               }
               else if (expertiseMode) {
-                const invalid = picked.filter((key) => !(ctx.landedTraits ?? new Set()).has(key));
+                const invalid = picked.filter((key) => !landedTraitHas(key));
                 if (invalid.length) entry.unmet = { slot: subslot, label: title, kind,
                   reason: "expertise picks not proficient: " + invalid.join(", ") + " (also pick them in a skills/tools slot of this call, or choose proficient ones)" };
               } else if (cfg.mode === "default") {
@@ -2433,7 +3304,7 @@
                 // TraitAdvancement.apply 无条件写值 1，会把专家度（2）压回熟练（吟游诗人
                 // 学识课训）。仅 skills:/tool: 带数值 0/1/2；集合族幂等。
                 const redundant = picked.filter((key) => (key.startsWith("skills:") || key.startsWith("tool:"))
-                  && (ctx.landedTraits ?? new Set()).has(key));
+                  && landedTraitHas(key));
                 if (redundant.length) entry.unmet = { slot: subslot, label: title, kind,
                   reason: "trait picks already proficient: " + redundant.join(", ") + " (on the sheet or chosen in an earlier slot of this call; a default-mode re-pick would overwrite expertise back to proficiency)" };
               }
@@ -2453,6 +3324,13 @@
             else plan.automaticSteps.push({ slot, level, kind, label: title, summary: "native default trait selection" });
           } else {
             entry.dataFor = { chosen: grants };
+            // 纯授予同样要先记入本次调用的 landed 集，供后续专家度槽校验（同一专长先全技能
+            // 熟练、再选专精是合法组合；不能把固定授予当空气）。
+            if (!expertiseMode) {
+              for (const key of grants) {
+                if (key.startsWith("skills:") || key.startsWith("tool:")) (ctx.landedTraits ??= new Set()).add(key);
+              }
+            }
             plan.automaticSteps.push({ slot, level, kind, label: title, summary: "grant " + grants.length + " traits" });
           }
         } else if (kind === "ItemChoiceAdvancement") {
@@ -2462,14 +3340,42 @@
           if (consumed) continue; // 已消耗级的选择槽：不重列（幻影必填）、不重放
           const rawPoolUuids = (cfg.pool ?? []).map((item) => item?.uuid).filter(Boolean);
           const hasPool = rawPoolUuids.length > 0;
-          // 用户包步骤的显式 pool 也按启用面过滤：停用包的 UUID 不进候选/不接受提交
-          const poolUuids = new Set(scope ? rawPoolUuids.filter((uuid) => userPackAllowed(packIdFromUuid(uuid), scope)) : rawPoolUuids);
+          // 显式 pool 按当前战役可用性过滤（跨来源可见）：停用用户包/停用书/不在场包的 UUID
+          // 不进候选、也不接受提交；系统/模块包照常参与。书 pack 仍按启用书投影。
+          const poolUuids = new Set(rawPoolUuids.filter((uuid) => {
+            const packId = packIdFromUuid(uuid);
+            if (!packRefSourceEnabled(packId)) return false;
+            if (!packBookInfo(packId)) return true;
+            return packEnabledInCampaign(packId);
+          }));
+          // 停用来源的可见提示：候选为空时不得静默回退内置同名条目或自动选其它书。
+          const poolSources = rawPoolUuids.map((uuid) => {
+            const packId = packIdFromUuid(uuid);
+            return { packId, book: packBookInfo(packId), enabled: packEnabledInCampaign(packId) };
+          });
+          // 只有**书 pack** 的停用才进书提示：无书第三方模块的 pool 仍走上方的旧断言整拒，
+          // 不能把它误报成「按书开关排除」或「所有来源书未启用」。
+          const disabledPoolSources = poolSources.filter((row) => row.book && !row.enabled);
+          const disabledPoolTitles = [...new Set(disabledPoolSources
+            .map((row) => row.book?.bookTitle || row.book?.bookId).filter(Boolean))];
+          const disabledPoolPacks = [...new Set(disabledPoolSources.map((row) => row.packId))];
+          const disabledLabel = disabledPoolTitles.length
+            ? `（${disabledPoolTitles.join("、")}）` : (disabledPoolPacks.length ? `（${disabledPoolPacks.join("、")}）` : "");
+          const poolNote = disabledPoolSources.length
+            ? (poolUuids.size === 0 && disabledPoolSources.length === rawPoolUuids.length
+              ? `显式候选池的所有来源均未启用${disabledLabel}；不回退内置同名条目或自动选其它书`
+              : `已按启用面排除未启用来源${disabledLabel}`)
+            : null;
           const restrictionLevel = parseInt(cfg.restriction?.level), restrictionLists = Array.from(cfg.restriction?.list ?? []).map(String);
+          // feat 型空池的 feature 分类限制：候选枚举与提交校验同口径（原生 _validateItemType）
+          const featRestriction = itemChoiceFeatRestriction(cfg);
           // 空池 = 「按 restriction 挑任意」——dnd5e 对高精灵戏法等的标准编码（pool:[],
           // restriction:{level:"0"}）；枚举同一集合让计划能回答「可以挑什么」。不可枚举形状
           //（level "available"、无 type）保持 candidates:null。
-          const candidates = hasPool ? [...poolUuids] : await enumerateItemChoicePoolCandidates(cfg, ctx.rules, scope);
+          const candidates = await filterGrantedFeatCandidates(ctx,
+            hasPool ? [...poolUuids] : await enumerateItemChoicePoolCandidates(cfg, ctx.rules, scope));
           plan.choiceRequirements.push({ slot, level, kind, label: title, count, valueFormat: "pool-uuid", candidates, required: true,
+            ...(poolNote ? { note: poolNote } : {}),
             ...(sourceType ? { sourceType } : {}) });
           const raw = slotValue(slot);
           let picked = null, problem = null;
@@ -2480,17 +3386,24 @@
             const outside = [];
             for (const value of raw) {
               if (hasPool) { if (!poolUuids.has(value)) outside.push(value); continue; }
+              // 手填的停用书 UUID：即使 game.packs 残留可解析，也必须在写入前拒绝（零写入）。
+              // 无书模块不在这里改语义（旧的 userPackAllowed/解析失败路径继续负责）。
+              if (packBookInfo(packIdFromUuid(value)) && !packEnabledInCampaign(packIdFromUuid(value))) {
+                outside.push(value); continue;
+              }
               const doc = await docFor(value);
               if (!doc || (doc.documentName !== undefined && doc.documentName !== "Item")
                 || (cfg.type && doc.type !== cfg.type)) { outside.push(value); continue; }
+              if (featRestriction && !itemChoiceFeatAllowed(featRestriction, doc.system?.type)) { outside.push(value); continue; }
               if (cfg.type === "spell" && !Number.isNaN(restrictionLevel) && doc.system?.level !== restrictionLevel) { outside.push(value); continue; }
+              // 跨来源：只要求包在当前战役可用（停用用户包/不在场包拒绝）；然后再按来源语义
+              // 校验职业表——用户来源按 flags 注解（无注解用户包 fail-open、系统包回退 registry），
+              // 内置来源仍走 dnd5e registry 限制表。
+              if (!packAvailableInCampaign(packIdFromUuid(value))) { outside.push(value); continue; }
               if (scope) {
-                // 用户步骤：必须落在同一命名空间且启用的包；法术有注解时按目标职业校验，
-                // 无注解 fail-open。不再查 dnd5e registry（用户法术不在内置表）。
-                if (!userPackAllowed(packIdFromUuid(value), scope)) { outside.push(value); continue; }
                 if (cfg.type === "spell") {
                   const wanted = itemChoiceWantedClasses(cfg, scope);
-                  if (wanted.length && userSpellOnClassList(doc.flags, wanted) === false) { outside.push(value); continue; }
+                  if (wanted.length && !userSourceSpellOnList(doc, packIdFromUuid(value), wanted)) { outside.push(value); continue; }
                 }
                 continue;
               }
@@ -2499,16 +3412,25 @@
                 if (lists.length && !lists.some((list) => list.has?.(doc))) outside.push(value);
               }
             }
-            if (outside.length) problem = "values outside candidate pool: " + outside.join(", ");
+            if (outside.length) problem = "values outside candidate pool: " + outside.join(", ")
+              + (poolNote ? "；" + poolNote : "");
             else picked = raw;
           }
           if (!picked) entry.unmet = problem
             ? { slot, label: title, kind, reason: problem }
-            : { slot, label: title, kind, need: count, have: Array.isArray(raw) ? raw.length : 0 };
+            : { slot, label: title, kind, need: count, have: Array.isArray(raw) ? raw.length : 0,
+              ...(poolNote ? { reason: `${poolNote}（需选 ${count} 项）` } : {}) };
           else entry.dataFor = { selected: picked };
         } else if (kind === "ItemGrantAdvancement") {
           const items = cfg.items ?? [], requiredItems = items.filter((item) => !item.optional).map((item) => item.uuid);
           const optional = items.filter((item) => item.optional).map((item) => item.uuid);
+          for (const item of items.filter((item) => !item.optional)) {
+            const uuid = typeof item === "string" ? item : item?.uuid;
+            if (!uuid) continue;
+            const source = await docFor(uuid);
+            if (!source && ctx.deferRequiredSourceErrors) (plan.requiredSourceMissing ??= []).push(uuid);
+            else if (!source) throw new Error("SOURCE_NOT_FOUND: required advancement grant not found: " + uuid);
+          }
           if (cfg.optional) {
             plan.uncovered.push({ slot, level, kind, label: title, reason: "optional grant is not expressible in choices" });
             entry.unmet = { slot, label: title, kind, reason: "optional-grant-unsupported" };
@@ -2541,7 +3463,11 @@
             // +2 cha 丢失）。
             if (fixedSummary) plan.automaticSteps.push({ slot, level, kind, label: title, summary: fixedSummary });
             if (consumed) continue; // 已消耗级的 ASI：不重列（幻影必填）、不重放（WIZ5 复利事故根因）
+            // locked 是原生配置（专长/来源文档声明哪些属性不可加，如 points=1 + 五项锁定的
+            // 单一属性专长）：原样透出给补选 UI 禁用非法属性，否则 UI 只按 points/cap 判完成、
+            // 放行非法分配，提交时才被下面的校验整拒（死锁）。
             plan.choiceRequirements.push({ slot, level, kind, label: title, count: points, valueFormat: allowFeat ? "asi-or-feat" : "asi-assignment", required: true, cap,
+              ...(locked.size ? { locked: [...locked] } : {}),
               ...(sourceType ? { sourceType } : {}),
               ...(allowFeat ? { note: "fill with { abilityScore: {...} } (floating points only, fixed is automatic) or { feat: \"<uuid>\" }" } : {}) });
             const raw = slotValue(slot);
@@ -2639,6 +3565,30 @@
       }
       return data;
     }
+    // 显式子职业源的结构校验：精确 UUID 是身份，但必须与目标主职业结构兼容——type=subclass、
+    // classIdentifier 与 class.identifier 完全一致、显式 rules 与职业规则版本一致。任何不一致
+    // 都在计划/执行写入前拒绝（计划与执行共用，避免「计划可见、执行不可选」）。来源包启用由
+    // prepAdvancementSource/assertAdvancementSourcesEnabled 另行把守。
+    function assertSubclassBelongsToClass(subclassData, classData, classUuid, subclassUuid) {
+      if (!subclassData) return;
+      if (subclassData.type !== "subclass") throw new Error("SOURCE_MISMATCH: subclass Item required");
+      const classIdentifier = String(classData?.system?.identifier ?? "");
+      if (!classIdentifier) {
+        throw new Error("SOURCE_MISMATCH: class identifier is required to validate subclass " + JSON.stringify(subclassUuid));
+      }
+      const subclassClass = String(subclassData.system?.classIdentifier ?? "");
+      if (subclassClass !== classIdentifier) {
+        throw new Error("SOURCE_MISMATCH: subclass " + JSON.stringify(subclassUuid)
+          + " belongs to class " + JSON.stringify(subclassClass || null) + ", not " + JSON.stringify(classIdentifier));
+      }
+      const rawRules = subclassData.system?.source?.rules;
+      const subclassRules = rawRules === "2014" || rawRules === "2024" ? rawRules : null;
+      const classRules = classRulesVersion(classData, classUuid);
+      if (subclassRules && subclassRules !== classRules) {
+        throw new Error("SOURCE_MISMATCH: subclass " + JSON.stringify(subclassUuid)
+          + " declares " + subclassRules + " but the target class uses " + classRules);
+      }
+    }
     // handledLevel：卡面已有同 identifier class 物时的当前职业等级（真 dnd5e 的「升到过的
     // 等级不重放」口径）。创建流/兼职（卡上无此职业）= 0，行为不变。
     function advancementHandledLevel(actor, classData) {
@@ -2647,6 +3597,247 @@
       return Math.max(0, ...collectionValues(actor.items)
         .filter((item) => item.type === "class" && item.system?.identifier === identifier)
         .map((item) => Number(item.system?.levels) || 0));
+    }
+    // —— 声明式 advancement 规则计划层 v1（flags.mtcompat.advancementPolicy）——
+    // 契约 = docs/design/incremental-advancement-mvp.md §3；实现 = web/advancement-policy.mjs
+    // （纯函数）。本 runtime 是函数源串、脱离模块作用域求值，故只读页面全局
+    // __MT_ADVANCEMENT_POLICY__（bootstrap 静态 import 后安装）。flag 缺席 = 原生行为；
+    // 有 flag 但句柄缺席 = 响亮失败（绝不静默按「无元数据」处理）。
+    function advancementPolicyFlag(data) {
+      const policy = data?.flags?.mtcompat?.advancementPolicy;
+      return policy === undefined || policy === null ? null : policy;
+    }
+    function advancementPolicyApi() {
+      const api = g.__MT_ADVANCEMENT_POLICY__;
+      if (!api || typeof api.planAdvancementPolicy !== "function") {
+        throw new Error("CAPABILITY_UNAVAILABLE: flags.mtcompat.advancementPolicy requires "
+          + "__MT_ADVANCEMENT_POLICY__ (web/advancement-policy.mjs) to be installed");
+      }
+      return api;
+    }
+    // 同一来源文档的完整 advancement 快照（含原生 value）：结构校验/计划层的唯一输入面。
+    function advancementPolicySnapshot(data) {
+      return collectionValues(data?.system?.advancement).map((advancement) => ({
+        id: String(advancement?._id ?? advancement?.id ?? ""),
+        type: String(advancement?.type ?? ""),
+        level: Number(advancement?.level ?? 0),
+        title: advancement?.title ?? null,
+        configuration: advancement?.configuration ?? {},
+        value: advancement?.value ?? {},
+      }));
+    }
+    // 卡面同源物品的原生 value（升级/建卡时包源 value 恒空，已持久化的选择只在演员侧）。
+    function actorAdvancementValueOverrides(actor, { type, sourceUuid = null, identifier = null }) {
+      const out = {};
+      for (const item of collectionValues(actor?.items)) {
+        if (item?.type !== type) continue;
+        if (sourceUuid) {
+          const source = itemAdvancementSourceUuid(item);
+          if (source && source !== sourceUuid) continue;
+        }
+        if (identifier && item.system?.identifier !== identifier) continue;
+        for (const advancement of collectionValues(item.system?._source?.advancement ?? item.system?.advancement)) {
+          const id = String(advancement?._id ?? advancement?.id ?? "");
+          if (!id) continue;
+          out[id] = advancement?.value ?? {};
+        }
+      }
+      return out;
+    }
+    // 本次解析出的 ASI 选择（normalizeAdvancementSteps 的 dataFor）→ 计划层输入，
+    // from-asi 因此复用既有 ASI 步骤，不另造一个独立的施法属性选择。
+    function advancementPolicyAsiValues(plan) {
+      const out = {};
+      for (const entry of plan?.steps ?? []) {
+        if (entry?.kind !== "AbilityScoreImprovementAdvancement" || !entry.dataFor) continue;
+        const id = String(entry.advancement?.id ?? "");
+        if (!id) continue;
+        out[id] = entry.dataFor.type === "feat"
+          ? { type: "feat", feat: entry.dataFor.uuid ? { [entry.dataFor.uuid]: entry.dataFor.uuid } : {} }
+          : { type: entry.dataFor.type ?? "asi", assignments: entry.dataFor.assignments ?? {} };
+      }
+      return out;
+    }
+    // 把 policy 计划接到 normalizeAdvancementSteps 产出的 plan 上：补通用选择组、注入成员
+    // ability、按学派收窄候选。返回计划层结果 + 待持久化写入（带 ownerItemId：契约规定
+    // members 只在本来源 Item 内唯一，跨物品同 id 不得串写）。
+    // 卡面物品通常只带 flags.dnd5e.sourceId，规则 flag 住在来源 Compendium 文档上（建卡时
+    // 按来源 doc 应用，授予物本身不复制 mtcompat flags）。活实例没有 flag 时按来源身份回读
+    // 一次，绝不把「卡面没带 flag」当成「无元数据」。
+    async function advancementPolicyWithSourceFlag(data) {
+      if (advancementPolicyFlag(data) !== null) return data;
+      const sourceUuid = data?.flags?.dnd5e?.sourceId ?? data?.flags?.dnd5e?.advancementOrigin ?? null;
+      if (typeof sourceUuid !== "string" || !isCompendiumUuid(sourceUuid)) return data;
+      const source = await g.fromUuid(sourceUuid).catch(() => null);
+      const sourceData = source ? writePlainData(source) : null;
+      const policy = advancementPolicyFlag(sourceData);
+      if (policy === null) return data;
+      return { ...data, flags: { ...data?.flags, mtcompat: { ...data?.flags?.mtcompat, advancementPolicy: policy } } };
+    }
+    async function planAdvancementPolicyFor({ actor, data, plan, bySlot = {}, slotPrefix, sourceType,
+      sourceUuid = null, identifier = null, targetLevel = Infinity, ctx = null, valueOverrides = null,
+      ownerItemId = null }) {
+      data = await advancementPolicyWithSourceFlag(data);
+      const policy = advancementPolicyFlag(data);
+      if (policy === null) return null;
+      const api = advancementPolicyApi();
+      const advancements = advancementPolicySnapshot(data);
+      const overrides = valueOverrides
+        ?? (actor ? actorAdvancementValueOverrides(actor, { type: sourceType, sourceUuid, identifier }) : null);
+      const pendingIds = new Set((plan?.steps ?? [])
+        .filter((entry) => entry?.dataFor !== undefined)
+        .map((entry) => String(entry?.advancement?.id ?? "")));
+      const planned = api.planAdvancementPolicy({ policy, advancements, targetLevel, bySlot,
+        slotPrefix, valueOverrides: overrides, pendingIds, asiValues: advancementPolicyAsiValues(plan) });
+      // 组槽在任何阶段都是合法 bySlot 键（执行阶段属性已解析时不再列需求，但同一键仍被接受）。
+      plan.policySlots = planned.groups.map((group) => group.slot);
+      for (const requirement of planned.requirements) {
+        plan.choiceRequirements.push({ slot: requirement.slot, level: 0, kind: "ItemSpellAbilityGroup",
+          label: (data?.name ?? "Item") + " spellcasting ability", count: 1,
+          valueFormat: "spell-ability", candidates: [...requirement.candidates], required: true,
+          note: "choose once for the whole spell-ability group; every granted spell in the group uses it" });
+        plan.unmet.push({ slot: requirement.slot, label: (data?.name ?? "Item") + " spellcasting ability",
+          kind: "ItemSpellAbilityGroup", need: requirement.candidates.join("/") });
+      }
+      if (Object.keys(planned.memberAbilities).length) {
+        for (const entry of plan.steps ?? []) {
+          if (!entry.dataFor || entry.dataFor.ability !== undefined) continue;
+          if (entry.kind !== "ItemGrantAdvancement" && entry.kind !== "ItemChoiceAdvancement") continue;
+          const ability = planned.memberAbilities[String(entry.advancement?.id ?? "")];
+          if (ability) entry.dataFor.ability = ability;
+        }
+      }
+      for (const filter of planned.filters) {
+        const step = (plan.steps ?? []).find((entry) => String(entry.advancement?.id ?? "") === filter.advancementId);
+        const requirement = step ? (plan.choiceRequirements ?? []).find((req) => req.slot === step.slot) : null;
+        if (!requirement || !Array.isArray(requirement.candidates)) continue;
+        const kept = [];
+        for (const uuid of requirement.candidates) {
+          const doc = await (async () => {
+            if (ctx?.candidateDocs) {
+              if (!ctx.candidateDocs.has(uuid)) ctx.candidateDocs.set(uuid, await g.fromUuid(uuid).catch(() => null));
+              return ctx.candidateDocs.get(uuid);
+            }
+            return await g.fromUuid(uuid).catch(() => null);
+          })();
+          const school = String(doc?.system?.school ?? "").trim().toLowerCase();
+          // 声明了学派过滤就是严格集合：无法解析学派/无 school 的候选同样排除——「只能
+          // div/enc」不能因为候选不可解析而放行（fail-closed，宁缺勿滥）。
+          if (!school || !filter.schools.includes(school)) continue;
+          kept.push(uuid);
+        }
+        const outside = Array.isArray(step?.dataFor?.selected)
+          ? step.dataFor.selected.filter((uuid) => !kept.includes(uuid)) : [];
+        if (outside.length) {
+          const unmetEntry = { slot: step.slot, label: step.label ?? step.kind,
+            reason: "selection outside the declared spell schools (" + filter.schools.join(", ") + "): " + outside.join(", ") };
+          step.unmet = unmetEntry;
+          // 需求校验在 normalize 阶段已按未收窄的候选池通过；收窄后把违规选择补进 unmet，
+          // 执行期才整拒（ADVANCEMENT_NEEDS_CHOICE 零写入），不静默接受集合外法术。
+          plan.unmet.push(unmetEntry);
+          delete step.dataFor;
+        }
+        requirement.candidates = kept;
+        if (requirement.candidateNames && typeof requirement.candidateNames === "object") {
+          const names = {};
+          for (const uuid of kept) if (requirement.candidateNames[uuid]) names[uuid] = requirement.candidateNames[uuid];
+          requirement.candidateNames = names;
+        }
+      }
+      plan.policyPlan = planned;
+      // 待持久化：每个组成员都写原生 value.ability（未解锁成员也先存选择，但不授予）。owner
+      // 必须显式给出——缺失时无法安全落库（会在应用期响亮失败，不静默跳过）。
+      const writes = (planned.valueWrites ?? []).map((write) => ({
+        ownerItemId: ownerItemId ?? null, advancementId: String(write.advancementId), ability: write.ability,
+      }));
+      return { ...planned, writes };
+    }
+    // 按 (ownerItemId, advancementId) 从当前克隆重新解析活实例：任何一次 updateSource 都可能
+    // 触发模型重建（父物品 _source → 新 system 模型），此前缓存下来的实例随即脱管——写它
+    // 只会落进不上序列化的旧模型。禁止缓存、禁止全局 id 直查（同 id 可能存在于别的物品）。
+    function cloneAdvancementOn(clone, ownerItemId, advancementId) {
+      if (!ownerItemId || !advancementId) return null;
+      const owner = collectionValues(clone?.items).find((item) => (item?.id ?? item?._id) === ownerItemId) ?? null;
+      if (!owner) return null;
+      return owner.advancement?.byId?.[advancementId]
+        ?? itemAdvancementValues(owner).find((advancement) => String(advancement?.id ?? "") === String(advancementId))
+        ?? null;
+    }
+    // 组选择同步持久化到每个成员的原生 value.ability：待应用成员由 apply 写（dataFor.ability），
+    // 未解锁成员也必须先存选择（只写值，不授予）。每条写入前重新解析目标，写后统一复核——
+    // 任一成员没落上就抛错（提交前整拒），绝不 catch 吞掉。
+    function applyAdvancementPolicyAbilities(clone, writes) {
+      if (!writes?.length) return 0;
+      let written = 0;
+      for (const write of writes) {
+        if (!write.ownerItemId) {
+          throw new Error("ADVANCEMENT_POLICY_WRITE_FAILED: no live source Item for advancement "
+            + JSON.stringify(write.advancementId) + " (spell ability group cannot be persisted)");
+        }
+        const advancement = cloneAdvancementOn(clone, write.ownerItemId, write.advancementId);
+        if (!advancement) {
+          throw new Error("ADVANCEMENT_POLICY_WRITE_FAILED: advancement " + JSON.stringify(write.advancementId)
+            + " is not on live Item " + JSON.stringify(write.ownerItemId));
+        }
+        const currentValue = itemAdvancementValue(advancement);
+        if (String(currentValue?.ability ?? "") === write.ability) continue;
+        advancement.updateSource({ "value.ability": write.ability });
+        // 与原生 apply 同一条持久化规则：updateSource 可能重建模型，把结果落回 owner 源再 reset。
+        persistAdvancementValueOnClone(clone, write.ownerItemId, write.advancementId,
+          { ...currentValue, ability: write.ability });
+        written += 1;
+      }
+      // 复核：重建模型后逐个回读（reset 失败也在复核里暴露），任何一条不符即整单拒绝。
+      try { clone?.reset?.(); } catch { /* 复核会暴露真实状态 */ }
+      for (const write of writes) {
+        const advancement = cloneAdvancementOn(clone, write.ownerItemId, write.advancementId);
+        const current = advancement ? itemAdvancementValue(advancement)?.ability ?? null : null;
+        if (String(current ?? "") !== write.ability) {
+          throw new Error("ADVANCEMENT_POLICY_WRITE_FAILED: value.ability of "
+            + JSON.stringify(write.advancementId) + " on Item " + JSON.stringify(write.ownerItemId)
+            + " is " + JSON.stringify(current) + ", expected " + JSON.stringify(write.ability));
+        }
+      }
+      return written;
+    }
+    // 演员已掌握的语言叶段集合（演员级 languages 特质；Set/数组两态）。
+    function languageTraitPool(raw) {
+      const out = new Set();
+      const value = raw?.value ?? raw;
+      const list = value instanceof Set ? [...value] : Array.isArray(value) ? value
+        : value && typeof value === "object" ? Object.values(value) : [];
+      for (const entry of list) {
+        const text = String(entry ?? "").trim();
+        if (text) out.add(text.toLowerCase());
+      }
+      return out;
+    }
+    // 已持久化的 Trait chosen（card-side 真相）：活实例读面优先，但 apply 之后实例可能已脱管，
+    // 故并上 owner Item 的**持久化源**（`_source.system.advancement[id].value.chosen`）。多轮
+    // item 阶段靠它抵扣名额，绝不重复询问已经落库的语言/技能。
+    function itemAdvancementPersistedChosen(advancement) {
+      const out = new Set();
+      // 形状三态：SetField 活实例是 Set；持久化源是数组；JSON 往返过的模型会退成
+      // `{key: key}` 键控对象（Set 序列化的典型残形）——三者都要认，否则已选集合读空。
+      const add = (raw) => {
+        const list = raw instanceof Set ? [...raw]
+          : Array.isArray(raw) ? raw
+            : raw && typeof raw === "object" ? Object.values(raw) : [];
+        for (const key of list) if (typeof key === "string" && key) out.add(key);
+      };
+      const live = itemAdvancementValue(advancement);
+      add(live?.chosen);
+      const id = String(advancement?.id ?? advancement?._id ?? "");
+      const item = advancement?.item ?? null;
+      if (id && item) {
+        for (const holder of [item._source, item.system?._source]) {
+          const bag = holder?.system?.advancement ?? holder?.advancement;
+          if (!bag || typeof bag !== "object") continue;
+          const entry = Array.isArray(bag) ? bag.find((row) => row?._id === id) : bag[id];
+          add(entry?.value?.chosen);
+        }
+      }
+      return out;
     }
     // M6-C：卡面 class 物 HitPoints advancement 的已存 value 表（{level: "max"|"avg"|掷骰数}）。
     // 同职业升级重放 1..targetLevel 时历史级以此为准——掷骰史不被平均化重写（clone 里旧 class
@@ -2680,8 +3871,10 @@
       return null;
     }
     // —— 2024 建卡线 M4：同职业升级重放的 characterLevel 基准修复 ——
-    // 同职业升级走 forNewItem：class 物 levels 归零后从 1..targetLevel 重放，而
-    // AdvancementManager.createLevelChangeSteps 的 characterLevel 仍按 actor.details.level + offset
+    // 同职业升级**跳级重放**（targetLevel > 当前+1，如 6→8）仍走 forNewItem：class 物 levels
+    // 归零后从 1..targetLevel 重放，而单级 +1 走 forLevelChange（不重放，见
+    // enumerateAdvancementStepSets）。重放时 AdvancementManager.createLevelChangeSteps 的
+    // characterLevel 仍按 actor.details.level + offset
     // 计算（actor 是卡面旧等级，offset 从 1 起）——重放出的种族流比真实角色等级高一档：
     // L1→L2 时 3 级物种特性（高等精灵「侦测魔法」、2014 提夫林「炼狱斥责」）提前入卡。
     // 该函数在 vendored dnd5e（web/packages/ 不入库）里，故按实例注入「重放前角色等级
@@ -2702,6 +3895,57 @@
       };
       proto.__mtCharacterLevelBaseFix = true;
     }
+    // 混合 steps 的来源分组：原生 AdvancementManager.createLevelChangeSteps 把 race / class /
+    // 已在卡的 subclass / linked item 的 flow 混进同一个 manager.steps。按每条 flow 的**真实
+    // 来源 Item**（flow.advancement.item → flow.item）归组，不复制、不重放、不按名称分支；
+    // 未挂靠临时子职业物 / 无 flow 的收尾步归 class（子职业 temp 走另一条显式分支）。
+    function incrementalStepSetFor(stepSets, step) {
+      const sourceItem = step?.flow?.advancement?.item ?? step?.flow?.item ?? null;
+      const sourceType = String(sourceItem?.type ?? "");
+      const label = sourceType === "race" ? "race" : sourceType === "subclass" ? "subclass" : "class";
+      const existing = stepSets.find((entry) => entry.label === label);
+      if (existing) return existing;
+      // 已在卡的 subclass：条目解析自真实子职业物（不是未挂靠临时 item），应用时直接写活实例。
+      const set = { label, steps: [], ...(label === "subclass" ? { landed: true } : {}) };
+      stepSets.push(set);
+      return set;
+    }
+    // 规则层来源与写目标：按组取真实来源 Item（race/subclass 优先用克隆里的活实例，其 value 是
+    // 本卡已持久化的选择；clone 里没有才退到显式/包源文档）。targetLevel：race 是角色新等级，
+    // class/subclass 是职业等级。ownerItemId 是 value.ability 唯一合法的写入目标。
+    function annotateStepSetPolicySource(set, { actor, clone, raceData, subclassData, classData, classItem, targetLevel }) {
+      // 活实例优先（它的 value 是本卡已持久化的选择）；活实例缺元数据时回退显式源文档的
+      // flags（老卡/手工建物可能没有 flag，不能因此静默降级成「无元数据」）。
+      const withPolicyFallback = (liveData, sourceData) => {
+        if (!liveData) return sourceData;
+        if (advancementPolicyFlag(liveData) !== null || advancementPolicyFlag(sourceData) === null) return liveData;
+        return { ...liveData, flags: { ...liveData.flags, mtcompat: { ...liveData.flags?.mtcompat,
+          advancementPolicy: advancementPolicyFlag(sourceData) } } };
+      };
+      if (set.label === "race") {
+        const live = set.sourceItemId ? clone.items?.get?.(set.sourceItemId) ?? null : null;
+        set.policySource = withPolicyFallback(live ? itemAdvancementData(live) : null, raceData);
+        // owner 只在克隆里确有该物时才成立（见 subclass 分支注：temp item 没有活实例）。
+        set.ownerItemId = live ? set.sourceItemId : null;
+        set.policyTargetLevel = Math.max(1, (Number(actor.system?.details?.level) || 0) + 1);
+        return;
+      }
+      if (set.label === "subclass") {
+        const live = set.sourceItemId ? clone.items?.get?.(set.sourceItemId) ?? null : null;
+        set.policySource = withPolicyFallback(live ? itemAdvancementData(live) : null, subclassData);
+        // 技术债（本批不修，12 条策略里没有 subclass 用法）：首次子职业的步骤来自**未挂靠
+        // temp item**，它不在 clone.items 里，因此没有可写 value.ability 的活实例。这里如实
+        // 给 ownerItemId=null——一旦将来有内容给 subclass 加 policy，写入器会在 commit 前以
+        // ADVANCEMENT_POLICY_WRITE_FAILED 整拒（fail-closed，不会静默漏写）。要支持该场景需
+        // 「先插入子职业物再生效策略」的两阶段写，超出本批范围。
+        set.ownerItemId = live ? set.sourceItemId : null;
+        set.policyTargetLevel = Number(targetLevel);
+        return;
+      }
+      set.policySource = classData;
+      set.ownerItemId = classItem?.id ?? null;
+      set.policyTargetLevel = Number(targetLevel);
+    }
     // az enumerateAdvancementStepSets：class/race/subclass 三组步骤的枚举面。class 与 race
     // 共用一个工作克隆（逐源提交会互相删除对方刚加的物品）；subclass 走「未挂靠临时 item
     // 枚举→写时重映射」——插进克隆会出现双份子职业卡（各自 advancementOrigin 指向不同 id）。
@@ -2711,6 +3955,82 @@
         throw new Error("CAPABILITY_UNAVAILABLE: dnd5e AdvancementManager is not available");
       }
       installCharacterLevelBaseFix(AdvancementManager);
+      // —— 单级增量（incremental-advancement-mvp §2.1）——
+      // 卡上已有同 identifier 职业且目标等级恰为「当前职业等级 + 1」时，走原生
+      // AdvancementManager.forLevelChange(actor, classId, 1)：只枚举新级的 flow，职业 id、
+      // originalClass 与既有 advancement value 原样保留，不再删旧 class 物重放 1..N。
+      // 建卡（卡上无职业）与新增兼职（identifier 不同）仍走 forNewItem。
+      // 原生 createLevelChangeSteps 的 race flow 取 `actor.details.level + offset`（天然是本次
+      // 新角色等级），无需 __mtCharacterLevelBase 基准补丁。
+      const classIdentifier = classData.system?.identifier ?? null;
+      const cardClassItem = classIdentifier
+        ? collectionValues(actor.items).find((item) => item.type === "class"
+          && item.system?.identifier === classIdentifier) ?? null : null;
+      const cardClassLevel = Number(cardClassItem?.system?.levels) || 0;
+      const incremental = !!cardClassItem && cardClassLevel > 0
+        && Number(targetLevel) === cardClassLevel + 1
+        && typeof AdvancementManager.forLevelChange === "function";
+      if (incremental) {
+        const manager = AdvancementManager.forLevelChange(actor, cardClassItem.id, 1);
+        if (manager && Array.isArray(manager.steps) && manager.steps.length) {
+          const clone = manager.clone;
+          const classItem = manager.steps.find((step) => step?.class?.item)?.class?.item
+            ?? clone?.items?.get?.(cardClassItem.id) ?? null;
+          // 原生 createLevelChangeSteps 把 race / class / 已在卡的 subclass / linked item 的 flow
+          // 混进同一个 manager.steps（dnd5e.mjs createLevelChangeSteps）。必须按每条 flow 的
+          // 真实来源 Item 分组，否则 race 的 L3/L5 step 会被当成 class step——计划层只拿
+          // classData 的 policy，组策略对种族成员完全不生效（实测：L1 选了 wis，L3 妖火落 int）。
+          // 分组只恢复「来源物品」这一信息，不复制/不重放步骤；class 收尾步（无 flow）归 class。
+          const stepSets = [];
+          for (const step of manager.steps) {
+            const set = incrementalStepSetFor(stepSets, step);
+            set.steps.push(step);
+            if (!set.sourceItemId && (step?.flow?.advancement?.item?.id ?? step?.flow?.item?.id)) {
+              set.sourceItemId = step.flow.advancement?.item?.id ?? step.flow.item.id;
+            }
+          }
+          for (const set of stepSets) {
+            annotateStepSetPolicySource(set, { actor, clone, raceData, subclassData, classData, classItem, targetLevel });
+          }
+          // 卡上没有种族物而本次显式给了种族源：补进克隆，只枚举新角色等级的原生 race flow。
+          if (raceData && !stepSets.some((entry) => entry.label === "race")
+            && !collectionValues(clone.items).some((item) => item.type === "race")) {
+            const raceCloneData = { ...raceData, _id: g.foundry?.utils?.randomID?.() ?? "arcanedesk-race-clone" };
+            if (raceSourceId) raceCloneData.flags = { ...raceData.flags, dnd5e: { ...raceData.flags?.dnd5e, sourceId: raceSourceId } };
+            clone.updateSource({ items: [raceCloneData] });
+            const raceItem = clone.items.get(raceCloneData._id);
+            const characterLevel = Math.max(1, (Number(actor.system?.details?.level) || 0) + 1);
+            const raceSteps = [];
+            for (const flow of AdvancementManager.flowsForLevel(raceItem, characterLevel)) {
+              raceSteps.push({ type: "forward", flow });
+            }
+            if (raceSteps.length) {
+              // 本组在 annotate 循环之后才补入：必须带**克隆里的 race 物 id**并当场注解，
+              // 否则 policy 组没有 owner Item，value.ability 无处落（写入器会正确拒绝）。
+              const set = { label: "race", steps: raceSteps, sourceItemId: raceCloneData._id };
+              annotateStepSetPolicySource(set, { actor, clone, raceData, subclassData, classData, classItem, targetLevel });
+              stepSets.push(set);
+            }
+          }
+          // 首次子职业：卡上尚无该职业的子职业物、本次显式给了子职业源——子职业自身的
+          // advancement 不在演员上，按未挂靠临时 item 枚举新职业级（写时重映射到插入物）。
+          const hasCardSubclass = classIdentifier && collectionValues(actor.items).some((item) =>
+            item.type === "subclass" && (item.system?.classIdentifier ?? null) === classIdentifier);
+          if (subclassData && !hasCardSubclass) {
+            const subclassTempData = { ...subclassData, _id: g.foundry?.utils?.randomID?.() ?? "arcanedesk-subclass-temp" };
+            subclassTempData.system = { ...subclassData.system,
+              classIdentifier: classItem?.identifier ?? subclassTempData.system?.classIdentifier };
+            const tempItem = new (g.CONFIG?.Item?.documentClass ?? g.Item)(subclassTempData, { parent: clone });
+            const subclassSteps = [];
+            for (const flow of AdvancementManager.flowsForLevel(tempItem, Number(targetLevel))) {
+              subclassSteps.push({ type: "forward", flow });
+            }
+            if (subclassSteps.length) stepSets.push({ label: "subclass", steps: subclassSteps });
+          }
+          return { AdvancementManager, clone, classItem, stepSets, handledLevel: 0,
+            mode: "incremental", classLevelBefore: cardClassLevel };
+        }
+      }
       const classManager = AdvancementManager.forNewItem(actor, classData);
       const clone = classManager.clone;
       const classItem = classManager.steps.find((step) => step?.class?.item)?.class?.item
@@ -2739,7 +4059,6 @@
       // ——兼职追加的职业（"secondary"）不动，其 primary 槽保持过滤。重指后按原参数重建等级
       // 步骤：清空 steps + class 物等级归零 + 同函数重跑（此刻克隆状态与 forNewItem 首次建
       // 步骤时一致 → 除 primary 槽回流外零差异）。
-      const classIdentifier = classData.system?.identifier ?? null;
       // 判据取「卡面」（演员侧）的 class 物：克隆此刻 = 卡面 + 本次注入的新 class 物，而注入物
       // 的 levels 已被 createLevelChangeSteps 尾步推到目标级（dnd5e.mjs:7357-7361），拿克隆
       // 当判据会把它自己算成「等级最高的职业」。
@@ -2761,7 +4080,7 @@
         classItem.updateSource({ "system.levels": 0 });
         classManager.createLevelChangeSteps(classItem, classData.system.levels ?? 1);
       }
-      // shim 适配（二次升级同职业）：forNewItem 对克隆无脑加新 class 物（新 _id、levels 归零
+      // shim 适配（跳级重放同职业）：forNewItem 对克隆无脑加新 class 物（新 _id、levels 归零
       // 重走 1..N），克隆里既有的同标识符 class/race/subclass 物不摘除的话，commit 会在演员
       // 上留下双份职业卡（details.level = 旧 1 + 新 N）。az 参考实现同样有此结构（其 e2e 每
       // 职业只升一次未暴露）；此处按「同类型+同 identifier 只留本次注入的」摘旧——commit 的
@@ -2785,8 +4104,21 @@
           try { clone.prepareData(); } catch { /* 派生刷新尽力 */ }
         }
       }
-      const stepSets = [{ label: "class", steps: classManager.steps }];
-      if (raceData) {
+      // forNewItem 重放：class manager 的 steps 也可能混入 linked item / 已在卡的 race flow，
+      // 同样按真实来源分组（race 组的计划层来源改用克隆里的活种族物，见 annotateStepSetPolicySource）。
+      const stepSets = [];
+      for (const step of classManager.steps) {
+        const set = incrementalStepSetFor(stepSets, step);
+        set.steps.push(step);
+        if (!set.sourceItemId && (step?.flow?.advancement?.item?.id ?? step?.flow?.item?.id)) {
+          set.sourceItemId = step.flow.advancement?.item?.id ?? step.flow.item.id;
+        }
+      }
+      if (!stepSets.some((entry) => entry.label === "class")) stepSets.unshift({ label: "class", steps: [] });
+      // 克隆里已有种族物（含刚才按 manager.steps 分出来的 race 组）时不再注入第二份——否则
+      // 同一 race 会同时出现在两个 step set，组槽与授予都会重复。
+      if (raceData && !stepSets.some((entry) => entry.label === "race")
+        && !collectionValues(clone.items).some((item) => item.type === "race")) {
         const raceCloneData = { ...raceData, _id: g.foundry?.utils?.randomID?.() ?? "arcanedesk-race-clone" };
         if (raceSourceId) raceCloneData.flags = { ...raceData.flags, dnd5e: { ...raceData.flags?.dnd5e, sourceId: raceSourceId } };
         clone.updateSource({ items: [raceCloneData] });
@@ -2795,7 +4127,9 @@
         for (let level = 0; level <= targetLevel; level++) {
           for (const flow of AdvancementManager.flowsForLevel(raceItem, level)) raceSteps.push({ type: "forward", flow });
         }
-        stepSets.push({ label: "race", steps: raceSteps });
+        // 组必须带克隆里的 race 物 id：policy 组（choose-once）要按 owner Item 写 value.ability，
+        // 缺这个 id 会让写入器在提交前整拒（建卡即失败）。来源注解由本函数末尾的统一循环补。
+        stepSets.push({ label: "race", steps: raceSteps, sourceItemId: raceCloneData._id });
       }
       if (subclassData) {
         // 临时 item 只为枚举存在——槽键按 flow 序派生，与计划交出的键一致；advance 的应用
@@ -2809,13 +4143,33 @@
         for (let level = 1; level <= targetLevel; level++) {
           for (const flow of AdvancementManager.flowsForLevel(tempItem, level)) subclassSteps.push({ type: "forward", flow });
         }
-        stepSets.push({ label: "subclass", steps: subclassSteps });
+        // forNewItem 路径的子职业步骤一律来自未挂靠临时 item（含跳级重放的旧子职业 flow），
+        // 应用时必须走「写入物重映射」——显式把该组标成未落地，保持本路径的既有语义。
+        const existing = stepSets.find((entry) => entry.label === "subclass");
+        if (existing) {
+          existing.steps.push(...subclassSteps);
+          existing.landed = false;
+        } else {
+          stepSets.push({ label: "subclass", steps: subclassSteps, landed: false });
+        }
+      }
+      for (const set of stepSets) {
+        if (!set.policySource) {
+          annotateStepSetPolicySource(set, { actor, clone, raceData, subclassData, classData, classItem, targetLevel });
+        }
       }
       return { AdvancementManager, clone, classItem, stepSets, handledLevel: advancementHandledLevel(actor, classData) };
     }
     // az actorAdvanceData：解析期全量校验（缺任一必选零写入整拒）→ 克隆上逐步 apply →
     // commit 镜像 dnd5e 原生四写（actor.update isAdvancement + createEmbedded keepId +
     // updateEmbedded diff:false + deleteEmbedded）→ HP/法术位拉满 + 特性落地审计 + 回执
+    // 卡面背景物 → 文档（ItemGrant 清单源）。缺物/缺 sourceId/取数失败一律 null（不计入）。
+    async function backgroundDocOf(actor) {
+      const item = collectionValues(actor?.items).find((entry) => entry?.type === "background") ?? null;
+      const uuid = item?.flags?.dnd5e?.sourceId ?? null;
+      if (typeof uuid !== "string" || !uuid.trim()) return null;
+      return g.fromUuid(uuid).catch(() => null);
+    }
     async function actorAdvanceData(input) {
       let started = false; const steps = [], warnings = [];
       try {
@@ -2877,13 +4231,11 @@
               + " at level " + input.targetLevel + " has no spell slots (" + rules + " progression) — nothing to fill");
           }
           if (classUserScope) {
-            // 用户职业不读内置映射面：只报同命名空间启用包的扫描结果，不回退 dnd5e 法术
-            await ensureUserPackRefs();
-            const scanned = (await userPackPacksForScope(classUserScope, { spellsOnly: true })).map((pack) => packIdOf(pack));
+            // 用户职业不读内置映射面：扫描当前战役全部可用包（跨来源），只报真实扫描面
+            const scanned = (await availableItemPacks()).map(({ packId }) => packId);
             throw new Error("CAPABILITY_UNAVAILABLE: no " + rules + " " + JSON.stringify(identifier)
-              + " spells of level 1-" + maxLevel + " found in the enabled user content packs ("
-              + classUserScope.namespace + "*)"
-              + (scanned.length ? " — scanned " + scanned.join(", ") : " — no enabled user spell pack"));
+              + " spells of level 1-" + maxLevel + " found in this campaign's available content packs"
+              + (scanned.length ? " — scanned " + scanned.join(", ") : " — no Item packs are available"));
           }
           const bySpellId = await spellClassMapData(rules);
           if (!bySpellId) {
@@ -2901,11 +4253,15 @@
         // 子职业步骤与 class/race 同管道（只应用自动子职业步骤的旧扫除已去）：计划与 advance
         // 派生同一槽宇宙，计划交出的子职业选择键就是 advance 接受的键
         const subclassData = subclassUuid ? await prepAdvancementSource(subclassUuid, "Item") : null;
-        if (subclassData && subclassData.type !== "subclass") throw new Error("SOURCE_MISMATCH: subclass Item required");
-        await assertAdvancementSourcesEnabled([classData, subclassData, raceData]);
+        assertSubclassBelongsToClass(subclassData, classData, input.classUuid, subclassUuid);
+        const optionalSkips = await assertAdvancementSourcesEnabled([classData, subclassData, raceData],
+          [input.classUuid, subclassUuid, input.raceUuid]);
+        for (const skip of optionalSkips) warnings.push(skip.message);
         // 任何世界写之前解析全部原生步骤的选择数据；任一必选缺失（class 或 race）→ 整单
         // 零写拒绝
         const ctx = {
+          // 候选去重面需要卡面已持有专长（readActor items），与 landedTraits 同一读面。
+          actor,
           // 卡面已熟练特质；熟练槽在解析时扩展此集，同调用后面的专家度槽可合法重选
           landedTraits: new Set([...Object.entries(actor.system?.skills ?? {}).filter(([, sk]) => (sk?.value ?? 0) >= 1).map(([key]) => "skills:" + key),
             ...Object.entries(actor.system?.tools ?? {}).filter(([, tool]) => (tool?.value ?? 0) >= 1).map(([key]) => "tool:" + key)]),
@@ -2916,6 +4272,11 @@
           hitDie: actor.type === "npc"
             ? (actor.system?.attributes?.hd?.denomination ?? parseHitDieDenomination(classData.system))
             : parseHitDieDenomination(classData.system) };
+        // 专长候选去重面：本单文档的固定 ItemGrant 也要计入「已授予」，否则
+        // 背景授予 Alert 后，种族「多才多艺」池仍会把同一专长列成候选。
+        ctx.targetLevel = input.targetLevel;
+        ctx.grantedFeatDocuments = { class: classData ?? null, race: raceData ?? null,
+          subclass: subclassData ?? null, background: await backgroundDocOf(actor) };
         // M6-C：choices.hp 前置校验（commit 前零写入）——形状（"avg"/"max" 或整数）+ 掷骰数
         // 范围（1..hitDie；越界 HP_ROLL_OUT_OF_RANGE——页面掷骰结果与骰面不符按数据错处理）。
         // "max" 是创建流 L1 满骰的既有契约（contract.mjs），只作用于目标级
@@ -2928,14 +4289,110 @@
             throw new Error("HP_ROLL_OUT_OF_RANGE: choices.hp " + choices.hp + " is outside the d" + ctx.hitDie + " hit die range (1-" + ctx.hitDie + ")");
           }
         }
+        // —— already-owned（专长重复授予拦截，方案 §3.3 调用点 3）——
+        // 清单推导/谓词与 UI 同一份实现（web/studio/feat-context.mjs + feat-prereq.mjs，
+        // 由 installFeatContext 挂到 __MT_FEAT_CONTEXT__）；这里只判「确定同源重复」，
+        // 任何世界写之前拒绝（零写入）。模块缺席（vm 源串档无动态 import）→ fail-open。
+        {
+          const feat = globalThis.__MT_FEAT_CONTEXT__ ?? null;
+          if (typeof feat?.collectGrantedFeatKeys === "function" && typeof feat?.alreadyOwned === "function") {
+            const keyOf = (uuid) => (typeof feat.featKeyOf === "function" ? feat.featKeyOf(uuid) : null);
+            const actorOnly = feat.collectGrantedFeatKeys({ actor });
+            const docOnly = feat.collectGrantedFeatKeys({
+              documents: {
+                class: classData ?? null,
+                race: raceData ?? null,
+                subclass: subclassData ?? null,
+                background: await backgroundDocOf(actor),
+              },
+              targetLevel: input.targetLevel,
+            });
+            const docKeys = new Set(docOnly.keys);
+            // repeatable 三态：true 放行 / false 拦截 / null 不可判 fail-open。
+            // repeatable 严格三态：只有字段确实是布尔才下结论；缺失/非布尔 → null = 不可判
+            // → fail-open 放行（绝不把畸形值当 false 而拒绝请求，那会把合法复选判成重复授予）。
+            // 单源在 web/studio/feat-context.mjs#repeatableOfPrerequisites；本函数体不能静态
+            // import（源串脱离模块作用域求值），故内联同口径并由此注释钉住一致性。
+            const repeatableOf = async (uuid) => {
+              if (!ctx.candidateDocs.has(uuid)) ctx.candidateDocs.set(uuid, await g.fromUuid(uuid).catch(() => null));
+              const doc = ctx.candidateDocs.get(uuid);
+              const prereq = doc?.system?.prerequisites;
+              if (!prereq || typeof prereq !== "object") return null;
+              return typeof prereq.repeatable === "boolean" ? prereq.repeatable : null;
+            };
+            const additional = new Map();
+            for (const entry of input.additionalItems ?? []) {
+              const uuid = typeof entry === "string" ? entry : entry?.uuid;
+              const key = keyOf(uuid);
+              if (key && !additional.has(key)) additional.set(key, uuid);
+            }
+            const written = new Map();
+            for (const [key, uuid] of additional) {
+              if (actorOnly.keys.has(key)) continue; // 卡上已有 → 授予阶段跳过，零写入
+              // 同一文档 ItemGrant 的投递载体：标签回落到文档来源（错误消息说「背景 ItemGrant」）。
+              const docLabel = docKeys.has(key) ? (docOnly.sources.get(key) ?? []).join(" + ") : "";
+              written.set(key, { via: docLabel || "additionalItems", uuid });
+              docKeys.delete(key);
+            }
+            const problems = [];
+            for (const [slot, value] of Object.entries(choices.bySlot ?? {})) {
+              const uuids = typeof value === "string" ? [value]
+                : Array.isArray(value) ? value
+                  : (value && typeof value === "object" && typeof value.feat === "string" ? [value.feat] : []);
+              for (const uuid of uuids) {
+                const key = keyOf(uuid);
+                if (!key) continue;
+                const prior = written.get(key);
+                const actorHas = actorOnly.keys.has(key);
+                const docHas = docKeys.has(key);
+                if (!prior && !actorHas && !docHas) { written.set(key, { via: "slot " + slot, uuid }); continue; }
+                // 判定单源 feat.alreadyOwned（web/studio/feat-prereq.mjs）：严格三态——
+                // repeatable !== false 一律放行（true=合法复选；null=不可判 fail-open）。
+                // 本文件不复制谓词，只提供三态读面 repeatableOf 的结果。
+                const repeatable = await repeatableOf(uuid);
+                if (!feat.alreadyOwned(uuid, { keys: new Set([key]) }, { repeatable })) continue;
+                const conflict = actorHas ? "Actor items"
+                  : docHas ? ((docOnly.sources.get(key) ?? []).join(" + ") || "document ItemGrant")
+                    : prior.via;
+                problems.push(slot + " → " + uuid + " (already granted by " + conflict + ")");
+              }
+            }
+            if (problems.length) {
+              throw new Error("FEAT_ALREADY_OWNED: " + problems.slice(0, 4).join("; "));
+            }
+          }
+        }
+        // （类型化 prerequisites.items 的写入前校验在计划解析后执行，见下方 —— 只复核真实
+        //   ASI-or-feat 选择槽，不用槽名猜、不扫显式 ItemChoice 池。）
         const { AdvancementManager, clone, classItem, stepSets, handledLevel } = await enumerateAdvancementStepSets(actor, {
           classData, raceData, raceSourceId: input.raceUuid ?? null, subclassData, targetLevel: input.targetLevel });
         const stepScope = (label) => label === "class" ? classUserScope
           : label === "subclass" ? userScopeForStep(subclassUuid, classData.system?.identifier)
           : label === "race" ? userScopeForStep(input.raceUuid, classData.system?.identifier) : null;
         const resolved = [];
-        for (const { label, steps: managerSteps } of stepSets) {
-          resolved.push(await normalizeAdvancementSteps(ctx, label, managerSteps, input.targetLevel, choices, subclassUuid, handledLevel, stepScope(label)));
+        const policyPlans = [];
+        for (const { label, steps: managerSteps, policySource: sourceOverride, ownerItemId, policyTargetLevel } of stepSets) {
+          // race 步的等级是角色等级（兼职时 ≠ 职业目标等级）；用该组自己的等级上限过滤，
+          // 否则混合 manager 里高角色等级的 race 步会被职业级误裁掉。
+          const planLevel = policyTargetLevel ?? input.targetLevel;
+          const plan = await normalizeAdvancementSteps(ctx, label, managerSteps, planLevel, choices, subclassUuid, handledLevel, stepScope(label));
+          // 声明式规则层：来源 Item 由枚举面按 flow 真实归属给出（混合 manager 的 race 步不会
+          // 再被当成 class）；race 用角色新等级，class/subclass 用职业级。同一来源文档的完整
+          // advancement 快照 + 卡面已持久化的 value 一起交给计划层（choose-once / from-asi）。
+          const policySource = sourceOverride ?? (label === "race" ? raceData : label === "subclass" ? subclassData : classData);
+          if (policySource) {
+            const policyPlan = await planAdvancementPolicyFor({
+              actor, data: policySource, plan, bySlot: choices.bySlot ?? {}, slotPrefix: label + ":",
+              sourceType: policySource.type ?? label, ctx,
+              identifier: policySource.system?.identifier ?? null,
+              sourceUuid: label === "race" ? (input.raceUuid ?? null)
+                : policySource.flags?.dnd5e?.sourceId ?? null,
+              targetLevel: planLevel,
+              ownerItemId: ownerItemId ?? null,
+            });
+            if (policyPlan) policyPlans.push({ label, plan: policyPlan, writes: policyPlan.writes ?? [] });
+          }
+          resolved.push(plan);
         }
         // 未知槽拒绝：bySlot 键必须逐字来自本计划 choiceRequirements（取代旧的
         // UNCONSUMED_CHOICE 警告——槽位寻址的值不可能「剩下来」）。可完整派生的 dr 槽
@@ -2946,6 +4403,9 @@
             if (req.valueFormat !== "subclass-uuid") validSlots.add(req.slot);
           }
           for (const slot of plan.derivedSlots ?? []) derivedSlots.add(slot);
+          // 声明式规则组的组槽属派生值：计划期解析后不再列需求，但同一键在执行期仍须被接受
+          //（否则重试/带值重交会误判 CHOICE_SLOT_UNKNOWN）。
+          for (const slot of plan.policySlots ?? []) validSlots.add(slot);
         }
         const unknownSlots = Object.keys(choices.bySlot ?? {}).filter((key) => !validSlots.has(key) && !derivedSlots.has(key));
         if (unknownSlots.length) {
@@ -2956,6 +4416,57 @@
         if (unmet.length) {
           throw new Error("ADVANCEMENT_NEEDS_CHOICE: " + unmet.slice(0, 8).map((u) =>
             [u.slot, u.label, u.reason ?? ("need " + u.need + (u.have !== undefined ? ", have " + u.have : ""))].filter(Boolean).join(" ")).join("; "));
+        }
+        // —— 类型化原生 prerequisites.items（race:/class:/feat:）写入前校验 ——
+        // 槽位集合来自真实计划形状：plan.choiceRequirements 里 valueFormat==="asi-or-feat" 的
+        // 条目（与 UI 提交前复核同一读面 featSelectionGateSlots）。显式 ItemChoice 池
+        //（背景/种族/职业赠礼、spell pool）的候选权威性归池本身，**不经过** ASI 专长资格拦截。
+        // 判定与 UI 同一函数（evaluateFeatSelection）；裸 identifier / 混合 / 畸形 / 上下文
+        // 缺失一律 fail-open，只有「明确类型化谓词 + 上下文完整 + 不匹配」才拒绝。仍在
+        // commit() 之前，零写入。
+        {
+          const feat = globalThis.__MT_FEAT_CONTEXT__ ?? null;
+          if (typeof feat?.evaluateFeatSelection === "function" && typeof feat?.featSelectionGateSlots === "function"
+            && typeof feat?.featIdentifierContext === "function") {
+            const context = feat.featIdentifierContext(collectionValues(actor.items));
+            context.rulesVersion = ctx.rules;
+            context.strictFeatTargets = ctx.rules === "2024";
+            context.knownFeatIdentifiers = [...(await knownFeatIdentifiers())];
+            const withIdentifier = (key, identifier) => {
+              const id = String(identifier ?? "").trim().toLowerCase();
+              if (!id) return;
+              const existing = Array.isArray(context[key]) ? context[key] : null;
+              context[key] = [...new Set([...(existing ?? []).map((v) => String(v).toLowerCase()), id])];
+            };
+            // 本次请求即将落卡的职业/种族物：同一请求内选择的新职业专长（如战斗风格）不应被
+            // 「卡上还没有该职业」误判；请求未给文档时保持 null（不可判 → 放行）。
+            withIdentifier("classIdentifiers", classData?.system?.identifier);
+            withIdentifier("raceIdentifiers", raceData?.system?.identifier);
+            const gateSlots = feat.featSelectionGateSlots(resolved.flatMap((plan) => plan.choiceRequirements ?? []));
+            const rejections = [];
+            for (const slot of gateSlots) {
+              const raw = choices.bySlot?.[slot];
+              const uuid = typeof raw === "string" ? raw
+                : raw && typeof raw === "object" && !Array.isArray(raw) && typeof raw.feat === "string" ? raw.feat : null;
+              if (!isCompendiumUuid(uuid)) continue;
+              if (!ctx.candidateDocs.has(uuid)) ctx.candidateDocs.set(uuid, await g.fromUuid(uuid).catch(() => null));
+              const doc = ctx.candidateDocs.get(uuid);
+              if (!doc) continue; // 解析失败：交由后续原生步骤报错，不在资格层猜
+              // 槽键是 `class:<level>:...` / `race:<level>:...`：等级前置必须按该槽等级判，
+              // 否则 context.level 缺失会走 unknown → fail-open（typed 前置整体失效）。
+              const slotLevel = Number(String(slot).split(":")[1]);
+              const slotContext = { ...context,
+                level: Number.isInteger(slotLevel) ? slotLevel : Number(input.targetLevel) };
+              const verdict = feat.evaluateFeatSelection({ doc, context: slotContext, requireFeat: true,
+                requireAsiCategory: ctx.rules === "2024" });
+              if (verdict?.status === "blocked") {
+                rejections.push(uuid + " (" + (verdict.reason ?? verdict.code) + ")");
+              }
+            }
+            if (rejections.length) {
+              throw new Error("FEAT_PREREQUISITE_UNMET: " + rejections.slice(0, 4).join("; "));
+            }
+          }
         }
         const commit = async () => {
           const object = clone.toObject(), items = object.items ?? []; delete object.items;
@@ -3012,12 +4523,12 @@
           const item = advancement?.item ?? null;
           return item?.advancement?.byId?.[advancement.id] ?? advancement;
         };
-        for (const [index, { label }] of stepSets.entries()) {
+        for (const [index, { label, landed, ownerItemId: stepOwnerItemId }] of stepSets.entries()) {
           const plan = resolved[index];
           for (const entry of plan.steps) {
             if (entry.dataFor === undefined) continue;
             if (entry.step?.class?.item) entry.step.class.item.updateSource({ "system.levels": entry.step.class.level });
-            if (label === "subclass") {
+            if (label === "subclass" && !landed) {
               // 子职业条目解析自未挂靠临时 item；写必须走 SubclassAdvancement.apply 真正插入
               // 的 item——授予物品的 advancementOrigin（`${grantingItem.id}.${advancement.id}`）
               // 指向已提交的卡
@@ -3042,7 +4553,14 @@
               // advancement 构造期跑的 SpellConfigurationData.migrateData。只动 spell 配置，
               // 无 configuration.spell 的 advancement（Trait/ASI/ItemChoice…）零触碰。
               try { normalizeSpellConfiguration(realAdvancement.configuration); } catch { /* 非模型配置保持原样 */ }
-              await realAdvancement.apply(entry.level, entry.dataFor, { automatic: true });
+              const subclassApplied = await realAdvancement.apply(entry.level, entry.dataFor, { automatic: true });
+              // 同上：apply 的值留在被替换掉的旧模型上，先落到真正插入的子职业物源再 reset。
+              persistAdvancementValueOnClone(clone, realAdvancement.item?.id ?? subclassItemId,
+                entry.advancement.id, itemAdvancementValue(realAdvancement), subclassApplied);
+              if (typeof subclassItemId === "string" && realAdvancement.item?.id !== subclassItemId) {
+                persistAdvancementValueOnClone(clone, subclassItemId, entry.advancement.id,
+                  itemAdvancementValue(realAdvancement), subclassApplied);
+              }
               clone.reset();
               steps.push({ label, level: entry.level, kind: entry.kind, slot: entry.slot });
               continue;
@@ -3052,9 +4570,20 @@
             // 同上（子职业分支注释）：apply 前的 legacy preparation 归一
             try { normalizeSpellConfiguration(liveAdv?.configuration); } catch { /* 非模型配置保持原样 */ }
             const applied = await liveAdv.apply(entry.level, entry.dataFor, { automatic: true });
+            const appliedValue = itemAdvancementValue(liveAdv);
             const subclassDoc = entry.kind === "SubclassAdvancement" && entry.dataFor?.uuid ? liveAdv.value?.document : null;
             const insertedSubclassId = typeof subclassDoc === "string" ? subclassDoc : subclassDoc?.id ?? null;
             if (insertedSubclassId) subclassItemId = insertedSubclassId;
+            // 关键：apply 的 value 必须落到**当前 owner Item 的持久化源**上。shim 的 apply 先
+            // actor.updateSource（重准备换模型）、再 advancement.updateSource（写旧模型），不补
+            // 这一步的话 owner 源里 value 恒空 → 职业 ASI/背景授予在落库与回扫里都算未完成
+            //（实测：L4 ASI 丢 value、背景专长被二次授予后触发 ADVANCEMENT_CYCLE）。
+            const applyOwnerId = liveAdv?.item?.id
+              ?? entry.step?.class?.item?.id
+              ?? (entry.kind === "SubclassAdvancement" ? insertedSubclassId : null)
+              ?? stepOwnerItemId
+              ?? null;
+            persistAdvancementValueOnClone(clone, applyOwnerId, entry.advancement.id, appliedValue, applied);
             clone.reset();
             if (entry.kind === "SubclassAdvancement" && entry.dataFor?.uuid && !subclassItemId) {
               // shim 下 SubclassAdvancement.apply 的 updateSource 触发重准备、advancement 实例
@@ -3072,6 +4601,10 @@
         }
         // 管理器无 flow 的收尾步只钉职业等级；显式复现
         if (classItem) classItem.updateSource({ "system.levels": input.targetLevel });
+        // choose-once 的组选择同步持久化：本次未解锁的同组成员也要先存原生 value.ability
+        //（未解锁成员不得提前授予——apply 只在它自己的等级步发生，这里只写值）。每个来源
+        // Item 各写各的成员（契约：members 只在来源 Item 内唯一，同 id 跨物品不得串写）。
+        for (const entry of policyPlans) applyAdvancementPolicyAbilities(clone, entry.writes);
         clone.reset();
         // 授予源只读校验；任何世界写之前解析——坏的 expectedName/uuid 整单拒绝而非半授予。
         // M6-A：法术类 grant 追加职业合法性校验（按目标职业的规则版本读对应映射面；未映射
@@ -3120,6 +4653,25 @@
         }
         // 全新演员（角色建卡与 NPC 扩展）同样以满法术位收尾：槽位值追踪消耗，只在演员此前
         // 无职业等级时向上拉
+        // 每次升级（存量卡）：普通/Pact 槽位上限由全部 class/subclass 物重算（系统 prepare
+        // 派生面），已消耗 value 必须按新上限截断——但**不回满**（回满是全新角色初始化才做的事）。
+        // 兼容层显式落一次截断，避免「降上限后 value > max」的坏不变量留在卡上。
+        let slotClamp = null;
+        if (preLevel !== 0) {
+          const spellsNow = actor.system?.spells ?? {}, clampUpdate = {}, clampBefore = {};
+          for (const [key, slot] of Object.entries(spellsNow)) {
+            if (!/^(spell\d|pact)$/.test(key)) continue;
+            const max = Number(slot?.max ?? 0), value = Number(slot?.value ?? 0);
+            if (!(max >= 0) || !Number.isFinite(value) || value <= max) continue;
+            clampBefore[key] = value;
+            clampUpdate["system.spells." + key + ".value"] = max;
+          }
+          if (Object.keys(clampUpdate).length) {
+            await actor.update(clampUpdate);
+            slotClamp = { clamped: clampBefore,
+              after: Object.fromEntries(Object.keys(clampBefore).map((key) => [key, actor.system?.spells?.[key]?.value ?? null])) };
+          }
+        }
         let slotFill = null;
         if (preLevel === 0) {
           const spellsNow = actor.system?.spells ?? {}, slotBefore = {}, slotUpdate = {};
@@ -3325,12 +4877,14 @@
           createdItems: grants.created.map((entry) => ({ ...entry, ...grantActivityCount(entry) })), skippedItems: grants.skippedExisting,
           ...(hpFill ? { hpFill } : {}),
           ...(slotFill ? { slotFill } : {}),
+          ...(slotClamp ? { slotClamp } : {}),
           ...(legacySpellRepair.repaired ? { legacySpellRepair } : {}),
           ...(spellMerge.merged ? { spellMerge } : {}),
           ...(spellFill ? { spellFill: { ...spellFill, created: spellFill.created.map((entry) => ({ ...entry, ...grantActivityCount(entry) })) } } : {}),
           pendingAdvancements,
         };
-        return { status: "completed", steps, verification, pendingAdvancements, warnings };
+        return { status: "completed", steps, verification, pendingAdvancements, warnings,
+          ...(optionalSkips.length ? { optionalGrantsSkipped: optionalSkips } : {}) };
       } catch (error) {
         return { status: started ? "partial" : "rejected", ...(started ? { retry: false, steps, message: writeErrorMessage(error) } : { code: writeErrorMessage(error).split(":")[0], message: writeErrorMessage(error) }) };
       }
@@ -3375,13 +4929,11 @@
       const scope = userModuleScope(classUuid);
       const byIdentifier = new Map();
       if (scope) {
-        // 用户职业：只看同一 user-<module> 命名空间且战役启用的包；模块 spells 包优先并限定。
-        // 成员判定 = flags.spellClasses 注解（Auto2014 每颗法术都带）——与内置映射缺席时的
-        // 兼容回退同口径：注解缺席的法术不进全表（宁缺勿滥，绝不猜包内全部法术都属于本职业）。
-        await ensureUserPackRefs();
-        const packs = await userPackPacksForScope(scope, { spellsOnly: true });
-        for (const pack of packs) {
-          const packId = packIdOf(pack);
+        // 用户职业：跨当前战役全部可用 Item 包。成员判定 = flags.spellClasses 注解
+        //（Auto2014 每颗法术都带）；无注解用户包仍不进全表，系统/模块包可回退 dnd5e registry
+        // 职业表。无法确认归属就不进全表——宁缺勿滥，绝不猜包内全部法术都属于本职业。
+        const registry = spellListIdentifiersFor(wanted);
+        for (const { pack, packId } of await availableItemPacks()) {
           const index = await pack.getIndex({ fields: ["type", "name", "system.level", "system.identifier", "system.source.rules", "flags"] }).catch(() => null);
           if (!index) continue;
           for (const entry of collectionValues(index)) {
@@ -3391,9 +4943,12 @@
             const entryRules = entry.system?.source?.rules;
             if (rules === "2024" ? entryRules === "2014" : entryRules === "2024") continue;
             const annotated = spellClassesFromFlags(entry.flags);
-            if (!Array.isArray(annotated) || !annotated.some((name) => lower(name) === wanted)) continue;
-            const key = entry.system?.identifier ?? entry._id;
-            if (byIdentifier.has(key)) continue;
+            const member = Array.isArray(annotated) && annotated.length
+              ? annotated.some((name) => lower(name) === wanted)
+              : (!userPackStorageIdFor(packId) && !!registry?.has?.(entry.system?.identifier));
+            if (!member) continue;
+            const key = contentRowKey(packId, entry, entryRules);
+            if (preferExistingRow(byIdentifier.get(key), packId)) continue;
             byIdentifier.set(key, { uuid: "Compendium." + packId + ".Item." + entry._id, name: entry.name, level });
           }
         }
@@ -3401,8 +4956,8 @@
         return { maxLevel, count: candidates.length, candidates };
       }
       const bySpellId = await spellClassMapData(rules);
-      for (const pack of collectionValues(game.packs)) {
-        if (pack?.metadata?.type !== "Item") continue;
+      for (const { pack, packId } of await availableItemPacks()) {
+        if (!packEnabledInCampaign(packId)) continue;
         const index = await pack.getIndex({ fields: ["type", "name", "system.level", "system.identifier", "system.source.rules", "flags"] }).catch(() => null);
         if (!index) continue;
         for (const entry of collectionValues(index)) {
@@ -3421,23 +4976,27 @@
             member = Array.isArray(annotated) && annotated.includes(identifier);
           }
           if (!member) continue;
-          const key = entry.system?.identifier ?? entry._id;
-          if (byIdentifier.has(key)) continue;
-          byIdentifier.set(key, { uuid: "Compendium." + packIdOf(pack) + ".Item." + entry._id, name: entry.name, level });
+          const key = contentRowKey(packId, entry, entryRules);
+          if (preferExistingRow(byIdentifier.get(key), packId)) continue;
+          byIdentifier.set(key, { uuid: "Compendium." + packId + ".Item." + entry._id, name: entry.name, level });
         }
       }
       const candidates = [...byIdentifier.values()].sort((a, b) => a.level - b.level || String(a.name).localeCompare(String(b.name)));
       return { maxLevel, count: candidates.length, candidates };
     }
-    // 空 ItemChoice 池枚举（按 restriction 等级的法术、无限制专长）：扫 Item 包索引、过滤
-    // advancement 的规则版本、按 identifier 去重（arcane 优先）。镜像原生 advancement UI 对
-    // 同一 pool:[] + restriction 编码的选物器行为。
-    // scope = 用户包步骤（class/subclass/race 的 uuid 落在 user-<module>.<pack>）时只扫同一
-    // 命名空间且战役启用的包：法术限定模块 spells 包并按 flags.spellClasses 注解收窄到目标
-    // 职业；内置步骤 scope=null，原扫描面逐字节不变。
+    // 空 ItemChoice 池枚举（按 restriction 等级的法术、feat 型的 feature 分类、无限制专长）：
+    // 扫 Item 包索引、过滤 advancement 的规则版本、按 identifier 去重（arcane 优先）。镜像原生
+    // advancement UI 对同一 pool:[] + restriction 编码的选物器行为。
+    // scope = 用户来源步骤（class/subclass/race 的 uuid 落在用户包）时，候选仍跨当前战役全部
+    // 可用 Item 包；法术按 flags.spellClasses 注解收窄到目标职业（无注解用户包 fail-open、
+    // 系统/模块包回退 dnd5e registry），其余按 type/level/rules 过滤。内置步骤 scope=null
+    // 保持原扫描面，只是同样经过可用性（停用用户包剔除）与 canonical 别名去重；feat 型只多按
+    // restriction 的 system.type.value/subtype 收窄，无 restriction 时不裁。
     async function enumerateItemChoicePoolCandidates(cfg, rules, scope = null) {
       const type = cfg?.type;
       if (type !== "spell" && type !== "feat") return null;
+      // feat 型的 restriction.type/subtype 是 feature 分类过滤器（与原生选物器同口径）
+      const featRestriction = itemChoiceFeatRestriction(cfg);
       let level = null;
       if (type === "spell") {
         const raw = cfg?.restriction?.level;
@@ -3451,41 +5010,23 @@
         }
       }
       const byKey = new Map();
-      if (scope) {
-        await ensureUserPackRefs();
-        const wanted = type === "spell" ? itemChoiceWantedClasses(cfg, scope) : [];
-        const packs = await userPackPacksForScope(scope, { spellsOnly: type === "spell" });
-        for (const pack of packs) {
-          const packId = packIdOf(pack);
-          const index = await pack.getIndex({ fields: ["type", "name", "system.level", "system.identifier", "system.source.rules", "flags"] }).catch(() => null);
-          if (!index) continue;
-          for (const entry of collectionValues(index)) {
-            if (entry.type !== type) continue;
-            if (type === "spell" && level !== null && Number(entry.system?.level) !== level) continue;
-            const entryRules = entry.system?.source?.rules;
-            if (rules === "2024" ? entryRules === "2014" : entryRules === "2024") continue;
-            // 注解可验证时必须命中目标职业；无注解 fail-open（用户包可能是无注解旧档）
-            if (type === "spell" && wanted.length && userSpellOnClassList(entry.flags, wanted) === false) continue;
-            const key = entry.system?.identifier ?? entry._id;
-            if (byKey.has(key)) continue;
-            byKey.set(key, { uuid: "Compendium." + packId + ".Item." + entry._id, packId, name: entry.name });
-          }
-        }
-        return [...byKey.values()].sort((a, b) => String(a.name).localeCompare(String(b.name))).map((row) => row.uuid);
-      }
-      for (const pack of collectionValues(game.packs)) {
-        if (pack?.metadata?.type !== "Item") continue;
-        const packId = packIdOf(pack);
-        const index = await pack.getIndex({ fields: ["type", "name", "system.level", "system.identifier", "system.source.rules"] }).catch(() => null);
+      const wanted = scope && type === "spell" ? itemChoiceWantedClasses(cfg, scope) : [];
+      for (const { pack, packId } of await availableItemPacks()) {
+        if (!packEnabledInCampaign(packId)) continue;
+        const index = await pack.getIndex({ fields: ["type", "name", "system.level", "system.identifier", "system.source.rules", "system.type", "flags"] }).catch(() => null);
         if (!index) continue;
         for (const entry of collectionValues(index)) {
           if (entry.type !== type) continue;
           if (type === "spell" && level !== null && Number(entry.system?.level) !== level) continue;
+          if (featRestriction && !itemChoiceFeatAllowed(featRestriction, entry.system?.type)) continue;
           const entryRules = entry.system?.source?.rules;
           if (rules === "2024" ? entryRules === "2014" : entryRules === "2024") continue;
-          const key = entry.system?.identifier ?? entry._id;
+          // 用户来源法术：注解可验证时必须命中目标职业；无注解用户包 fail-open，
+          // 系统/模块包按 registry 职业表判定（无法归属则不进候选）。
+          if (type === "spell" && wanted.length && !userSourceSpellOnList(entry, packId, wanted)) continue;
+          const key = contentRowKey(packId, entry, entryRules);
           const existing = byKey.get(key);
-          if (existing && preferExistingRow(existing, packId)) continue;
+          if (preferExistingRow(existing, packId)) continue;
           byKey.set(key, { uuid: "Compendium." + packId + ".Item." + entry._id, packId, name: entry.name });
         }
       }
@@ -3547,8 +5088,8 @@
         if (known) budget.known = known;
         const maxSpellLevel = maxSlotLevelForProgression("third", targetLevel);
         if (maxSpellLevel) budget.maxSpellLevel = maxSpellLevel;
-        // 用户职业的三阶子职业表：同一 user-<module> 命名空间内找 wizard，不得落到内置类表
-        const listUuid = await classUuidByIdentifier("wizard", rules0, userModuleScope(classUuid));
+        // 三阶子职业表：当前战役可用包里按 identifier+rules 找 wizard（跨来源，不按包墙）
+        const listUuid = await classUuidByIdentifier("wizard", rules0);
         if (listUuid) budget.spellListClassUuid = listUuid;
         // 学派限制是自然语言规则：仅咨询注记，永不校验
         const subId = subclassData.system?.identifier;
@@ -3563,7 +5104,11 @@
       const budget = { ability: sc.ability ?? null, progression: sc.progression };
       const cantrips = atLevel(row.cantrips); if (cantrips) budget.cantrips = cantrips;
       const known = atLevel(row.known); if (known) budget.known = known;
-      if (row.book) budget.book = 6 + 2 * (targetLevel - 1);
+      if (row.book) {
+        // 法师法术书预算按规则版本：2024 PHB L1 = 4 道（此后每级 +2），2014 PHB L1 = 6 道
+        //（此后每级 +2）。同一 `book: true` 标记不能只认一份表（2024 建卡实测按 6 起算会多给 2）。
+        budget.book = (rules === "2024" ? 4 : 6) + 2 * (targetLevel - 1);
+      }
       if (row.fullList) {
         const fullList = await fullSpellListForClass(classData, targetLevel, classUuid);
         if (fullList) budget.fullList = fullList;
@@ -3571,15 +5116,12 @@
       return budget;
     }
     // 按标识符解析职业 Compendium uuid（共享目录去重偏好：arcane 副本胜）。把子职业施法者
-    // 指向其抽取的类表（2014 三阶：法师表），不硬编码包 id。scope = 用户职业时只认同一
-    // user-<module> 命名空间且启用的包，不拿内置 wizard 类表替代。
-    async function classUuidByIdentifier(identifier, rules, scope = null) {
+    // 指向其抽取的类表（2014 三阶：法师表），不硬编码包 id。跨来源：当前战役可用包都参与，
+    // 只按 identifier + 规则版本过滤。
+    async function classUuidByIdentifier(identifier, rules) {
       let best = null;
-      if (scope) await ensureUserPackRefs();
-      for (const pack of collectionValues(game.packs)) {
-        if (pack?.metadata?.type !== "Item") continue;
-        const packId = packIdOf(pack);
-        if (scope && !userPackAllowed(packId, scope)) continue;
+      for (const { pack, packId } of await availableItemPacks()) {
+        if (!packEnabledInCampaign(packId)) continue;
         const index = await pack.getIndex({ fields: ["type", "system.identifier", "system.source.rules"] }).catch(() => null);
         if (!index) continue;
         for (const entry of collectionValues(index)) {
@@ -3587,27 +5129,21 @@
           const entryRules = entry.system?.source?.rules ?? (String(packId).endsWith("24") ? "2024" : "2014");
           if (rules && entryRules !== rules) continue;
           const candidate = { uuid: "Compendium." + packId + ".Item." + entry._id, packId };
-          if (scope) { if (!best) best = candidate; }
-          else if (!best || !preferExistingRow(best, packId)) best = candidate;
+          if (!best || !preferExistingRow(best, packId)) best = candidate;
         }
       }
       return best?.uuid ?? null;
     }
-    // 子职业发现：扫 Compendium 索引找 system.classIdentifier 匹配职业标识符的子职业文档。
-    // 扫全部 Item 包（2024 子职业住 dnd5e.classes24、完整 2014 集可能在模块包）。显式规则
-    // 版本不匹配者排除；无版本者保留。按 identifier 去重（arcane 偏好）。
-    // scope = 用户职业时只扫同一 user-<module> 命名空间且启用的包（内置子职业不替代）。
+    // 子职业发现：扫当前战役可用 Item 包索引找 system.classIdentifier 匹配职业标识符的
+    // 子职业文档（系统包、模块包、启用用户包一视同仁）。显式规则版本不匹配者排除；无版本
+    // 者保留。按 identifier 去重（canonical 别名优先，其余 arcane 偏好）。
     async function subclassCandidatesForClass(classData, classUuid) {
       const identifier = classData.system?.identifier;
       if (!identifier) return null;
       const rules = classRulesVersion(classData, classUuid);
-      const scope = userModuleScope(classUuid);
-      if (scope) await ensureUserPackRefs();
       const byKey = new Map();
-      for (const pack of collectionValues(game.packs)) {
-        if (pack?.metadata?.type !== "Item") continue;
-        const packId = packIdOf(pack);
-        if (scope && !userPackAllowed(packId, scope)) continue;
+      for (const { pack, packId } of await availableItemPacks()) {
+        if (!packEnabledInCampaign(packId)) continue;
         const index = await pack.getIndex({ fields: ["type", "system.identifier", "system.classIdentifier", "system.source.rules"] }).catch(() => null);
         if (!index) continue;
         for (const entry of collectionValues(index)) {
@@ -3615,8 +5151,8 @@
           const entryRules = entry.system?.source?.rules;
           if (rules === "2024" ? entryRules === "2014" : entryRules === "2024") continue;
           const uuid = "Compendium." + packId + ".Item." + entry._id;
-          const key = entry.system?.identifier ?? uuid;
-          if (scope ? byKey.has(key) : preferExistingRow(byKey.get(key), packId)) continue;
+          const key = contentRowKey(packId, entry, entryRules);
+          if (preferExistingRow(byKey.get(key), packId)) continue;
           byKey.set(key, { uuid, name: entry.name, packId });
         }
       }
@@ -3690,14 +5226,19 @@
         // 计划侧 handledLevel 语义不再列出已到级 subclass 槽，枚举仍需源来对齐槽宇宙）
         const planSubclassUuid = input.subclassUuid ?? deriveActorSubclassUuid(actor, classData);
         const subclassData = planSubclassUuid !== undefined && planSubclassUuid !== null ? await prepAdvancementSource(planSubclassUuid, "Item") : null;
-        if (subclassData && subclassData.type !== "subclass") throw new Error("SOURCE_MISMATCH: subclass Item required");
-        await assertAdvancementSourcesEnabled([classData, subclassData, raceData]);
+        assertSubclassBelongsToClass(subclassData, classData, input.classUuid, planSubclassUuid);
+        const optionalSkips = await assertAdvancementSourcesEnabled([classData, subclassData, raceData],
+          [input.classUuid, planSubclassUuid, input.raceUuid]);
         const { stepSets, handledLevel } = await enumerateAdvancementStepSets(actor, { classData, raceData, subclassData, targetLevel });
         const ctx = {
+          actor,
           landedTraits: new Set([...Object.entries(actor.system?.skills ?? {}).filter(([, sk]) => (sk?.value ?? 0) >= 1).map(([key]) => "skills:" + key),
             ...Object.entries(actor.system?.tools ?? {}).filter(([, tool]) => (tool?.value ?? 0) >= 1).map(([key]) => "tool:" + key)]),
           candidateDocs: new Map(), isNpc: actor.type === "npc",
           rules: classRulesVersion(classData, input.classUuid),
+          targetLevel: input.characterLevel,
+          grantedFeatDocuments: { class: classData ?? null, race: raceData ?? null,
+            subclass: subclassData ?? null, background: await backgroundDocOf(actor) },
           hpHistory: actorHpHistory(actor, classData),
           hitDie: actor.type === "npc"
             ? (actor.system?.attributes?.hd?.denomination ?? parseHitDieDenomination(classData.system))
@@ -3706,8 +5247,21 @@
           : label === "subclass" ? userScopeForStep(planSubclassUuid, classData.system?.identifier)
           : label === "race" ? userScopeForStep(input.raceUuid, classData.system?.identifier) : null;
         const resolved = [];
-        for (const { label, steps } of stepSets) {
-          resolved.push(await normalizeAdvancementSteps(ctx, label, steps, targetLevel, {}, planSubclassUuid ?? null, handledLevel, stepScope(label)));
+        for (const { label, steps, policySource: sourceOverride, ownerItemId, policyTargetLevel } of stepSets) {
+          const planLevel = policyTargetLevel ?? targetLevel;
+          const plan = await normalizeAdvancementSteps(ctx, label, steps, planLevel, {}, planSubclassUuid ?? null, handledLevel, stepScope(label));
+          const policySource = sourceOverride
+            ?? (label === "race" ? raceData : label === "subclass" ? subclassData : classData);
+          if (policySource) {
+            await planAdvancementPolicyFor({
+              actor, data: policySource, plan, bySlot: {}, slotPrefix: label + ":", ctx,
+              sourceType: policySource.type ?? label, identifier: policySource.system?.identifier ?? null,
+              sourceUuid: label === "race" ? (input.raceUuid ?? null) : policySource.flags?.dnd5e?.sourceId ?? null,
+              targetLevel: planLevel,
+              ownerItemId: ownerItemId ?? null,
+            });
+          }
+          resolved.push(plan);
         }
         const automaticSteps = [], choiceRequirements = [], uncoveredRequiredSteps = [];
         let nativeStepCount = 0, subclassPool;
@@ -3723,6 +5277,7 @@
               valueFormat: req.valueFormat, key: req.valueFormat === "subclass-uuid" ? "subclassUuid" : req.slot,
               ...(req.sourceType ? { sourceType: req.sourceType } : {}),
               ...(req.candidates ? { candidates: req.candidates } : {}), ...(req.cap !== undefined ? { cap: req.cap } : {}),
+              ...(req.locked?.length ? { locked: req.locked } : {}),
               ...(req.mode ? { mode: req.mode } : {}), ...(req.note ? { note: req.note } : {}), required: req.required !== false };
             if (serialized.valueFormat === "subclass-uuid" && !serialized.candidates) {
               subclassPool = subclassPool === undefined ? await subclassCandidatesForClass(classData, input.classUuid) : subclassPool;
@@ -3744,7 +5299,11 @@
         const choicesTemplate = {};
         for (const req of choiceRequirements) {
           if (req.valueFormat === "subclass-uuid") continue;
-          choicesTemplate[req.key] = req.valueFormat === "asi-assignment" || req.valueFormat === "asi-or-feat" ? { abilityScore: {} } : [];
+          // 单值槽（item 级 spell-class / 声明式规则组的 spell-ability）骨架是空串，不是 []——
+          // 与 item 计划的模板口径一致，调用方按 string 填空（slotComplete 同判定）。
+          choicesTemplate[req.key] = req.valueFormat === "asi-assignment" || req.valueFormat === "asi-or-feat"
+            ? { abilityScore: {} }
+            : req.valueFormat === "spell-ability" || req.valueFormat === "spell-class" ? "" : [];
         }
         // 自动授予法术：固定 ItemGrant 条目（class/subclass/race，本次调用等级范围内）解析为
         // 法术文档者。已知预算施法者不得把自选花在这些上——写会去重重复并静默烧掉一个已知位
@@ -3778,7 +5337,8 @@
           spellBudget: await spellBudgetForClass(classData, targetLevel, input.classUuid, subclassData),
           ...(autoGrantedSpells.length ? { autoGrantedSpells } : {}),
           coverage: { nativeStepCount, automaticStepCount: automaticSteps.length, choiceStepCount: choiceRequirements.length, uncoveredRequiredSteps },
-          warnings: [] };
+          ...(optionalSkips.length ? { optionalGrantsSkipped: optionalSkips } : {}),
+          warnings: optionalSkips.map((skip) => skip.message) };
       } catch (error) {
         return writeReject(error);
       }
@@ -3912,8 +5472,11 @@
         return false;
       }
       if (kind === "ScaleValueAdvancement") {
-        if (!itemAdvancementHasWork(kind, cfg)) return true;
-        return Object.keys(value ?? {}).length > 0;
+        // dnd5e 的 ScaleValue 没有值模型：automaticApplicationValue() 恒 {}、apply 继承基类
+        // 是 no-op、原生 configuredForLevel 恒 true——scale 全部由 configuration.scale 与物品
+        // 等级派生。任何「value 非空才算完成」的判据都会把「引导神力」这类职业特性永久判成
+        // pending（升级主结果落库后 item 阶段必报 ITEM_ADVANCEMENT_NOT_SETTLED 且重试不自愈）。
+        return true;
       }
       return true;
     }
@@ -4022,16 +5585,62 @@
     // 指向旧 system 模型上的 PseudoDocument，镜像只写旧 _source；clone.reset()/落库读到
     // 的是新模型源，value.added 丢失（ITEM_ADVANCEMENT_NOT_SETTLED 实证）。把已 apply
     // 到实例上的 value 复制回物品源与新 system 模型源——不改玩家选择，只补齐镜像缺口。
+    // 原生 advancement value → owner Item 的**持久化源**（item._source 与 item.system._source 两处）。
+    // shim 的 apply 会先 actor.updateSource（重准备、换掉 system 模型），随后 advancement.updateSource
+    // 写的仍是旧模型——值留在脱管实例上，序列化时 owner item 源里没有 value（实测：职业 ASI
+    // bwCLOdauuzoHofil.value={}、背景 ItemGrant 反复 pending 并二次授予）。item 阶段与主链
+    // actorAdvance 共用本函数，不另立第二套规则。
     function syncItemAdvancementValue(liveItem, advId, value) {
       const safe = (() => { try { return JSON.parse(JSON.stringify(value ?? {})); } catch { return null; } })();
-      if (!safe || !Object.keys(safe).length) return;
+      if (!safe || !Object.keys(safe).length) return false;
+      let written = false;
       for (const holder of [liveItem?._source, liveItem?.system?._source]) {
         if (!holder || typeof holder !== "object") continue;
         const bag = holder.system?.advancement ?? holder.advancement;
         if (!bag || typeof bag !== "object") continue;
         const entry = Array.isArray(bag) ? bag.find((row) => row?._id === advId) : bag[advId];
-        if (entry && typeof entry === "object") entry.value = JSON.parse(JSON.stringify(safe));
+        if (entry && typeof entry === "object") {
+          entry.value = JSON.parse(JSON.stringify(safe));
+          written = true;
+        }
       }
+      return written;
+    }
+    // apply 的返回面（dnd5e 各 apply 返回 `{"value.added": …}` 之类的打平补丁）→ 嵌套 value。
+    // 仅当实例读面为空时用作兜底（真核部分 apply 只 updateSource 不返回）。
+    function advancementValueFromApplyPatch(patch) {
+      if (!patch || typeof patch !== "object" || Array.isArray(patch)) return null;
+      const out = {};
+      for (const [key, value] of Object.entries(patch)) {
+        if (!key.startsWith("value.")) continue;
+        const path = key.slice("value.".length).split(".");
+        let node = out;
+        for (const part of path.slice(0, -1)) {
+          if (!node[part] || typeof node[part] !== "object") node[part] = {};
+          node = node[part];
+        }
+        node[path.at(-1)] = value;
+      }
+      return Object.keys(out).length ? out : null;
+    }
+    // 主链 apply 之后把 value 落到 clone 里 owner Item 的源，再 reset——调用方随后按
+    // (ownerItemId, advancementId) 重新解析。owner 按 id 从**当前** clone 集合取（不用
+    // 脱管实例持有的 item 引用）；实例读面为空时用 apply 返回值兜底。
+    function persistAdvancementValueOnClone(clone, ownerItemId, advancementId, captured, appliedPatch = null) {
+      if (!ownerItemId || !advancementId) return false;
+      const owner = collectionValues(clone?.items)
+        .find((item) => (item?.id ?? item?._id) === ownerItemId) ?? null;
+      if (!owner) return false;
+      let value = captured && Object.keys(captured).length ? captured : null;
+      if (!value) value = advancementValueFromApplyPatch(appliedPatch);
+      if (!value) {
+        // 实例上没读到：再看重置后的活实例（部分 apply 只写模型源）
+        const live = cloneAdvancementOn(clone, ownerItemId, advancementId);
+        const current = live ? itemAdvancementValue(live) : null;
+        if (current && Object.keys(current).length) value = current;
+      }
+      if (!value) return false;
+      return syncItemAdvancementValue(owner, advancementId, value);
     }
     function itemAdvancementItemOnActor(actor, id) {
       return collectionValues(actor.items).find((item) => item.id === id || item._id === id) ?? null;
@@ -4048,10 +5657,12 @@
         }
         const sourceUuid = itemAdvancementSourceUuid(item);
         if (sourceUuid) await assertUserPackGrantable(packIdFromUuid(sourceUuid));
-        // 该物品 advancement 里引用的固定授予/候选包也必须处于启用面（用户包停用零写入）
+        // 该物品 advancement 里引用的固定授予/候选包也必须处于启用面（用户包停用零写入）；
+        // 精确登记的可选授予在目标书停用时只跳过并回传提示。
         const sourceData = itemAdvancementData(item);
-        if (sourceData?.system?.advancement) await assertAdvancementSourcesEnabled([sourceData]);
-        targets.push({ id: item.id ?? id, item, type, sourceUuid });
+        const optionalGrantsSkipped = sourceData?.system?.advancement
+          ? await assertAdvancementSourcesEnabled([sourceData], [sourceUuid]) : [];
+        targets.push({ id: item.id ?? id, item, type, sourceUuid, optionalGrantsSkipped });
       }
       return targets;
     }
@@ -4061,6 +5672,7 @@
     function itemAdvancementBaseCtx(actor, candidateDocs) {
       return {
         actor,
+        deferRequiredSourceErrors: true,
         landedTraits: new Set([
           ...Object.entries(actor.system?.skills ?? {}).filter(([, skill]) => (skill?.value ?? 0) >= 1).map(([key]) => "skills:" + key),
           ...Object.entries(actor.system?.tools ?? {}).filter(([, tool]) => (tool?.value ?? 0) >= 1).map(([key]) => "tool:" + key)]),
@@ -4272,9 +5884,9 @@
       }
       return abilities;
     }
-    // 职业身份只从实际 class 文档（演员卡上的 class 物优先，其次同规则面/同用户命名空间的
-    // classes 包）读取：名称与 spellcasting.ability 同源。绝不写死 class→ability 映射；
-    // 多面冲突或缺失 → null（调用方 fail-closed，不猜）。
+    // 职业身份只从实际 class 文档（演员卡上的 class 物优先，其次当前战役可用包里按
+    // identifier + 规则面匹配的 class 文档）读取：名称与 spellcasting.ability 同源。
+    // 绝不写死 class→ability 映射；多面冲突或缺失 → null（调用方 fail-closed，不猜）。
     async function itemClassInfo(ctx, classId, target) {
       const cacheKey = String(target.sourceUuid ?? "") + "\n" + classId;
       if (ctx.classInfoCache.has(cacheKey)) return ctx.classInfoCache.get(cacheKey);
@@ -4287,18 +5899,8 @@
       }
       if (!ids.size) {
         const rules = classRulesVersion(target.item, target.sourceUuid);
-        const userScope = userModuleScope(target.sourceUuid);
-        const packs = userScope
-          ? await userPackPacksForScope(userScope)
-          : collectionValues(game.packs).filter((pack) => {
-            if (pack?.metadata?.type !== "Item") return false;
-            const packId = packIdOf(pack);
-            return /(^|[.])classes24?$/.test(String(packId)) || /classes/i.test(String(packId));
-          });
         const docs = [];
-        for (const pack of packs) {
-          const packId = packIdOf(pack);
-          if (userScope && !userPackAllowed(packId, userScope)) continue;
+        for (const { pack, packId } of await availableItemPacks()) {
           const index = await pack.getIndex?.({ fields: ["type", "name", "system.identifier",
             "system.spellcasting", "system.source.rules"] }).catch(() => null);
           if (!index) continue;
@@ -4545,13 +6147,15 @@
         advancements: pendingInfo?.advancements ?? [] };
     }
     function itemAdvanceEmptyPlan(actor, targets, chain) {
+      const optionalSkips = targets.flatMap((target) => target.optionalGrantsSkipped ?? []);
       return { status: "completed", actorUuid: actor.uuid, itemIds: targets.map((target) => target.id),
         items: [], automaticSteps: [], choiceRequirements: [], choicesTemplate: {},
         pendingAdvancements: [], chain: { depth: chain.depth, nextDepth: chain.depth + 1,
           visitedSourceUuids: [...chain.visited] },
         coverage: { itemCount: targets.length, pendingItemCount: 0, nativeStepCount: 0,
           automaticStepCount: 0, choiceStepCount: 0, uncoveredRequiredSteps: [] },
-        warnings: [] };
+        ...(optionalSkips.length ? { optionalGrantsSkipped: optionalSkips } : {}),
+        warnings: optionalSkips.map((skip) => skip.message) };
     }
     async function advancementItemPlanData(input) {
       try {
@@ -4568,6 +6172,7 @@
         const chain = prepItemAdvancementChain(input);
         const previewBySlot = prepItemAdvancementChoices(input);
         const targets = await prepItemAdvancementTargets(actor, itemIds);
+        const optionalSkips = targets.flatMap((target) => target.optionalGrantsSkipped ?? []);
         const maxLevel = itemAdvancementMaxLevel(actor);
         const pendingTargets = targets.map((target) => ({ ...target,
           pendingInfo: pendingAdvancementInfoForItem(target.item, maxLevel) })).filter((target) => target.pendingInfo);
@@ -4593,6 +6198,11 @@
           const scope = userModuleScope(target.sourceUuid);
           const plan = await normalizeAdvancementSteps(ctx, "item:" + target.id,
             itemAdvancementFlowSteps(entries), Math.max(1, maxLevel), {}, null, 0, scope);
+          await planAdvancementPolicyFor({
+            actor, data: itemAdvancementData(target.liveItem), plan, bySlot: previewBySlot,
+            slotPrefix: "item:" + target.id + ":", sourceType: target.type,
+            sourceUuid: target.sourceUuid, targetLevel: maxLevel, ctx, valueOverrides: {},
+          });
           const constraint = await prepItemSpellConstraint(ctx, target, entries, plan, previewBySlot, "plan");
           await filterItemSpellCandidates(ctx, target, plan, entries, constraint);
           if (constraint) {
@@ -4618,6 +6228,8 @@
           }
           resolved.push({ target, entries, pendingEntries, plan, constraint });
         }
+        assertItemAdvancementNoCycle(resolved, pendingTargets, chain);
+        assertRequiredAdvancementSources(resolved);
         const automaticSteps = [], choiceRequirements = [], uncoveredRequiredSteps = [];
         let nativeStepCount = 0;
         for (const { target, plan, constraint } of resolved) {
@@ -4639,6 +6251,7 @@
               ...(req.selected !== undefined ? { selected: req.selected } : {}),
               ...(req.ability !== undefined ? { ability: req.ability } : {}),
               ...(req.cap !== undefined ? { cap: req.cap } : {}),
+              ...(req.locked?.length ? { locked: req.locked } : {}),
               ...(req.mode ? { mode: req.mode } : {}), ...(req.note ? { note: req.note } : {}),
               required: req.required !== false };
             if (serialized.candidates && req.valueFormat !== "spell-ability" && !serialized.candidateNames) {
@@ -4672,10 +6285,15 @@
           coverage: { itemCount: targets.length, pendingItemCount: pendingTargets.length,
             nativeStepCount, automaticStepCount: automaticSteps.length,
             choiceStepCount: choiceRequirements.length, uncoveredRequiredSteps },
-          warnings: [] };
+          ...(optionalSkips.length ? { optionalGrantsSkipped: optionalSkips } : {}),
+          warnings: optionalSkips.map((skip) => skip.message) };
       } catch (error) {
         return writeReject(error);
       }
+    }
+    function assertRequiredAdvancementSources(resolved) {
+      const missing = resolved.flatMap(({ plan }) => plan.requiredSourceMissing ?? []);
+      if (missing.length) throw new Error("SOURCE_NOT_FOUND: required advancement grant not found: " + missing[0]);
     }
     function itemAdvancementGrantedUuids(resolved) {
       const out = [];
@@ -4720,6 +6338,8 @@
         const chain = prepItemAdvancementChain(input);
         const bySlot = prepItemAdvancementChoices(input);
         const targets = await prepItemAdvancementTargets(actor, itemIds);
+        const optionalSkips = targets.flatMap((target) => target.optionalGrantsSkipped ?? []);
+        for (const skip of optionalSkips) warnings.push(skip.message);
         for (const target of targets) {
           const before = (input.readState.items ?? []).find((item) => item.id === target.id);
           if (!before) {
@@ -4760,9 +6380,18 @@
           const scope = userModuleScope(target.sourceUuid);
           const plan = await normalizeAdvancementSteps(ctx, "item:" + target.id,
             itemAdvancementFlowSteps(entries), Math.max(1, maxLevel), { bySlot }, null, 0, scope);
+          await assertNoDuplicateFeatSelections(ctx, plan, bySlot);
+          const policyPlan = await planAdvancementPolicyFor({
+            actor, data: itemAdvancementData(target.liveItem), plan, bySlot,
+            slotPrefix: "item:" + target.id + ":", sourceType: target.type,
+            sourceUuid: target.sourceUuid, targetLevel: maxLevel, ctx, valueOverrides: {},
+            ownerItemId: target.id,
+          });
+          if (policyPlan) applyAdvancementPolicyAbilities(clone, policyPlan.writes);
           for (const req of plan.choiceRequirements ?? []) {
             if (req.valueFormat !== "subclass-uuid") validSlots.add(req.slot);
           }
+          for (const slot of plan.policySlots ?? []) validSlots.add(slot);
           const constraint = await prepItemSpellConstraint(ctx, target, entries, plan, bySlot, "execute");
           if (constraint) {
             validSlots.add(constraint.classKey);
@@ -4798,6 +6427,7 @@
               + (entry.have !== undefined ? ", have " + entry.have : ""))].filter(Boolean).join(" ")).join("; "));
         }
         assertItemAdvancementNoCycle(resolved, pendingTargets, chain);
+        assertRequiredAdvancementSources(resolved);
         // 逐 item 应用；live 实例按 id 重解析（shim 的 updateSource 会自 _source 重建模型，
         // 旧实例会脱管），每步后 clone.reset() 与 actorAdvance 同款。
         const appliedEntries = [];
@@ -4905,7 +6535,8 @@
           applied: steps, createdItems: createdInfo, pendingAdvancements,
           chain: { depth: chain.depth, nextDepth: chain.depth + 1,
             visitedSourceUuids: [...nextVisited] } };
-        return { status: "completed", steps, verification, pendingAdvancements, warnings };
+        return { status: "completed", steps, verification, pendingAdvancements, warnings,
+          ...(optionalSkips.length ? { optionalGrantsSkipped: optionalSkips } : {}) };
       } catch (error) {
         return started
           ? { status: steps.length ? "partial" : "indeterminate", retry: false, steps,
@@ -5498,6 +7129,166 @@
               retry: false, steps, message: writeErrorMessage(error) }
           : writeReject(error);
       }
+    }
+
+    // —— builderSourcePlan（Map 内部只读计划面；Desk 的 map_builder_source_attach 专用）——
+    // 只读、GM 门（入口统一把守）：读取世界 Item、推导依赖/曝光、生成 canonical dump + plan + digest。
+    // 不写世界/个人库/战役选包；素材经真实签名机制读取后以 bytesBase64 随 dump 返回，模型看不到字节。
+    async function builderSourcePlanData(input) {
+      const rejected = (code, message, issues) => ({
+        status: "rejected", code,
+        issues: issues ?? { errors: [{ code, path: null, message }], warnings: [] },
+        retry: false,
+      });
+      if (!input || typeof input !== "object" || Array.isArray(input)) return rejected("INPUT_INVALID", "参数必须是对象");
+      const allowed = ["sourceUuids", "moduleId", "title", "version"];
+      for (const key of Object.keys(input)) {
+        if (!allowed.includes(key)) return rejected("INPUT_INVALID", `未知参数 ${key}`);
+      }
+      if (!Array.isArray(input.sourceUuids) || !input.sourceUuids.length) {
+        return rejected("INPUT_INVALID", "sourceUuids 必须是非空数组");
+      }
+      const pageBase = g.location?.href ?? "http://localhost/";
+      let mod;
+      try { mod = await import(new URL("./builder-source-plan.mjs", pageBase).href); }
+      catch { throw new Error("CAPABILITY_UNAVAILABLE: builder source plan module is not available"); }
+      let campaignId = null;
+      try { campaignId = new URL(pageBase).searchParams.get("campaign"); } catch { /* 无 location */ }
+      const rulesVersion = (() => {
+        try {
+          const value = game.settings?.get?.("dnd5e", "rulesVersion");
+          if (value === "modern") return "2024";
+          if (value === "legacy") return "2014";
+        } catch { /* settings 缺失 */ }
+        const pinned = g.__MT_RULESET__;
+        return pinned === "2014" || pinned === "2024" ? pinned : null;
+      })();
+      const plainDoc = (doc) => (doc && typeof doc.toObject === "function" ? doc.toObject() : doc ?? null);
+      const getWorldItem = (id) => {
+        const coll = game.items;
+        const doc = coll?.get?.(id) ?? worldFind(coll, id);
+        return doc ? plainDoc(doc) : null;
+      };
+      const resolveUuid = async (uuid) => {
+        try {
+          const utils = g.foundry?.utils ?? null;
+          const doc = typeof g.fromUuid === "function"
+            ? await g.fromUuid(uuid)
+            : typeof utils?.fromUuid === "function"
+              ? await utils.fromUuid(uuid)
+              : (g.fromUuidSync?.(uuid) ?? utils?.fromUuidSync?.(uuid));
+          return doc ? plainDoc(doc) : null;
+        } catch { return null; }
+      };
+      const packActive = (packageId, packName) => {
+        try {
+          return packAllowedInCampaign(`${packageId}.${packName}`);
+        } catch { return false; }
+      };
+      // 既有 Compendium 职业解析：当前战役可用的 Item 包（停用用户包/未启用模块不参与；
+      // canonical 别名优先）。同 identifier 多来源时取优先级最高的一条；返回真实 packId/uuid，
+      // 让 planner 能验证包已启用、规则匹配与 Subclass advancement 存在。
+      let classIndexPromise = null;
+      const buildClassIndex = async () => {
+        const byIdentifier = new Map();
+        const rankOf = (packId) => {
+          if (userPackStorageIdFor(packId)) return 0;
+          const pack = game.packs?.get?.(packId)
+            ?? collectionValues(game.packs).find((candidate) => packIdOf(candidate) === packId);
+          if (pack?.metadata?.packageType === "system") return 1;
+          return 2;
+        };
+        for (const { pack, packId } of await availableItemPacks()) {
+          try {
+            if (String(pack?.documentName ?? pack?.metadata?.type ?? "") !== "Item") continue;
+            // 停用书的包不得成为既有职业的 fallback 来源（书开关投影到 packRefs）。
+            if (!packEnabledInCampaign(packId)) continue;
+            const moduleId = pack?.metadata?.packageName ?? pack?.metadata?.package;
+            if (pack?.metadata?.packageType === "module" && moduleId) {
+              const module = collectionValues(game.modules).find((candidate) => candidate?.id === moduleId);
+              if (module && module.active === false) continue;
+            }
+            let index = null;
+            try { index = await pack.getIndex?.(); } catch { continue; }
+            const rows = collectionValues(index);
+            for (const row of rows) {
+              if (String(row?.type ?? "") !== "class") continue;
+              const identifier = lower(row?.system?.identifier);
+              if (!identifier) continue;
+              const candidate = { pack, packId, id: String(row._id), rules: row?.system?.source?.rules ?? null, rank: rankOf(packId) };
+              const existing = byIdentifier.get(identifier);
+              if (!existing || candidate.rank < existing.rank) byIdentifier.set(identifier, candidate);
+            }
+          } catch { /* 单个包索引失败不拖死整个解析；无法验证会由 planner 响亮报错 */ }
+        }
+        return byIdentifier;
+      };
+      const resolveClassByIdentifier = async (identifier) => {
+        const id = lower(identifier);
+        if (!id) return null;
+        classIndexPromise ??= buildClassIndex();
+        const index = await classIndexPromise;
+        const hit = index.get(id);
+        if (!hit) return null;
+        try {
+          const doc = hit.pack.getDocument ? await hit.pack.getDocument(hit.id) : null;
+          if (!doc) return null;
+          return {
+            doc: plainDoc(doc),
+            uuid: hit.pack.getUuid?.(hit.id) ?? `Compendium.${hit.packId}.Item.${hit.id}`,
+            packId: hit.packId,
+            rules: doc?.system?.source?.rules ?? hit.rules ?? null,
+          };
+        } catch { return null; }
+      };
+      const signAsset = async (url) => {
+        if (!/^https?:/iu.test(url)) return url;
+        try {
+          const signMod = await import(new URL("./asset-sign.mjs", pageBase).href);
+          return await signMod.signUrl(url, { force: true });
+        } catch { return url; }
+      };
+      const readAsset = async ({ url }) => {
+        let target = String(url);
+        if (/^\/\//u.test(target)) target = `${g.location?.protocol ?? "https:"}${target}`;
+        if (/^data:/iu.test(target)) {
+          const match = /^data:([^;,]*)(;base64)?,(.*)$/isu.exec(target);
+          if (!match) throw new Error("data URI 无法解析");
+          const bytes = match[2]
+            ? Uint8Array.from(g.atob ? g.atob(match[3]) : atob(match[3]), (ch) => ch.charCodeAt(0))
+            : new TextEncoder().encode(decodeURIComponent(match[3]));
+          return { bytes, contentType: match[1] || null };
+        }
+        const signed = await signAsset(target);
+        const response = await fetch(new URL(signed, pageBase).href, { credentials: "include" });
+        if (!response?.ok) throw new Error(`HTTP ${response?.status ?? "?"}`);
+        return { bytes: new Uint8Array(await response.arrayBuffer()), contentType: response.headers?.get?.("content-type") ?? null };
+      };
+      const dndConfig = () => g.CONFIG?.DND5E ?? null;
+      return await mod.builderSourcePlan({
+        sourceUuids: input.sourceUuids,
+        moduleId: input.moduleId,
+        title: input.title,
+        version: input.version,
+        env: {
+          worldId: game.world?.id ?? null,
+          worldTitle: game.world?.title ?? null,
+          campaignId,
+          systemId: game.system?.id ?? null,
+          rulesVersion,
+          getWorldItem, resolveUuid, packActive, resolveClassByIdentifier, readAsset,
+          startingEquipmentKeys: (type) => {
+            const config = dndConfig();
+            if (!config) return [];
+            if (type === "weapon") return [...Object.keys(config.weaponProficiencies ?? {}), ...Object.keys(config.weaponTypes ?? {})];
+            if (type === "armor") return Object.keys(config.armorTypes ?? {});
+            if (type === "tool") return [...Object.keys(config.toolTypes ?? {}), ...Object.keys(config.toolProficiencies ?? {})];
+            if (type === "focus") return Object.keys(config.focusTypes ?? {});
+            if (type === "currency") return Object.keys(config.currencies ?? {});
+            return [];
+          },
+        },
+      });
     }
 
     // —— imageApply（az imageApplyData；Actor 走 actorEdit 全链（含 syncPlacedTokens），
@@ -7723,6 +9514,20 @@
       };
     }
 
+    // 战役预设角色（PRD docs/prd-character-presets.md §11）：operation 元数据在
+    // web/agent-play-operations.mjs，业务真源在 web/studio/presets/desk-service.mjs（ESM 求值期
+    // 自装配 __MT_PRESET_OPERATIONS__）。本 runtime 源串脱离模块作用域求值，不能 import 它们，
+    // 只经页面全局薄分发；句柄缺席 fail-closed（CAPABILITY_UNAVAILABLE），不伪造 completed，
+    // 也不在这里复制 ensure/moveIn/moveOut/assign 的第二份实现。
+    if (action === "characterPresetEnsure" || action === "characterPresetList"
+      || action === "characterPresetMoveIn" || action === "characterPresetMoveOut" || action === "actorAssign") {
+      const presets = g.__MT_PRESET_OPERATIONS__;
+      if (!presets || typeof presets.dispatch !== "function") {
+        throw new Error("CAPABILITY_UNAVAILABLE: preset desk service is not installed");
+      }
+      return await presets.dispatch(action, args ?? {});
+    }
+
     if (action === "apiCall") {
       const registry = g.__MT_PLAY_OPERATIONS__;
       if (!registry || typeof registry.get !== "function") {
@@ -7732,10 +9537,25 @@
       if (!args?.args || typeof args.args !== "object" || Array.isArray(args.args)) {
         throw new Error("INPUT_INVALID: apiCall args must be an object");
       }
+      const value = await g.__MT_AGENT_RUNTIME__(operation.id, args.args, options);
+      // 四态透传：写集 action 已自包 rejected/partial/indeterminate 回执时必须原样上呈，
+      // 不能被外层一律改写成 completed（Desk 据此决定不重放、去看真实状态）。普通读面载荷
+      // （无 status 字段）仍是 completed，不改变既有形状。
+      if (value && typeof value === "object" && !Array.isArray(value)
+        && ["rejected", "partial", "indeterminate"].includes(value.status)) {
+        return {
+          status: value.status,
+          ...(typeof value.code === "string" && value.code ? { code: value.code } : {}),
+          // 只有未落定的两态需要「不要重放」提示；rejected 是零写入的守卫失败。
+          ...(value.status === "rejected" ? {} : { retry: value.retry === true }),
+          operationId: operation.id,
+          value,
+        };
+      }
       return {
         status: "completed",
         operationId: operation.id,
-        value: await g.__MT_AGENT_RUNTIME__(operation.id, args.args, options),
+        value,
       };
     }
 
@@ -7770,6 +9590,9 @@
     if (action === "actorCreate") return await actorCreateData(args);
     if (action === "actorEdit") return await actorEditData(args);
     if (action === "actorGrantItems") return await actorGrantData(args);
+    // BG3 HUD（薄适配；规则真源在 BG3，缺能力 fail-closed，不复制 rulebase）
+    if (action === "hudRead") return await hudReadData(args);
+    if (action === "hudApply") return await hudApplyData(args);
     // 阶段 11 M4：advancement 双 action（az 08/09 fragment 移植；自包异常转回执，不向宿主抛）
     if (action === "actorAdvance") return await actorAdvanceData(args);
     if (action === "advancementPlan") return await advancementPlanData(args);
@@ -7778,6 +9601,7 @@
     if (action === "actorAdvanceItem") return await actorAdvanceItemData(args);
     if (action === "sceneApply") return await sceneApplyData(args);
     if (action === "sceneImport") return await sceneImportData(args);
+    if (action === "builderSourcePlan") return await builderSourcePlanData(args);
     if (action === "imageApply") return await imageApplyData(args);
     if (action === "conditionsSet") return await conditionsSetData(args);
     // M5 战斗集：executeTurn/executeAction 自包异常为回执（rejected/partial/indeterminate），
