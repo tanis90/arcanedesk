@@ -1,8 +1,8 @@
 {
   "schemaVersion": 1,
   "channel": "private-beta",
-  "releaseId": "1.0.0-2848ed82",
-  "version": "1.0.0",
-  "publishedAt": "2026-12-01T15:38:41Z",
-  "manifest": "https://arcane-package.oss-cn-beijing.aliyuncs.com/desktop/arcane-desk/releases/1.0.0-2848ed82/release.json"
+  "releaseId": "1.0.2-1df89661",
+  "version": "1.0.2",
+  "publishedAt": "2026-12-02T11:28:53Z",
+  "manifest": "https://arcane-package.oss-cn-beijing.aliyuncs.com/desktop/arcane-desk/releases/1.0.2-1df89661/release.json"
 }
