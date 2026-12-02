@@ -60,11 +60,13 @@
 // expectedReadState} 交给 BG3，由 BG3 执行 setFlag/unsetFlag——runtime 不替换 Actor.flags/
 // system/items。requestId 幂等走页内 Symbol 日志（同 Actor + 同操作 + 同 dryRun 重放原回执，
 // 不重复写；同 id 异输入 REQUEST_ID_CONFLICT 零写）；readState 形状在 runtime 校验，signature
-// 漂移由 BG3 以 READ_REF_STALE 拒绝。BG3 写前校验码（INVALID_ACTOR/INVALID_LAYOUT/
-// INVALID_OPERATION/INVALID_OPTION 等）原样 rejected 零写；READBACK_MISMATCH 是写后读回异常，
-// 走 indeterminate/partial，绝不伪装成可安全重试的写前 rejected。回执沿用 PlayWriteReceipt
-// 的 steps/verification/warnings 形状。新增 action 为增量能力，握手版本保持 0.12.1 /
-// protocolVersion 5（同 0.12.1 战役选包回执的精简先例，不制造无谓的协议断点）。
+// 漂移由 BG3 以 READ_REF_STALE 拒绝。HUD 回执优先消费结构化 error.code（BG3 LayoutError 的
+// message 只是人类文本），无 code 才走既有 message 首段解析；BG3 写前校验码（INVALID_ACTOR/
+// INVALID_LAYOUT/INVALID_OPERATION/INVALID_OPTION/LAYOUT_INVALID 等）原样 rejected 零写；
+// READBACK_MISMATCH 是写后读回异常，走 indeterminate/partial，绝不伪装成可安全重试的写前
+// rejected。回执沿用 PlayWriteReceipt 的 steps/verification/warnings 形状。新增 action 为
+// 增量能力，握手版本保持 0.12.1 / protocolVersion 5（同 0.12.1 战役选包回执的精简先例，
+// 不制造无谓的协议断点）。
 //
 // 阶段 11 M4：advancementPlan / actorAdvance（az 08/09 fragment 移植；契约 contracts.ts
 // :446/:467/:552-570）。bySlot 槽位寻址（无共享桶）、全有或全无（缺任一必选零写入整拒：
@@ -2759,6 +2761,16 @@
       }
       return layout;
     }
+    // BG3 LayoutError 把机器码放在 error.code，message 是纯人类文本（例如
+    // "Actor HUD state changed since it was read"）。HUD 回执必须优先消费结构化 code；
+    // 只有没有 code 时才沿用既有 message 首段解析（本 runtime 自己的 "CODE: message" 形状）。
+    function hudErrorCode(error) {
+      if (typeof error?.code === "string" && error.code) return error.code;
+      return writeErrorMessage(error).split(":")[0];
+    }
+    function hudWriteReject(error) {
+      return { status: "rejected", code: hudErrorCode(error), message: writeErrorMessage(error) };
+    }
     // 纯形状限制：合法 op 词汇 + 精确字段集 + 标量范围。物品归属/槽位合法性/上限由 BG3
     // layout.apply 校验（不在这里复制 rulebase）。
     function prepHudOperations(operations) {
@@ -2928,18 +2940,20 @@
         return receipt;
       } catch (error) {
         // apply 未发出（形状/世界/BG3 能力/Actor/readState 形状）或 BG3 写前校验码
-        // （INVALID_ACTOR/INVALID_LAYOUT/INVALID_OPERATION/INVALID_OPTION/READ_REF_STALE…）
-        // → rejected 零写；READBACK_MISMATCH 是写后读回异常，即使 dryRun 也不能伪装成写前
-        // rejected；其余已发出的失败结果未知 → indeterminate。
-        const code = writeErrorMessage(error).split(":")[0];
+        // （INVALID_ACTOR/INVALID_LAYOUT/INVALID_OPERATION/INVALID_OPTION/LAYOUT_INVALID/
+        // READ_REF_STALE…）→ rejected 零写；READBACK_MISMATCH 是写后读回异常，即使 dryRun
+        // 也不能伪装成写前 rejected；其余已发出的失败结果未知 → indeterminate。
+        // 判码优先读 error.code（BG3 LayoutError 的 message 不含机器码）。
+        const code = hudErrorCode(error);
         const postWrite = code === "READBACK_MISMATCH";
         const preWrite = !started || (!postWrite
           && (input?.dryRun === true
             || ["READ_REF_STALE", "READ_REF_INVALID", "INPUT_INVALID",
-              "INVALID_ACTOR", "INVALID_LAYOUT", "INVALID_OPERATION", "INVALID_OPTION",
+              "INVALID_ACTOR", "INVALID_LAYOUT", "LAYOUT_INVALID",
+              "INVALID_OPERATION", "INVALID_OPTION",
               "WORLD_CHANGED", "ACTOR_NOT_FOUND", "CAPABILITY_UNAVAILABLE",
               "REQUEST_ID_CONFLICT"].includes(code)));
-        if (preWrite) return writeReject(error);
+        if (preWrite) return hudWriteReject(error);
         steps.push({ step: "hudApply", state: "unknown",
           targets: [String(input?.actorUuid ?? "")], dryRun: input?.dryRun === true });
         return { status: "indeterminate", retry: false, steps, message: writeErrorMessage(error) };
