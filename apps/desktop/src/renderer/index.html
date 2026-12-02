@@ -1519,6 +1519,8 @@
     .settings-body { overflow-y: auto; padding: 14px; display: flex; flex-direction: column; gap: 18px; }
     .settings-body h3 { font-size: var(--fs-ui); color: var(--text-strong); margin-bottom: 6px; }
     .settings-note { font-size: var(--fs-meta); color: var(--faint); margin-bottom: 8px; line-height: 1.5; }
+    /* 设置页「进阶配置」小标题:比下面的说明深一档,和说明贴在一起 */
+    .pf-advanced-title { color: var(--muted); margin-bottom: 2px; }
     .settings-body select, .settings-body input, .settings-body textarea {
       width: 100%;
       background: var(--bg-soft);
@@ -1899,7 +1901,9 @@
           <label class="pf-row"><span data-i18n="sm.form.apikey">API Key</span><input id="pf-apikey" type="password" placeholder="请输入 API Key" data-i18n-placeholder="sm.form.apikeyPlaceholder" /></label>
           <label class="pf-row"><span data-i18n="sm.form.models">模型</span><textarea id="pf-models" rows="3" placeholder="每行一个模型 id,支持图片输入的行尾加 (vision),如:&#10;qwen3.7-plus (vision)&#10;qwen3.7-max" data-i18n-placeholder="sm.form.modelsPlaceholder"></textarea></label>
           <div class="pf-row"><span></span><button class="btn" id="pf-fetch-models" type="button" data-i18n="sm.form.fetchModels">用上面的 key 拉取模型列表</button></div>
-          <p class="settings-note" data-i18n="sm.form.visionNote">已知模型的 (vision) 后缀会自动带出(内置能力表,实测校准);拉取/模板填充后仍可手改。</p>
+          <p class="settings-note pf-advanced-title" data-i18n="sm.form.advancedTitle">进阶配置：</p>
+          <p class="settings-note" data-i18n="sm.form.visionNote">有视觉能力的模型会自动带出(vision), 如果确认模型有视觉能力但没自动带出，也可以手动在模型名称后面写(vision)启用视觉。</p>
+          <p class="settings-note" data-i18n="sm.form.contextNote">需要手动指定上下文窗口,可以模型名后加 (context:1000000) 这样的后缀</p>
           <div class="pf-row" id="pf-use-model-row" hidden><span data-i18n="sm.form.useModel">用于聊天</span><div class="pf-use-model-list" id="pf-use-model-list" role="radiogroup"></div></div>
           <div class="pf-actions">
             <button class="btn" id="pf-save" data-i18n="sm.form.save">仅保存配置</button>

@@ -37,6 +37,13 @@ function usableCredential(provider) {
   return target.ok && target.target === provider.credentialTarget;
 }
 
+/** 模型条目上手写的上下文窗口(设置页模型行的 (context:N) 后缀):没写返回 null,写了但不是正整数返回 undefined。 */
+function explicitContextWindow(value) {
+  if (value == null || value === "") return null;
+  const number = Number(value);
+  return Number.isSafeInteger(number) && number > 0 ? number : undefined;
+}
+
 function modelCompatibility(provider, model) {
   // These hybrid models default to thinking on. Pi's generic OpenAI adapter
   // otherwise omits the vendor flag when the user selects thinking off.
@@ -199,7 +206,11 @@ export class ProviderStore {
         baseUrl: p.baseUrl ?? "",
         apiKey: usableCredential(p) ? `••••${p.apiKey.slice(-4)}` : "",
         hasKey: usableCredential(p),
-        models: (p.models ?? []).map((m) => ({ id: m.id, name: m.name ?? m.id, vision: Boolean(m.vision) })),
+        models: (p.models ?? []).map((m) => ({
+          id: m.id, name: m.name ?? m.id, vision: Boolean(m.vision),
+          // 手写的窗口回给设置页,编辑时还原成 (context:N) 后缀
+          ...(Number.isInteger(m.contextWindow) && m.contextWindow > 0 ? { contextWindow: m.contextWindow } : {}),
+        })),
       })),
       defaultModel: this.data.defaultModel,
       effectiveModel: this.effectiveModel(),
@@ -283,12 +294,21 @@ export class ProviderStore {
     const credentialTarget = apiKey
       ? (reusesStoredKey ? existing?.credentialTarget : target.target)
       : null;
-    const models = (Array.isArray(input.models) ? input.models : [])
-      .map((m) => ({
-        id: String(m?.id ?? "").trim(),
-        name: String(m?.name ?? "").trim() || undefined,
-        vision: Boolean(m?.vision),
-      }))
+    const inputModels = Array.isArray(input.models) ? input.models : [];
+    if (inputModels.some((m) => explicitContextWindow(m?.contextWindow) === undefined)) {
+      return { ok: false, error: err("err.provider.contextInvalid") };
+    }
+    // contextWindow 只在用户手写了 (context:N) 时保存:登记时优先于目录表,删掉后缀即回到按表解析。
+    const models = inputModels
+      .map((m) => {
+        const contextWindow = explicitContextWindow(m?.contextWindow);
+        return {
+          id: String(m?.id ?? "").trim(),
+          name: String(m?.name ?? "").trim() || undefined,
+          vision: Boolean(m?.vision),
+          ...(contextWindow ? { contextWindow } : {}),
+        };
+      })
       .filter((m) => m.id);
     const record = managed
       ? {

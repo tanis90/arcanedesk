@@ -155,3 +155,31 @@ test("forgetting the selected session leaves the empty-selection note instead of
   assert.equal(context.selectedSessionId, null);
   assert.deepEqual(notes, [{ tag: "p", cls: "nav-empty-selection", text: "navigation.emptySelection" }]);
 });
+
+test("model lines take (context:N) next to (vision) in any order and keep unknown suffixes in the id", () => {
+  const source = chatSource.slice(chatSource.indexOf("const visionSuffix ="), chatSource.indexOf('let pfUseModelId = "";'));
+  const context = vm.createContext({ pfModels: { value: "" } });
+  vm.runInContext(source, context);
+  context.pfModels.value = [
+    "deepseek-flash (vision) (context:900000)",
+    "qwen3.7-plus (context: 524288)(VISION)",
+    "my-model (preview)",
+    "custom-model",
+    "broken (context:1m)",
+  ].join("\n");
+  const models = context.providerFormModels();
+  // JSON 往返:vm 上下文里造出来的对象原型不同,deepStrictEqual 会判为不等
+  assert.deepEqual(JSON.parse(JSON.stringify(models.slice(0, 4))), [
+    { id: "deepseek-flash", vision: true, contextWindow: 900000 },
+    { id: "qwen3.7-plus", vision: true, contextWindow: 524288 },
+    { id: "my-model (preview)", vision: false },
+    { id: "custom-model", vision: false },
+  ]);
+  assert.equal(models[4].id, "broken");
+  assert.ok(Number.isNaN(models[4].contextWindow), "a malformed context suffix is flagged instead of joining the id");
+  // 模板/拉取只带 (vision),不把目录表的窗口钉成显式值;已保存的手写窗口回填成 (context:N)
+  const format = (name, model) => vm.runInContext(`${name}(${JSON.stringify(model)})`, context);
+  assert.equal(format("visionSuffix", { id: "deepseek-flash", vision: true, contextWindow: 1000000 }), "deepseek-flash (vision)");
+  assert.equal(format("savedModelLine", { id: "deepseek-flash", vision: true, contextWindow: 900000 }), "deepseek-flash (vision) (context:900000)");
+  assert.equal(format("savedModelLine", { id: "deepseek-flash", vision: false }), "deepseek-flash");
+});

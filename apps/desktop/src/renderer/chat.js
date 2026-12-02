@@ -2647,16 +2647,36 @@ async function ensureProviderPresets() {
 }
 
 const visionSuffix = (m) => `${m.id}${m.vision ? " (vision)" : ""}`;
+// 已保存的模型回填进文本框:(vision) 与手写的 (context:N) 都还原出来,原样保存不会丢后缀。
+const savedModelLine = (m) =>
+  `${m.id}${m.vision ? " (vision)" : ""}${Number.isInteger(m.contextWindow) && m.contextWindow > 0 ? ` (context:${m.contextWindow})` : ""}`;
+
+/**
+ * 模型行的括号后缀:(vision) 开图片输入,(context:1000000) 手动指定上下文窗口,顺序不限。
+ * 不认识的后缀原样留在模型 id 里(历史行为);写成 (context:…) 但数字不合法的记为 NaN,
+ * 保存前由 saveProviderForm 报错,不让它变成模型 id 的一部分。
+ */
+function parseModelLine(line) {
+  const model = { id: line, vision: false };
+  for (let suffix; (suffix = /\(([^()]*)\)\s*$/.exec(model.id));) {
+    const token = suffix[1].trim();
+    if (/^vision$/i.test(token)) model.vision = true;
+    else if (/^context\b/i.test(token)) {
+      const digits = /^context\s*[:=]?\s*(\d+)$/i.exec(token);
+      const value = digits ? Number(digits[1]) : NaN;
+      model.contextWindow = Number.isSafeInteger(value) && value > 0 ? value : NaN;
+    } else break;
+    model.id = model.id.slice(0, suffix.index).trim();
+  }
+  return model;
+}
 
 function providerFormModels() {
   return pfModels.value
     .split("\n")
     .map((line) => line.trim())
     .filter(Boolean)
-    .map((line) => {
-      const vision = /\(vision\)\s*$/i.test(line);
-      return { id: line.replace(/\s*\(vision\)\s*$/i, ""), vision };
-    })
+    .map(parseModelLine)
     .filter((m) => m.id);
 }
 
@@ -2929,7 +2949,7 @@ function fillProviderForm(p) {
   pfApi.value = p.api;
   pfBaseUrl.value = p.baseUrl;
   pfApiKey.value = ""; // 留空 = 保持原值
-  pfModels.value = p.models.map((m) => `${m.id}${m.vision ? " (vision)" : ""}`).join("\n");
+  pfModels.value = p.models.map(savedModelLine).join("\n");
   const selectedModelId = currentModelLabel?.startsWith(`${p.id}/`)
     ? currentModelLabel.slice(p.id.length + 1)
     : "";
@@ -3172,6 +3192,14 @@ pfModels.addEventListener("input", () => renderProviderUseModels());
 
 async function saveProviderForm(useAfterSave) {
   const models = providerFormModels();
+  const badLine = pfModels.value.split("\n").findIndex((line) => {
+    const parsed = parseModelLine(line.trim());
+    return parsed.id && Number.isNaN(parsed.contextWindow);
+  });
+  if (badLine >= 0) {
+    pfError.textContent = t("sm.form.contextInvalid", { line: badLine + 1 });
+    return;
+  }
   if (useAfterSave && !pfUseModelId) {
     pfError.textContent = t("sm.form.noModelToUse");
     return;
@@ -3186,7 +3214,8 @@ async function saveProviderForm(useAfterSave) {
     api: pfApi.value,
     baseUrl: pfBaseUrl.value.trim(),
     apiKey: pfApiKey.value,
-    models,
+    // 没写 (context:N) 的模型不带字段:登记时继续按目录表解析,表更新后自动跟上。
+    models: models.map(({ id, vision, contextWindow }) => ({ id, vision, ...(Number.isSafeInteger(contextWindow) ? { contextWindow } : {}) })),
   });
   if (!result?.ok) {
     pfError.textContent = result?.error ? fmtIpc(result.error) : t("sm.form.saveFailed");

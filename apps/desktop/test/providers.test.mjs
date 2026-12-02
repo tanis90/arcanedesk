@@ -309,6 +309,35 @@ test("an explicit contextWindow on a stored model wins over the catalog table", 
   assert.equal(registered.get("hand-tuned").models[0].contextWindow, 524288);
 });
 
+test("a hand-written (context:N) is saved with the model, shown again in settings, and goes away when dropped", () => {
+  const { file } = tempConfig();
+  const store = new ProviderStore(file, () => {}, {}, testSecretStorage());
+  const input = {
+    id: "hand-tuned", name: "Hand tuned", api: "openai-completions", baseUrl: "https://provider.example/v1", apiKey: "test-key",
+  };
+  assert.deepEqual(store.upsertProvider({ ...input, models: [{ id: "deepseek-flash", vision: true, contextWindow: 524288 }] }), { ok: true });
+  assert.deepEqual(store.toPublic().providers.find((p) => p.id === "hand-tuned").models,
+    [{ id: "deepseek-flash", name: "deepseek-flash", vision: true, contextWindow: 524288 }]);
+  // 落盘再读回仍在;登记时盖过目录表的 1M
+  const reloaded = new ProviderStore(file, () => {}, {}, testSecretStorage());
+  const registered = new Map();
+  const runtime = { registerProvider(id, config) { registered.set(id, config); } };
+  reloaded.applyToRuntime(runtime);
+  assert.equal(registered.get("hand-tuned").models[0].contextWindow, 524288);
+  // 写了但不是正整数:整次保存拒绝
+  for (const contextWindow of ["1m", 0, -5, 1.5, "abc"]) {
+    assert.equal(store.upsertProvider({ ...input, models: [{ id: "deepseek-flash", contextWindow }] }).ok, false,
+      `should reject ${String(contextWindow)}`);
+  }
+  assert.deepEqual(store.toPublic().providers.find((p) => p.id === "hand-tuned").models[0].contextWindow, 524288,
+    "a rejected save leaves the stored models untouched");
+  // 删掉后缀再保存:字段消失,回到按目录表解析
+  assert.deepEqual(store.upsertProvider({ ...input, models: [{ id: "deepseek-flash", vision: true }] }), { ok: true });
+  assert.equal("contextWindow" in store.data.providers.find((p) => p.id === "hand-tuned").models[0], false);
+  store.applyToRuntime(runtime);
+  assert.equal(registered.get("hand-tuned").models[0].contextWindow, 1000000);
+});
+
 test("registers Qwen thinking compatibility only for verified official hybrid endpoints", () => {
   const { file } = tempConfig();
   const store = new ProviderStore(file, () => {}, { ARCANE_SPARK_ENABLED: "0" }, testSecretStorage());
