@@ -61,12 +61,12 @@
 // system/items。requestId 幂等走页内 Symbol 日志（同 Actor + 同操作 + 同 dryRun 重放原回执，
 // 不重复写；同 id 异输入 REQUEST_ID_CONFLICT 零写）；readState 形状在 runtime 校验，signature
 // 漂移由 BG3 以 READ_REF_STALE 拒绝。HUD 回执优先消费结构化 error.code（BG3 LayoutError 的
-// message 只是人类文本），无 code 才走既有 message 首段解析；BG3 写前校验码（INVALID_ACTOR/
-// INVALID_LAYOUT/INVALID_OPERATION/INVALID_OPTION/LAYOUT_INVALID 等）原样 rejected 零写；
-// READBACK_MISMATCH 是写后读回异常，走 indeterminate/partial，绝不伪装成可安全重试的写前
-// rejected。回执沿用 PlayWriteReceipt 的 steps/verification/warnings 形状。新增 action 为
-// 增量能力，握手版本保持 0.12.1 / protocolVersion 5（同 0.12.1 战役选包回执的精简先例，
-// 不制造无谓的协议断点）。
+// message 只是人类文本），无 code 才走既有 message 首段解析；BG3/shim 写前拒绝码
+// （INVALID_ACTOR/INVALID_LAYOUT/INVALID_OPERATION/INVALID_OPTION/LAYOUT_INVALID/
+// OWNERSHIP_FORBIDDEN 等）原样 rejected 零写；READBACK_MISMATCH 是写后读回异常，走
+// indeterminate/partial，绝不伪装成可安全重试的写前 rejected。回执沿用 PlayWriteReceipt
+// 的 steps/verification/warnings 形状。新增 action 为增量能力，握手版本保持 0.12.1 /
+// protocolVersion 5（同 0.12.1 战役选包回执的精简先例，不制造无谓的协议断点）。
 //
 // 阶段 11 M4：advancementPlan / actorAdvance（az 08/09 fragment 移植；契约 contracts.ts
 // :446/:467/:552-570）。bySlot 槽位寻址（无共享桶）、全有或全无（缺任一必选零写入整拒：
@@ -2939,18 +2939,18 @@
         journal.set(input.requestId, { fingerprint, receipt: hudClone(receipt) });
         return receipt;
       } catch (error) {
-        // apply 未发出（形状/世界/BG3 能力/Actor/readState 形状）或 BG3 写前校验码
+        // apply 未发出（形状/世界/BG3 能力/Actor/readState 形状）或 BG3/shim 写前拒绝码
         // （INVALID_ACTOR/INVALID_LAYOUT/INVALID_OPERATION/INVALID_OPTION/LAYOUT_INVALID/
-        // READ_REF_STALE…）→ rejected 零写；READBACK_MISMATCH 是写后读回异常，即使 dryRun
-        // 也不能伪装成写前 rejected；其余已发出的失败结果未知 → indeterminate。
-        // 判码优先读 error.code（BG3 LayoutError 的 message 不含机器码）。
+        // READ_REF_STALE/OWNERSHIP_FORBIDDEN…）→ rejected 零写；READBACK_MISMATCH 是写后
+        // 读回异常，即使 dryRun 也不能伪装成写前 rejected；其余已发出的失败结果未知 →
+        // indeterminate。判码优先读 error.code（BG3 LayoutError 的 message 不含机器码）。
         const code = hudErrorCode(error);
         const postWrite = code === "READBACK_MISMATCH";
         const preWrite = !started || (!postWrite
           && (input?.dryRun === true
             || ["READ_REF_STALE", "READ_REF_INVALID", "INPUT_INVALID",
               "INVALID_ACTOR", "INVALID_LAYOUT", "LAYOUT_INVALID",
-              "INVALID_OPERATION", "INVALID_OPTION",
+              "INVALID_OPERATION", "INVALID_OPTION", "OWNERSHIP_FORBIDDEN",
               "WORLD_CHANGED", "ACTOR_NOT_FOUND", "CAPABILITY_UNAVAILABLE",
               "REQUEST_ID_CONFLICT"].includes(code)));
         if (preWrite) return hudWriteReject(error);
