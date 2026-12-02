@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { Value } from "typebox/value";
 
-import { createMapApiTools } from "../src/main/map-api-tools.js";
+import { createMapApiTools, MAX_MAP_API_OUTPUT_CHARS } from "../src/main/map-api-tools.js";
 
 const OPERATIONS = [
   {
@@ -24,12 +24,13 @@ const OPERATIONS = [
   },
 ];
 
-function harness({ page = "lobby", result = null, previewResult = null, approve = true } = {}) {
+function harness({ page = "lobby", result = null, previewResult = null, approve = true, searchResult = null } = {}) {
   const calls = [];
   const approvals = [];
   const handle = async (action, args) => {
     calls.push({ action, args });
     if (action === "apiOperationSearch") {
+      if (searchResult) return searchResult;
       const prefix = args.prefix ?? "";
       return {
         page,
@@ -100,6 +101,114 @@ test("a read action does not require write approval", async () => {
   const h = harness();
   await h.tools.get("map_api_call").execute("r1", { id: "lobbyCampaignsList", args: {} });
   assert.equal(h.approvals.length, 0);
+});
+
+test("small results keep the original content and details shape", async () => {
+  const h = harness();
+  const result = await h.tools.get("map_api_call").execute("r1", { id: "lobbyCampaignsList", args: {} });
+  assert.deepEqual(result.details, {
+    status: "completed", operationId: "lobbyCampaignsList", value: { campaign: { id: "c1" } },
+  });
+  assert.equal(result.content[0].type, "text");
+  assert.equal(result.content[0].text, JSON.stringify(result.details, null, 2));
+  assert.equal("isError" in result, false);
+});
+
+test("the output cap is 32,000 serialized characters", () => {
+  assert.equal(MAX_MAP_API_OUTPUT_CHARS, 32_000);
+});
+
+test("an oversized read is withheld as a short OUTPUT_TOO_LARGE result", async () => {
+  const marker = "OVERSIZED_READ_MARKER";
+  const resultValue = {
+    status: "completed",
+    operationId: "lobbyCampaignsList",
+    value: `${marker}:${"x".repeat(MAX_MAP_API_OUTPUT_CHARS)}`,
+  };
+  const h = harness({ result: resultValue });
+  const result = await h.tools.get("map_api_call").execute("r2", { id: "lobbyCampaignsList", args: {} });
+  assert.equal(result.details.code, "OUTPUT_TOO_LARGE");
+  assert.equal(result.details.status, "rejected");
+  assert.equal(result.details.operationId, "lobbyCampaignsList");
+  assert.equal(result.details.effect, "read");
+  assert.equal(result.details.limit, MAX_MAP_API_OUTPUT_CHARS);
+  assert.ok(result.details.outputChars > MAX_MAP_API_OUTPUT_CHARS);
+  assert.equal(result.details.outputWithheld, true);
+  assert.equal(result.details.retry, false);
+  assert.equal(result.isError, true);
+  assert.match(result.content[0].text, /Do not retry the same arguments/);
+  assert.ok(result.content[0].text.length < 2_000);
+  assert.equal(result.content[0].text.includes(marker), false);
+  assert.equal(JSON.stringify(result.details).includes(marker), false);
+  assert.ok(JSON.stringify(result.details).length < 2_000);
+  assert.equal("value" in result.details, false);
+  assert.equal(h.calls.filter(call => call.action === "apiCall").length, 1);
+});
+
+test("the serialized cap is inclusive at exactly 32,000 characters", async () => {
+  const base = { status: "completed", operationId: "lobbyCampaignsList", value: "" };
+  const baseText = JSON.stringify(base, null, 2);
+  const exact = { ...base, value: "x".repeat(MAX_MAP_API_OUTPUT_CHARS - baseText.length) };
+  assert.equal(JSON.stringify(exact, null, 2).length, MAX_MAP_API_OUTPUT_CHARS);
+  const accepted = await harness({ result: exact }).tools.get("map_api_call")
+    .execute("r3", { id: "lobbyCampaignsList", args: {} });
+  assert.equal(accepted.details.status, "completed");
+  assert.equal("code" in accepted.details, false);
+
+  const oneOver = { ...base, value: "x".repeat(MAX_MAP_API_OUTPUT_CHARS - baseText.length + 1) };
+  const rejected = await harness({ result: oneOver }).tools.get("map_api_call")
+    .execute("r4", { id: "lobbyCampaignsList", args: {} });
+  assert.equal(rejected.details.code, "OUTPUT_TOO_LARGE");
+  assert.equal(rejected.details.outputChars, MAX_MAP_API_OUTPUT_CHARS + 1);
+});
+
+test("oversized writes preserve their original status and never invite replay", async () => {
+  for (const status of ["completed", "partial", "indeterminate"]) {
+    const marker = `OVERSIZED_WRITE_MARKER_${status}`;
+    const h = harness({
+      result: {
+        status,
+        operationId: "lobbyCampaignCreate",
+        value: { campaign: { id: "c1" }, description: `${marker}:${"x".repeat(MAX_MAP_API_OUTPUT_CHARS)}` },
+      },
+    });
+    const result = await h.tools.get("map_api_call").execute(`w-${status}`, {
+      id: "lobbyCampaignCreate", args: { name: "大结果", ruleset: "2024" },
+    });
+    assert.equal(result.details.code, "OUTPUT_TOO_LARGE");
+    assert.equal(result.details.status, status);
+    assert.equal(result.details.operationId, "lobbyCampaignCreate");
+    assert.equal(result.details.effect, "write");
+    assert.equal(result.details.limit, MAX_MAP_API_OUTPUT_CHARS);
+    assert.equal(result.details.outputWithheld, true);
+    assert.equal(result.details.retry, false);
+    assert.equal("isError" in result, false);
+    assert.match(result.details.message, /already dispatched; do not replay/);
+    assert.ok(result.content[0].text.length < 2_000);
+    assert.ok(JSON.stringify(result.details).length < 2_000);
+    assert.equal("value" in result.details, false);
+    assert.equal(JSON.stringify(result).includes(marker), false);
+    assert.equal(h.calls.filter(call => call.action === "apiCall").length, 1);
+    assert.equal(h.approvals.length, 1);
+  }
+});
+
+test("map_api_search uses the same bounded output defense", async () => {
+  const marker = "OVERSIZED_SEARCH_MARKER";
+  const h = harness({
+    searchResult: { page: "lobby", operations: [{ id: "lobbyPacksList", note: `${marker}:${"x".repeat(MAX_MAP_API_OUTPUT_CHARS)}` }] },
+  });
+  const result = await h.tools.get("map_api_search").execute("s2", { prefix: "lobbyPacks" });
+  assert.equal(result.details.code, "OUTPUT_TOO_LARGE");
+  assert.equal(result.details.status, "rejected");
+  assert.equal(result.details.operationId, "map_api_search");
+  assert.equal(result.details.effect, "read");
+  assert.equal(result.details.outputWithheld, true);
+  assert.equal(result.isError, true);
+  assert.ok(result.content[0].text.length < 2_000);
+  assert.ok(JSON.stringify(result.details).length < 2_000);
+  assert.equal(JSON.stringify(result).includes(marker), false);
+  assert.deepEqual(h.calls.map(call => call.action), ["apiOperationSearch"]);
 });
 
 test("partial receipts are returned once without replay", async () => {

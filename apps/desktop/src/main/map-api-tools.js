@@ -2,9 +2,54 @@ import { Type } from "typebox";
 import { defineTool } from "@earendil-works/pi-coding-agent";
 import { jsonSafe } from "./json-safe.js";
 
-function textResult(data) {
+/**
+ * Hard ceiling for one Map API tool result, measured on the pretty-printed JSON
+ * text the model receives. lobbyPacksList and similar list actions can exceed
+ * 1,000,000 characters; 32,000 leaves room for a useful page without flooding
+ * the context window.
+ */
+export const MAX_MAP_API_OUTPUT_CHARS = 32_000;
+
+function tooLargeResult({ operationId, effect, status, outputChars }) {
+  const write = effect === "write";
+  const retainedStatus = write ? (typeof status === "string" && status ? status : "indeterminate") : "rejected";
+  const message = write
+    ? `The ${retainedStatus} write result exceeded the ${MAX_MAP_API_OUTPUT_CHARS}-character tool output limit, so its payload was withheld. The operation was already dispatched; do not replay it. Verify the actual state with a narrow read (by id, with filters, or with pagination).`
+    : `The read result exceeded the ${MAX_MAP_API_OUTPUT_CHARS}-character tool output limit and was withheld. Narrow the request with a summary/count, field filters, a lower limit plus pagination, or a single record by id. Do not retry the same arguments.`;
+  const details = {
+    status: retainedStatus,
+    code: "OUTPUT_TOO_LARGE",
+    operationId,
+    effect,
+    outputChars,
+    limit: MAX_MAP_API_OUTPUT_CHARS,
+    outputWithheld: true,
+    retry: false,
+    message,
+  };
+  return {
+    content: [{ type: /** @type {const} */ ("text"), text: JSON.stringify(details, null, 2) }],
+    details,
+    ...(write ? {} : { isError: true }),
+  };
+}
+
+/**
+ * @param {unknown} data
+ * @param {{ operationId?: string, effect?: string }} [options]
+ */
+function textResult(data, { operationId, effect = "read" } = {}) {
   const safe = jsonSafe(data);
-  return { content: [{ type: /** @type {const} */ ("text"), text: JSON.stringify(safe, null, 2) }], details: safe };
+  const text = JSON.stringify(safe, null, 2);
+  if (typeof text === "string" && text.length > MAX_MAP_API_OUTPUT_CHARS) {
+    return tooLargeResult({
+      operationId: operationId ?? "unknownOperation",
+      effect,
+      status: safe?.status,
+      outputChars: text.length,
+    });
+  }
+  return { content: [{ type: /** @type {const} */ ("text"), text }], details: safe };
 }
 
 function rejection(code, message, extra = {}) {
@@ -59,6 +104,8 @@ export function createMapApiTools(host) {
       "Search Map-owned runtime operations and API declarations only. Desk tools are discovered from the model tool list and activatedTools, not from this catalog. " +
       "Use query for text, prefix for an exact API/operation prefix, optional kind=action|workflow|job, and limit 1..20 (default 10). " +
       "On play, a prefix also returns matching apiSurface declarations. Search is read-only and never invokes an operation. " +
+      "Output is capped at 32,000 serialized characters; if it exceeds that, the result is withheld and returns code=OUTPUT_TOO_LARGE. " +
+      "Narrow it with a specific query/prefix, a smaller limit, or a narrower kind; do not retry the same parameters. " +
       "Only operations with kind=action may be called with map_api_call; workflow/job results are informational and are not generic-call instructions.",
     parameters: Type.Object({
       query: Type.Optional(Type.String({ maxLength: 200 })),
@@ -71,7 +118,7 @@ export function createMapApiTools(host) {
       try {
         requirePrep(host);
         const result = await callMap(host, "apiOperationSearch", params, signal);
-        return textResult(result);
+        return textResult(result, { operationId: "map_api_search", effect: "read" });
       } catch (error) {
         return errorResult(error);
       }
@@ -85,6 +132,8 @@ export function createMapApiTools(host) {
       "Invoke one Map-owned lightweight synchronous JSON action by registered id and args. Never send JavaScript, REST paths, files, or Desk tool names. " +
       "First use map_api_search to inspect the operation schema and example. Only kind=action is executable here; workflow and job return OPERATION_KIND_UNSUPPORTED without side effects. " +
       "Write actions use the existing approval flow. Partial/indeterminate outcomes must not be replayed; inspect actual state instead. " +
+      "Output is capped at 32,000 serialized characters. Oversized read results return code=OUTPUT_TOO_LARGE with no payload; narrow them with summary/count fields, filters, a lower limit plus pagination, or a single id, and do not retry the same arguments. " +
+      "Oversized write results already ran: their original status is preserved with retry=false and outputWithheld=true, so inspect the resulting state with a narrow read instead of replaying. " +
       "This does not replace dedicated Desk tools for scene/world imports, file uploads, actor advancement, combat, or other complex workflows.",
     parameters: Type.Object({
       id: Type.String({ minLength: 1, maxLength: 128 }),
@@ -122,7 +171,7 @@ export function createMapApiTools(host) {
           if (!approved) return rejection("DECLINED", "The user declined this Map operation; do not retry it.");
         }
         const result = await callMap(host, "apiCall", { id: params.id, args: params.args }, signal);
-        return textResult(result);
+        return textResult(result, { operationId: params.id, effect: operation.effect });
       } catch (error) {
         return errorResult(error);
       }
