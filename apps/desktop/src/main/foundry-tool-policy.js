@@ -54,7 +54,7 @@ const MTCOMPAT_TOOL_NAMES_BY_MODE = Object.freeze({
     "foundry_execute_action", "foundry_conditions_set"]),
   prep: Object.freeze(["foundry_open", "foundry_screenshot", "browser_evaluate", "map_page_eval", "world_status",
     "foundry_play_context", "foundry_conditions_set", "foundry_content_search", "foundry_compendium_browse", "foundry_advancement_plan", "foundry_actor_get", "foundry_actor_create",
-    "foundry_actor_update", "foundry_actor_grant_items", "foundry_actor_advance", "foundry_scene_get", "foundry_scene_apply", "map_scene_import", "foundry_image", "foundry_module_prepare", "request_user_input", "open_document",
+    "foundry_actor_update", "foundry_actor_grant_items", "foundry_actor_advance", "foundry_hud_get", "foundry_hud_apply", "foundry_scene_get", "foundry_scene_apply", "map_scene_import", "foundry_image", "foundry_module_prepare", "request_user_input", "open_document",
     ...LOBBY_TOOL_NAMES,
     ...MAP_API_TOOL_NAMES,
     ...BUILDER_SOURCE_TOOL_NAMES,
@@ -94,9 +94,11 @@ export const DESKTOP_FOUNDRY_ACTIONS = /** @type {const} */ ([
  * client 的白名单与行为逐字不变。宿主侧 GM 门（requireGM 默认 true）与中断语义走 SDK
  * 既有路径。navigateToLobby 与 play 页原生「返回战役大厅」共用实现，仅
  * map_lobby_return 调用；sceneImport 只由 map_scene_import 调用。builderSourcePlan 是
- * play 页的只读规划入口，只由 map_builder_source_attach 调用。
+ * play 页的只读规划入口，只由 map_builder_source_attach 调用。hudRead/hudApply 是
+ * BG3 HUD 布局的 typed 出口（foundry_hud_get / foundry_hud_apply），只进 mtcompat 档：
+ * 页面侧调 ui.BG3HOTBAR.layout，BG3 不在位时返回 CAPABILITY_UNAVAILABLE。
  */
-export const MTCOMPAT_RUNTIME_ACTIONS = /** @type {const} */ ([...DESKTOP_FOUNDRY_ACTIONS, "sceneImport", "pageEval", "navigateToLobby", "apiOperationSearch", "apiCall", "builderSourcePlan"]);
+export const MTCOMPAT_RUNTIME_ACTIONS = /** @type {const} */ ([...DESKTOP_FOUNDRY_ACTIONS, "sceneImport", "pageEval", "navigateToLobby", "apiOperationSearch", "apiCall", "builderSourcePlan", "hudRead", "hudApply"]);
 
 /**
  * Pi built-ins for prep. The coding quartet plus the read-only trio

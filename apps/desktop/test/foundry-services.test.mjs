@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { FoundryServices } from "../src/main/foundry-services.js";
@@ -195,6 +195,64 @@ test("restarted content service returns the original result before resolving exp
   assert.equal(writes,1);
   assert.equal((await restarted.writeActor("actorEdit",{ ...params, changes: { name: "Other" } },noWorld,"call")).code,"TOOL_CALL_CONFLICT");
   assert.equal((await restarted.writeActor("actorEdit",params,noWorld,"different-call")).code,"READ_REF_INVALID");
+});
+
+test("HUD read issues a session readRef and HUD apply keeps readRef/world/requestId semantics", async t => {
+  const directory = mkdtempSync(path.join(os.tmpdir(), "arcane-hud-service-"));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  const calls = [];
+  const readState = { actorUuid: "Actor.a", signature: "rules-1:items", world: { origin: "https://f.test", id: "w" } };
+  const receipt = { status: "completed",
+    steps: [{ step: "hudApply", state: "completed", targets: ["Actor.a"], dryRun: true }],
+    verification: [{ actorUuid: "Actor.a", readState, written: false }], warnings: [] };
+  const service = new FoundryServices({ sessionId: "hud", directory, mode: "prep",
+    withPage: async (_signal, fn) => fn(),
+    call: async (action, args) => {
+      calls.push({ action, args });
+      return action === "hudRead"
+        ? { actorUuid: "Actor.a", items: [], layout: null, effective: { sections: [] }, readState }
+        : receipt;
+    } });
+  const binding = { taskId: "task", metadata: Promise.resolve({ world: { origin: "https://f.test", id: "w" } }) };
+
+  const read = await service.hudRead({ actorUuid: "Actor.a" });
+  assert.ok(read.readRef); assert.equal("readState" in read, false);
+  assert.equal(calls[0].action, "hudRead"); assert.deepEqual(calls[0].args, { actorUuid: "Actor.a" });
+
+  const apply = { actorUuid: "Actor.a", readRef: read.readRef, operations: [{ op: "move", uuid: "Actor.a.Item.i", container: "hotbar", index: 0, slot: "0-0" }], dryRun: true };
+  assert.equal((await service.hudApply({ ...apply, actorUuid: "Actor.other" }, binding, "bad-actor")).code, "READ_REF_INVALID");
+  assert.equal((await service.hudApply({ ...apply, readRef: "missing" }, binding, "bad-ref")).code, "READ_REF_INVALID");
+  assert.equal(calls.length, 1);
+  const noWorld = { taskId: "task", metadata: Promise.resolve(null) };
+  assert.equal((await service.hudApply(apply, noWorld, "no-world")).code, "INPUT_WORLD_UNAVAILABLE");
+  const controller = new AbortController(); controller.abort();
+  assert.equal((await service.hudApply(apply, binding, "aborted", controller.signal)).code, "ABORTED");
+  assert.equal(calls.length, 1);
+
+  const result = await service.hudApply(apply, binding, "hud-call");
+  assert.equal(result.status, "completed"); assert.equal(result.verification[0].written, false);
+  assert.equal(calls[1].action, "hudApply");
+  assert.equal(calls[1].args.requestId, result.operationRef);
+  assert.deepEqual(calls[1].args.readState, readState);
+  assert.deepEqual(calls[1].args.world, { origin: "https://f.test", id: "w" });
+  assert.deepEqual(calls[1].args.operations, apply.operations);
+  assert.equal(calls[1].args.dryRun, true);
+  assert.equal("readRef" in calls[1].args, false);
+  // Dry runs are still journaled (audit is not waived).
+  const journal = readFileSync(path.join(directory, "hud.jsonl"), "utf8");
+  assert.match(journal, /"action":"hudApply"/);
+  assert.match(journal, /"dryRun":true/);
+  // Identical model input replays the stored receipt; a changed operation conflicts.
+  assert.deepEqual(await service.hudApply(apply, binding, "hud-call"), result);
+  assert.equal(calls.length, 2);
+  assert.equal((await service.hudApply({ ...apply, operations: [{ op: "reset" }] }, binding, "hud-call")).code, "TOOL_CALL_CONFLICT");
+  const reset = await service.hudApply({ ...apply, operations: [{ op: "reset" }], dryRun: false }, binding, "hud-reset");
+  assert.equal(reset.status, "completed");
+  assert.equal(calls[2].args.requestId, reset.operationRef);
+
+  const combat = new FoundryServices({ sessionId: "hud-combat", directory, mode: "combat", withPage: async () => { throw Error("must not lease"); }, call: async () => { throw Error("must not call"); } });
+  assert.equal((await combat.hudApply(apply, binding, "combat")).code, "MODE_FORBIDDEN");
+  await assert.rejects(combat.hudRead({ actorUuid: "Actor.a" }), /MODE_FORBIDDEN/);
 });
 
 test("scene import dispatches page-native JSON once, binds update readRef and replays identical calls", async t => {

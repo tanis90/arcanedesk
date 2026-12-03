@@ -15,7 +15,7 @@ import {
   textLengthBucket,
 } from "../src/main/telemetry/telemetry-events.js";
 import { findForbiddenKey } from "../src/main/telemetry/telemetry-privacy.js";
-import { classifyTask, sideEffectClass, toolFamily } from "../src/main/telemetry/task-taxonomy.js";
+import { actionFamily, classifyTask, sideEffectClass, toolFamily } from "../src/main/telemetry/task-taxonomy.js";
 
 const ENVELOPE = {
   bootId: "boot_00112233",
@@ -54,6 +54,15 @@ test("custom content publication is a world write in the task taxonomy", () => {
   assert.equal(family, "prep.content_publish");
   assert.equal(sideEffectClass("map_builder_source_attach"), "world_write");
   assert.equal(classifyTask({ shape: [{ family, count: 1 }] }), "prep.publish_content");
+});
+
+test("BG3 HUD tools reuse existing read/write families", () => {
+  assert.equal(toolFamily("foundry_hud_get"), "world.inspect");
+  assert.equal(sideEffectClass("foundry_hud_get"), "read");
+  assert.equal(actionFamily("hudRead"), "world_info");
+  assert.equal(toolFamily("foundry_hud_apply"), "combat.execute");
+  assert.equal(sideEffectClass("foundry_hud_apply"), "world_write");
+  assert.equal(actionFamily("hudApply"), "execute_turn");
 });
 
 test("duration and elapsed buckets are ordered ranges", () => {

@@ -87,3 +87,110 @@ test("tool results survive circular service payloads (dnd5e back-references)", a
   assert.equal(result.details.actor.system.attributes.hd, "[Circular]");
   assert.equal(JSON.parse(result.content[0].text).actor.name, "Cleric");
 });
+
+test("HUD schemas are strict, bounded, and reset is a single-operation form", async () => {
+  const tools = new Map(createFoundryTools({}).map(tool => [tool.name, tool]));
+  const valid = (name, params) => Value.Check(tools.get(name).parameters, params);
+  const item = "Actor.a.Item.i";
+  const apply = operations => ({ actorUuid: "Actor.a", readRef: "read", operations });
+
+  assert.equal(valid("foundry_hud_get", { actorUuid: "Actor.a" }), true);
+  assert.equal(valid("foundry_hud_get", { actorUuid: "Actor.a", include: ["items"] }), false);
+  assert.equal(valid("foundry_hud_get", {}), false);
+
+  assert.equal(valid("foundry_hud_apply", apply([{ op: "move", uuid: item, container: "hotbar", index: 0, slot: "0-0" }])), true);
+  assert.equal(valid("foundry_hud_apply", apply([{ op: "move", uuid: item, container: "weapon", index: 1, slot: "1-2" }])), true);
+  assert.equal(valid("foundry_hud_apply", apply([{ op: "move", uuid: item, container: "hotbar", index: 99, slot: "99-99" }])), true);
+  assert.equal(valid("foundry_hud_apply", apply([{ op: "hide", uuid: item }, { op: "unhide", uuid: item }])), true);
+  assert.equal(valid("foundry_hud_apply", apply([{ op: "activeSet", index: 1 }])), true);
+  assert.equal(valid("foundry_hud_apply", apply([{ op: "reset" }])), true);
+  assert.equal(valid("foundry_hud_apply", { ...apply([{ op: "reset" }]), dryRun: true }), true);
+  assert.equal(valid("foundry_hud_apply", { ...apply([{ op: "reset" }]), dryRun: "yes" }), false);
+  assert.equal(valid("foundry_hud_apply", apply(Array.from({ length: 100 }, () => ({ op: "activeSet", index: 0 })))), true);
+  assert.equal(valid("foundry_hud_apply", apply(Array.from({ length: 101 }, () => ({ op: "activeSet", index: 0 })))), false);
+  // reset must stand alone
+  assert.equal(valid("foundry_hud_apply", apply([{ op: "reset" }, { op: "hide", uuid: item }])), false);
+  assert.equal(valid("foundry_hud_apply", apply([{ op: "reset" }, { op: "reset" }])), false);
+  // no add / extraRefs / arbitrary JS
+  assert.equal(valid("foundry_hud_apply", apply([{ op: "add", uuid: item }])), false);
+  assert.equal(valid("foundry_hud_apply", apply([{ op: "move", uuid: item, container: "hotbar", index: 0, slot: "0-0", extraRefs: [item] }])), false);
+  assert.equal(valid("foundry_hud_apply", apply([{ op: "hide", uuid: item, code: "actor.update({})" }])), false);
+  assert.equal(valid("foundry_hud_apply", apply([{ op: "hide", uuid: item, js: "return 1" }])), false);
+  // bounded container/index/slot/uuid
+  assert.equal(valid("foundry_hud_apply", apply([{ op: "move", uuid: item, container: "bag", index: 0, slot: "0-0" }])), false);
+  assert.equal(valid("foundry_hud_apply", apply([{ op: "move", uuid: item, container: "hotbar", index: -1, slot: "0-0" }])), false);
+  assert.equal(valid("foundry_hud_apply", apply([{ op: "move", uuid: item, container: "hotbar", index: 100, slot: "0-0" }])), false);
+  assert.equal(valid("foundry_hud_apply", apply([{ op: "move", uuid: item, container: "hotbar", index: 0, slot: "row-col" }])), false);
+  assert.equal(valid("foundry_hud_apply", apply([{ op: "move", uuid: item, container: "hotbar", index: 0, slot: "100-0" }])), false);
+  assert.equal(valid("foundry_hud_apply", apply([{ op: "move", uuid: "not-a-uuid", container: "hotbar", index: 0, slot: "0-0" }])), false);
+  assert.equal(valid("foundry_hud_apply", { ...apply([{ op: "activeSet", index: 1 }]), world: {} }), false);
+
+  // The provider object schema keeps exact branch validation before dispatch.
+  for (const operations of [
+    [{ op: "reset" }, { op: "hide", uuid: item }],
+    [{ op: "add", uuid: item }],
+    [{ op: "move", uuid: item, container: "hotbar", index: 0, slot: "0-0", extraRefs: [item] }],
+  ]) {
+    const tool = tools.get("foundry_hud_apply");
+    assert.equal(tool.parameters.type, "object"); assert.equal(tool.parameters.anyOf, undefined);
+    assert.equal((await tool.execute("invalid", apply(operations))).details.code, "INPUT_INVALID");
+  }
+});
+
+test("HUD apply always asks for approval, forwards dryRun, and denial never reaches services", async () => {
+  let approve, summary, calls = 0, received;
+  const host = {
+    taskCoordinator: () => ({ currentInputBinding: () => ({ taskId: "task" }) }),
+    maybeRequestApproval: args => { summary = args.summary; return new Promise(resolve => { approve = resolve; }); },
+    foundryServices: () => ({ hudApply: async (params, binding, toolCallId) => {
+      calls += 1; received = { params, binding, toolCallId };
+      return { status: "completed", steps: [{ step: "hudApply", state: "completed", dryRun: params.dryRun }],
+        verification: [{ actorUuid: params.actorUuid, written: !params.dryRun }], warnings: [] };
+    } }),
+  };
+  const tool = createFoundryTools(host).find(value => value.name === "foundry_hud_apply");
+  const params = { actorUuid: "Actor.a", readRef: "read", operations: [{ op: "reset" }], dryRun: true };
+
+  const pending = tool.execute("hud-call", params);
+  assert.match(summary, /^Dry-run HUD layout: reset$/);
+  approve(true);
+  const result = await pending;
+  assert.equal(calls, 1);
+  assert.deepEqual(received.params, params);
+  assert.equal(received.binding.taskId, "task");
+  assert.equal(received.toolCallId, "hud-call");
+  assert.equal(result.details.status, "completed");
+  assert.equal(result.details.verification[0].written, false);
+
+  const declined = tool.execute("hud-declined", { ...params, dryRun: false });
+  approve(false);
+  assert.equal((await declined).details.code, "DECLINED");
+  assert.equal(calls, 1, "declined HUD writes never reach the service");
+});
+
+test("HUD read passes actorUuid through and surfaces capability error receipts unchanged", async () => {
+  let received;
+  const host = { foundryServices: () => ({ hudRead: async (params) => {
+    received = params;
+    return { status: "rejected", code: "CAPABILITY_UNAVAILABLE", message: "BG3 HUD layout API is not installed" };
+  } }) };
+  const tool = createFoundryTools(host).find(value => value.name === "foundry_hud_get");
+  const result = await tool.execute("hud-read", { actorUuid: "Actor.a" });
+  assert.deepEqual(received, { actorUuid: "Actor.a" });
+  assert.equal(result.details.status, "rejected");
+  assert.equal(result.details.code, "CAPABILITY_UNAVAILABLE");
+  assert.equal(JSON.parse(result.content[0].text).message, "BG3 HUD layout API is not installed");
+});
+
+test("HUD tool descriptions keep layout-only semantics and the grant/eval boundaries explicit", () => {
+  const tools = new Map(createFoundryTools({}).map(tool => [tool.name, tool]));
+  const get = tools.get("foundry_hud_get").description;
+  const apply = tools.get("foundry_hud_apply").description;
+  assert.match(get, /read-only/i);
+  assert.match(get, /foundry_actor_grant_items/);
+  assert.match(apply, /foundry_actor_grant_items/);
+  assert.match(apply, /reset must be the only operation/);
+  assert.match(apply, /map_page_eval/);
+  assert.match(apply, /hudLayout/);
+  assert.match(apply, /dryRun/);
+});

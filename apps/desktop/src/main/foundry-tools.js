@@ -71,6 +71,26 @@ const actorChanges = exact({ name: Type.Optional(ref()), folderId: Type.Optional
     max: Type.Optional(Type.Number({ minimum: 0 })), temp: Type.Optional(Type.Number({ minimum: 0 })) })),
     ac: Type.Optional(exact({ flat: Type.Number() })), abilities: Type.Optional(abilityScores) })) });
 
+// BG3 HUD layout vocabulary: only explicit layout preferences. Inventories/equipment
+// live on Actor.items; the HUD never adds, removes or equips. Values stay JSON-only,
+// bounded, and reset is a single-operation form (enforced by the exact union below).
+const hudUuid = Type.String({ minLength: 1, maxLength: 256, pattern: "^[^\\s]+\\.[^\\s]+$" });
+const hudSlot = Type.String({ minLength: 3, maxLength: 5, pattern: "^\\d{1,2}-\\d{1,2}$" });
+const hudIndex = Type.Integer({ minimum: 0, maximum: 99 });
+const hudOperation = Type.Union([
+  exact({ op: Type.Literal("move"), uuid: hudUuid, container: Type.Union([Type.Literal("hotbar"), Type.Literal("weapon")]), index: hudIndex, slot: hudSlot }),
+  exact({ op: Type.Literal("hide"), uuid: hudUuid }),
+  exact({ op: Type.Literal("unhide"), uuid: hudUuid }),
+  exact({ op: Type.Literal("activeSet"), index: hudIndex }),
+]);
+const hudOperations = Type.Array(hudOperation, { minItems: 1, maxItems: 100 });
+const hudResetOperations = Type.Array(exact({ op: Type.Literal("reset") }), { minItems: 1, maxItems: 1 });
+const hudSummary = params => {
+  const counts = new Map();
+  for (const operation of params.operations) counts.set(operation.op, (counts.get(operation.op) ?? 0) + 1);
+  return `${params.dryRun ? "Dry-run" : "Apply"} HUD layout: ${[...counts].map(([op, count]) => count === 1 ? op : `${count}×${op}`).join(", ")}`;
+};
+
 /** Definitions are mode-independent; activation belongs to the host's explicit allowlist. */
 export function createFoundryTools(host) {
   const actorWrite = (name, action, parameters, description) => defineTool({
@@ -158,6 +178,27 @@ export function createFoundryTools(host) {
       "Update bounded Actor name, existing folder, prototype Token fields, HP, flat AC or base ability scores (integers 1..20). Ability writes are SET semantics: after advancement they must already include racial/ASI additions, so new characters should receive base scores via foundry_actor_create instead. Requires a current readRef for touched fields; unrelated changes do not block. Use foundry_image for portraits, local uploads and Token image synchronization. Prep-only."),
     actorWrite("foundry_actor_grant_items", "actorGrantItems", exact({ actorUuid: ref(), readRef: ref(), items: Type.Array(grant, { minItems: 1, maxItems: 50 }) }),
       "Grant exact compendium Items to an Actor after reading its items projection. Use either {uuid} or {packId,entryId} per item, never both; after browse names/uuids resolution pass {items:[{uuid,quantity:1}]}. Existing sources are skipped, never stacked or replaced. Reports created and skipped identities. expectedName/expectedType are exact-match drift guards: copy the name verbatim from browse output or omit them entirely — a synthesized or translated name rejects the whole batch before any write. Prep-only."),
+    defineTool({
+      name: "foundry_hud_get", label: "Read BG3 HUD Layout",
+      description: "Read the BG3 HUD projection for an exact Actor (mtcompat prep only): eligible items, the stored hudLayout (or null), the effective slots derived for display, and a session readRef. Read-only. Use it before foundry_hud_apply; a missing or stale readRef blocks the write. The HUD only changes layout — it never adds, removes or equips content. Adding an action is a separate Actor.items change: grant the Item first with foundry_actor_grant_items.",
+      parameters: exact({ actorUuid: ref() }),
+      execute: async (_id, params, signal) => textResult(await host.foundryServices().hudRead(params, signal)),
+    }),
+    defineTool({
+      name: "foundry_hud_apply", label: "Apply BG3 HUD Layout",
+      description: "Apply BG3 HUD layout preferences to an exact Actor (mtcompat prep only): move (container hotbar|weapon with index and slot), hide, unhide, activeSet, or reset alone. Requires a current readRef from foundry_hud_get; that readRef and its actorUuid must match this Actor. Only Actor.flags[\"bg3-inspired-hotbar\"].hudLayout changes — items, equipment, containersConfig and selectedPassives are untouched. Adding an action is not a layout operation: call foundry_actor_grant_items first, then place the granted Item here. reset must be the only operation. dryRun validates and returns before/after, diff and the current readState without writing, but still goes through DM approval and the operation journal. Never write Actor flags or hudLayout through map_page_eval or browser_evaluate. Partial/indeterminate receipts must not be replayed. Prep-only.",
+      parameters: Type.Union([
+        exact({ actorUuid: ref(), readRef: ref(), operations: hudOperations, dryRun: Type.Optional(Type.Boolean()) }),
+        exact({ actorUuid: ref(), readRef: ref(), operations: hudResetOperations, dryRun: Type.Optional(Type.Boolean()) }),
+      ]),
+      executionMode: "sequential",
+      execute: async (id, params, signal) => {
+        const binding = host.taskCoordinator().currentInputBinding();
+        const approved = await host.maybeRequestApproval({ tool: "foundry_hud_apply", summary: hudSummary(params), args: params });
+        if (!approved) return textResult({ status: "rejected", code: "DECLINED", message: "DM declined; do not retry." });
+        return textResult(await host.foundryServices().hudApply(params, binding, id, signal));
+      },
+    }),
     actorWrite("foundry_actor_advance", "actorAdvance", exact({ actorUuid: ref(), readRef: ref(), classUuid: ref(), subclassUuid: Type.Optional(ref()), raceUuid: Type.Optional(ref()), targetLevel: Type.Integer({ minimum: 1, maximum: 20 }), choices: Type.Optional(exact({ bySlot: Type.Optional(Type.Record(ref(), Type.Union([Type.Array(ref(), { maxItems: 20, uniqueItems: true }), exact({ abilityScore: Type.Optional(Type.Record(ref(), Type.Integer({ minimum: 1, maximum: 2 }))), feat: Type.Optional(ref()) })]))), hp: Type.Optional(Type.Union([Type.Literal("max"), Type.Literal("avg")])) })), additionalItems: Type.Optional(Type.Array(grant, { maxItems: 50 })), fullSpellList: Type.Optional(Type.Boolean()) }),
       "Advance an existing dnd5e Character or NPC through the native AdvancementManager. Supply source UUIDs and fill choices.bySlot slot by slot: copy each key verbatim from advancement_plan choiceRequirements[].key (the plan's choicesTemplate carries one fill-in skeleton per key). Trait/pool slots take an array of native trait keys (skills:arc, languages:standard:elvish) or candidate-pool UUIDs exactly count entries long; ASI slots take { abilityScore: { str: 2 } } floating picks and race fixed bonuses merge in automatically; asi-or-feat slots take either { abilityScore } or { feat: \"<uuid>\" }, never both; subclass-uuid requirements stay the top-level subclassUuid argument. Keys the plan never listed reject before any write with CHOICE_SLOT_UNKNOWN naming the valid slots. HP, class features, resources and derived values are calculated by dnd5e. Expertise slots (marked mode 'expertise' in the plan): every pick must already be proficient — on the sheet or chosen in an earlier slot of this same call — and invalid picks reject the whole advance before any write; a post-write safety net reports EXPERTISE_NOT_LANDED if dnd5e still drops one. Mirror rule for default-mode trait slots: never re-pick a skills:/tool: trait already on the sheet or chosen in an earlier slot of this call — dnd5e writes proficiency value 1 unconditionally and would stomp a landed expertise back down, so redundant picks reject the whole advance before any write naming the offenders. Every other trait grant is audited after the native apply: a pick whose field does not exist on this actor type (dnd5e 5.3 NPCData has no traits.armorProf/weaponProf, so a class-extended monster silently loses class armor/weapon proficiencies natively) is reported as a TRAIT_GRANT_NOT_LANDED warning — disclose it in the deliverable rather than hand-patching. Requires a current readRef from foundry_actor_get with include:['items']. Missing or invalid choices are rejected before any world write; additionalItems are validated the same way — expectedName must be copied verbatim from browse output or omitted. When the plan's spellBudget carries fullList (prepared-list casters such as cleric, druid, paladin or artificer), pass fullSpellList true once to grant the whole annotated class spell list up to the highest slot level after advancement; other classes reject with INPUT_INVALID before any write. Fresh actors (level 0 before advancement) automatically end at full spell slots and, for characters, full HP — reported as slotFill/hpFill in the receipt; advances of experienced actors never touch current HP or slots. For NPC extensions HP uses the monster size die per native dnd5e rules, never the class die, and hpFill never fires. The receipt's verification block reports the actor end state — abilities before/after with racial and ASI decomposition, subclass, race, movement, languages, trait proficiencies (including expertise-level skills and tools), proficiency bonus, spellcasting (with per-level spell counts), AC, hit dice, initiative, class scale values, item resources, advancement-granted item identities with identifier and activity counts and preserved pre-existing item count; NPC extensions additionally report preservation.changed — a before/after diff of monster-innate families (damage resistances/immunities/vulnerabilities, condition immunities, senses, size, languages, creature type, movement), empty means the original sheet survived untouched — reconcile against it directly without follow-up reads. Prep-only."),
     defineTool({

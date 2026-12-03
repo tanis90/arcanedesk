@@ -166,6 +166,23 @@ test("navigateToLobby is mtcompat-only and keeps SDK NAVIGATED/interruption sema
   assert.equal(maxActive, 1);
 });
 
+test("hudRead/hudApply are mtcompat-only runtime actions sharing the typed queue and GM gate", async () => {
+  const runtime = createRuntime({ allowedActions: MTCOMPAT_RUNTIME_ACTIONS });
+  for (const action of ["hudRead", "hudApply"]) {
+    assert.deepEqual(
+      await runtime.call(action, { actorUuid: "Actor.a" }, { executionTimeoutMs: 321 }),
+      { action, args: { actorUuid: "Actor.a" }, options: { requireGM: true, timeoutMs: 321 } },
+    );
+    // foundry 档白名单逐字不变：HUD actions 在 SDK 客户端就被拒，进不了页面。
+    await rejectsWithCode(
+      createRuntime({ allowedActions: DESKTOP_FOUNDRY_ACTIONS }).call(action, { actorUuid: "Actor.a" }),
+      "FOUNDRY_SDK_ACTION_UNSUPPORTED",
+    );
+  }
+  assert.equal(DESKTOP_FOUNDRY_ACTIONS.includes("hudRead"), false);
+  assert.equal(DESKTOP_FOUNDRY_ACTIONS.includes("hudApply"), false);
+});
+
 test("arguments remain JSON data and U+2028/U+2029 cannot inject JavaScript", async () => {
   let capturedExpression = "";
   let evaluations = 0;
@@ -863,7 +880,7 @@ test("createMtcompatRuntimeClient pins the mtcompat profile and its extended act
   });
   const runtimeSource = `(async function (action) { return { action, runtime: { name: "mt-agent-runtime", protocolVersion: 3 } }; })`;
   const client = createMtcompatRuntimeClient({ runtimeSource, getWebContents: () => contentsWith(pageState) });
-  for (const action of ["sceneImport", "pageEval", "navigateToLobby"]) {
+  for (const action of ["sceneImport", "pageEval", "navigateToLobby", "hudRead", "hudApply"]) {
     assert.equal(DESKTOP_FOUNDRY_ACTIONS.includes(action), false, `${action} stays out of the foundry allowlist`);
     const value = await client.call(action, {}, { readyTimeoutMs: 25, executionTimeoutMs: 1_000 });
     assert.equal(value.action, action);
