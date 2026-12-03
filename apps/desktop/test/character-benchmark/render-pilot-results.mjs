@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-const input=process.argv[2]||'apps/desktop/docs/prep-character-pilot-regrade-v3.json';
+const input=process.argv[2];if(!input)throw Error('<regrade JSON> is required; production result data stays outside the public tree');
 const r=JSON.parse(fs.readFileSync(input));
 if(r.phase!=='completed'||r.trials.length!==24)throw Error('Expected a completed 24-trial pilot');
 const distinct=new Set(r.trials.map(t=>[t.model,t.case,t.arm].join('/')));
@@ -9,7 +9,7 @@ const rows=r.trials;
 const models=[...new Set(rows.map(t=>t.model))];
 let md='# 六题职业成长 benchmark 首轮结果\n\n';
 md+='24 次既定试跑已终止并只读审计：6题 × 2模型 × 2臂，每组合一次。下表为统一 v3 验收器对原快照的重判，没有重跑模型、没有替模型修卡。\n\n';
-md+='通过仅指已编码配置检查及按时完成；不认证完整起始装备、语言和实战自动化。详见[使用手册](prep-character-benchmark-manual.md)、[验收修订记录](prep-character-benchmark-audit.md)与[逐项JSON](prep-character-pilot-regrade-v3.json)。\n\n';
+md+='通过仅指已编码配置检查及按时完成；不认证完整起始装备、语言和实战自动化。详见[使用手册](prep-character-benchmark-manual.md)、[验收修订记录](prep-character-benchmark-audit.md)与逐项 JSON（私有 QA）。\n\n';
 md+='供应商错误 '+rows.filter(t=>t.providerFailure).length+' 次，超时 '+rows.filter(t=>t.timedOut).length+' 次，均保留为原始尝试，没有重放到成功。供应商错误不能归因于模型车卡能力。\n\n';
 md+='## 逐题结果\n\n每格为“秒 / 调用数 / 自动通过”。Qwen、DeepSeek 均 thinking high。A1 四次上限180秒，其余300秒，体验目标120秒。超时耗时是截断值，不是完成耗时。\n\n';
 md+='| 题目 | Qwen JS | Qwen 查询工具 | DeepSeek JS | DeepSeek 查询工具 |\n| --- | --- | --- | --- | --- |\n';

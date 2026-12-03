@@ -50,6 +50,7 @@ const result={
   policySha256:hash('./policy.cjs'),trials:rows
 };
 const out=process.argv.find(x=>x.startsWith('--out='))?.slice(6);
-const target=out?path.resolve(out):new URL('../../docs/prep-character-pilot-regrade-v3.json',import.meta.url);
+if(!out)throw Error('--out=<JSON> is required; production regrade output stays outside the public tree');
+const target=path.resolve(out);
 fs.writeFileSync(target,JSON.stringify(result,null,2));
 console.log(rows.map(r=>r.model+' '+r.case+' '+r.arm+': revised='+r.revisedPass+'; '+r.revisedFailures.join(',')).join('\n'));

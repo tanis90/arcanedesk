@@ -1,6 +1,6 @@
 > 当前新批次：输入 character-v7-reviewed-growth，查询 v6，默认验收 v4，300秒、thinking high。下面旧v3参考卡命令用于历史控制；新模型通过model-adapter自动使用v4。v2/v3验收文件保留原样，不能把旧结果冒充新批次。
 >
-> 新增必跑检查：`node apps/desktop/test/character-benchmark/verify-v4.test.mjs`。v4只新增经审核的塑能学者子职描述等价表示，须同时有准确来源、标题和规则内容；伪造来源、删规则、错误职业不能通过。
+> v4 回归（塑能学者子职描述等价表示）及依赖真实合集快照的测试已移至私有 QA；公开树只保留不依赖生产数据的单元测试。
 >
 > 本机新批次配置：`$env:TEMP\character-reviewed-v7-config.json`（无密钥）。启动：`node apps/desktop/test/character-benchmark/run-suite.mjs --config="$env:TEMP\character-reviewed-v7-config.json"`。加`--dry-run`只列计划，不调用模型。现配置为六题×两模型×两臂，共24次，Qwen基线/DeepSeek对照。运行中修改已冻结输入会暂停；不得覆盖已有manifest或自动重跑失败试次。
 
@@ -29,10 +29,10 @@ node apps/desktop/test/setup-prep-benchmark.mjs --target=local-cos
 
 ~~~powershell
 node apps/desktop/test/character-benchmark/policy.test.mjs
-node apps/desktop/test/character-benchmark/verify-v3.test.mjs
+node apps/desktop/test/character-benchmark/matrix-model-adapter.test.mjs
 ~~~
 
-第二条使用仓库内真实脱敏快照，离线验证 auto pack/NPC 表示、真实技能错误，以及伪造来源、越级、资源耗尽、法术列表和攻击活动等反例。
+真实合集快照相关的 verify-v3 回归已移至私有 QA；公开树不再包含依赖生产文档 UUID 的测试夹具。
 
 需要新建参考卡时：
 
@@ -48,11 +48,7 @@ node apps/desktop/test/character-benchmark/run-review.mjs --run=character-review
 
 创建后运行以下回归（默认读取上述 v3 目录）：
 
-~~~powershell
-node apps/desktop/test/character-benchmark/verify-review.test.mjs
-node apps/desktop/test/character-benchmark/verify-v3-preservation.test.mjs
-node apps/desktop/test/character-benchmark/adapter.test.mjs
-~~~
+涉及真实合集快照的 verify-review、verify-v3-preservation 与 adapter 回归已移至私有 QA；公开树只保留不依赖生产数据的测试。
 
 可用 --out 指定归档位置、--cases=A1 指定尚未创建的题、--port 指定 CDP。写入失败时先查世界中的 benchReview runId/caseId 和日志；没有回执不代表没有创建，禁止直接重放。旧 v1/v2 卡和回执保留，不能覆盖成新版本结果。
 

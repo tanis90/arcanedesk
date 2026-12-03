@@ -39,7 +39,7 @@
 
 ## 运行方式
 
-先按 `fvtt-qa-farm` skill 启动并核验 QA-A，再用 `review-prep-play-qa.mjs` 生成当前 fixture 报告。
+先按 `fvtt-qa-farm` skill 启动并核验 QA-A；`review-prep-play-qa.mjs` 已移至私有 QA，公开树不再包含依赖真实合集的 runner。
 由 Electron main 运行 `test/fixtures/prep-play-model-benchmark.cjs`，传入现有 `--qa-root`、
 新的 `--qa-report`、基线目录 `--baseline`，以及 `--prep-benchmark=true --samples=10`。
 宿主实现实际仅使用 candidate；baseline 参数是共享 harness 的启动约束，不参与这轮对比。

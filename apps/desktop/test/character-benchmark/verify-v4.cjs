@@ -1,6 +1,6 @@
 // v3 remains frozen for historical reports. v4 adds one audited representation.
 const prior=require('./verify-v3.cjs');
-const SOURCE='Compendium.arcane-dnd5e-2014-automation.subclasses.Item.wQtUjvfS0MXMFp05';
+const SOURCE='Compendium.example-content.subclasses.Item.0000000000000001';
 const plain=s=>String(s||'').replace(/<[^>]*>/g,' ').replace(/\s+/g,'');
 function verify(plan,actual,receipt){
  const result=prior.verify(plan,actual,receipt);

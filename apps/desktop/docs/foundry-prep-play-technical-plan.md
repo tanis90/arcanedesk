@@ -565,7 +565,7 @@ DM 需要状态标记时使用 conditions_set。
 以下为交给 auto pack 重构工作的需求与改造草案，追踪于 [AUTO-001](./todo.md#auto-001-召唤解除同先攻与战斗依赖)。
 具体函数位置和接口以重构后的实际实现重新核对，本轮不修改该包。
 
-公开模块 `packages/auto2014-runtime/src/automation.js`：
+独立 runtime 仓中的 `auto2014-runtime/src/automation.js`（不在本仓公开树）：
 
 - prepareNativeSummonUse 保留 GM、实际 source Token、场景、profile、请求身份、
   数量和权限检查，移除 source Combatant/有限 initiative 的必需条件。
@@ -1343,7 +1343,7 @@ NPC 的实际就绪语义、武器有效熟练及非目标内容完整保护仍�
 
 实现：Item 合集索引增加 system.identifier，名称或规范化 identifier 命中（大小写、空格、连字符/下划线）；Actor/Scene 仍按名称，类型过滤、页数、结果字段保持不变。工具说明补充这一匹配语义，不新增参数或工具。基线独立 worktree 固定 2d94e8c；两臂统一加载同一份实验示例指南、16 工具与原生路由，使用 revision --native-npc，只比较工具版本。法师两对交错，120 秒，超时不重放，不改线。
 
-[功能探针与模型记录](prep-search-identifier-results.json)：COS 旧版英文 Fireball 只命中延迟爆裂火球，新版增加真正的火球术；中文匹配仍在，空格英文查询通过。探针前 identifier 已在索引里，首条新版 1.3ms、重复 0.3ms 是预热数据，不能当冷索引成本。96 项 SDK 与 43 项 Desktop 相关测试通过；尚无模型收益结论。auto pack 未改。
+功能探针与模型记录（完整数据已移至私有 QA）：COS 旧版英文 Fireball 只命中延迟爆裂火球，新版增加真正的火球术；中文匹配仍在，空格英文查询通过。探针前 identifier 已在索引里，首条新版 1.3ms、重复 0.3ms 是预热数据，不能当冷索引成本。96 项 SDK 与 43 项 Desktop 相关测试通过；尚无模型收益结论。auto pack 未改。
 
 两对已结算：旧工具 120.01 秒／15 调用和 120.01 秒／21 调用，均超时；新工具 92.23 秒／12 调用通过，120.02 秒／17 调用超时。新 1/2、旧 0/2，不宣称稳定提速。新稿首次仅 3 次搜索，但仍有 JS 语法修复与索引读取；次次是 15 个不同查询，未见目标 Actor 创建，说明合并查询仍不稳定。
 
@@ -1355,7 +1355,7 @@ NPC 的实际就绪语义、武器有效熟练及非目标内容完整保护仍�
 
 同一个 content_search 的 query 接受原有字符串或最多 16 个非空、互异字符串。共用 scope/documentType/type/pack 过滤，每个 pack 索引每调用只读一次；结果按 UUID 去重、维持全局 limit 与 cursor，批量结果附 matchedQueries 与跨全部页计算的 missingQueries，单查询形态不变。没有新增顶层工具。
 
-[批量实验记录](prep-search-batch-results.json)：COS 四词查询实际命中火球术、魔法飞弹、法师之手，缺失名称单独报告；97 项 SDK 与 43 项 Desktop 相关测试通过，包括单查询兼容、跨页缺失判断与无效批次拒绝。模型验证预注册为法师两对交错，固定同一示例指南、16 工具、Qwen 与 120 秒，旧代码 ddf1132 独立 worktree。只改变搜索合同/实现及对应说明；不把语法修复或指南变化混入。超时不重放。auto pack 未改。
+批量实验记录（完整数据已移至私有 QA）：COS 四词查询实际命中火球术、魔法飞弹、法师之手，缺失名称单独报告；97 项 SDK 与 43 项 Desktop 相关测试通过，包括单查询兼容、跨页缺失判断与无效批次拒绝。模型验证预注册为法师两对交错，固定同一示例指南、16 工具、Qwen 与 120 秒，旧代码 ddf1132 独立 worktree。只改变搜索合同/实现及对应说明；不把语法修复或指南变化混入。超时不重放。auto pack 未改。
 
 后续未见迁移题已冻结：2014 三级精灵牧师 NPC、感知16、祝福术、装备轻锤。指南/工具冻结后才确定题目；本地资源只读预检确认两项来源存在，未向模型传来源 ID 或答案。验收检查身份、WIS、caster/slots、HP、实际祝福术来源活动/效果保留与准备、轻锤装备；不要求玩家职业进阶、施法实演或休息接口。当前批量法师对照不变，迁移模型运行尚未开始。
 
@@ -1403,7 +1403,7 @@ NPC 的实际就绪语义、武器有效熟练及非目标内容完整保护仍�
 
 运行中发现验收器边界：effects 比较只排除 _id，误把原生导入时更新的 _stats 版本/时间元数据当成机制改变。首条 skill 样本还存在真正的 2024 版 Bless 来源及额外 Spell Changes 效果；第二条是 2014 来源，效果差异仅 _stats。本地实际 Activity 的 duration.concentration 与 requiresConcentration 均为 true，原始 toObject 的 false 是继承前存储值，不是缺专注。最终须保留原始评分，额外列出排除无关导入元数据并检查规则版本后的独立复核，不把评测修正算作模型改善。当前块不重跑、不换验收器。
 
-六次均已结算，见[牧师迁移结果](prep-priest-transfer-results.json)。产品三次为 92.71／103.86／68.53 秒、23／26／15 调用；指南三次为 75.58／47.38／88.70 秒、11／8／15 调用。原始验收两边均 0/3；保留原始报告后独立只读复核，产品 0/3、指南 1/3（47.38 秒）。所有请求 thinking=false，未发生超时。产品三次施法等级/法术位均失败，指南前两次这两项通过；完整任务还存在错版资源、额外效果、重复对象或残留资源问题，不能据此推广。
+六次均已结算，见牧师迁移结果（完整数据已移至私有 QA）。产品三次为 92.71／103.86／68.53 秒、23／26／15 调用；指南三次为 75.58／47.38／88.70 秒、11／8／15 调用。原始验收两边均 0/3；保留原始报告后独立只读复核，产品 0/3、指南 1/3（47.38 秒）。所有请求 thinking=false，未发生超时。产品三次施法等级/法术位均失败，指南前两次这两项通过；完整任务还存在错版资源、额外效果、重复对象或残留资源问题，不能据此推广。
 
 验收器后续版本改为 prep-npc-priest-transfer-draft2：机制比较忽略 _id 与 _stats，增加明确 2014 法术来源检查；5 项测试覆盖元数据更新可接受、效果数值变化不可接受、错版不可接受。修正后结果单独标为 posthoc，不回写原始 success，也不补跑本题刷分。牧师从此为已见题。本轮决定不推广实验 skill、不移除产品 actor_create/update；保留实验轨迹与字段知识，停止新增题目特例，转入六类原有题回归和最终结算。
 
@@ -1543,7 +1543,7 @@ bundle revision 8→9，包目录校验名单同步更新；新增测试覆盖�
 
 承接§24，本轮先验证benchmark自身，不启动模型对照。用arcane-cli连接本地COS受控Chrome，创建A1—B3六张审阅NPC卡，保留在“Benchmark 审阅 · 职业成长 v1”文件夹，供DM检查。没有修改auto pack。
 
-实现位于[test/character-benchmark](../test/character-benchmark/README.md)：确定性样例创建、只读原始/派生数据采样、独立断言、错误快照测试与结果导出。六张卡已编码检查通过；6正例及22反例通过。源对象在复核时重新读回，比对原快照。详见[审卡记录](prep-character-review-v1.md)及[逐项结果](prep-character-review-v1.json)。
+实现位于[test/character-benchmark](../test/character-benchmark/README.md)：确定性样例创建、只读原始/派生数据采样、独立断言、错误快照测试与结果导出。六张卡已编码检查通过；6正例及22反例通过。源对象在复核时重新读回，比对原快照。详见[审卡记录](prep-character-review-v1.md)及逐项结果（完整数据已移至私有 QA）。
 
 此轮结论仅是“这些检查能写入、读回并抓住对应错误”。不是六题规则覆盖已完整，不是模型成绩，也未冻结重要性。发现NPC原生可持有职业Item并派生等级/部分资源，但追加题仍有HP公式、混合生命骰等一致性问题待审；原物品保留不等于职业自动化已经可用。
 
@@ -1576,7 +1576,7 @@ CR准确性继续不参与benchmark评分；“按要求保留CR”是操作边�
 
 本轮目标已落实为可复用代码、真实模型试跑和[使用手册](prep-character-benchmark-manual.md)。六题的[任务合同](prep-character-benchmark-cases-v1.md)区分纯车卡与怪物追加职业，原生class/subclass为当前支持路径；未覆盖的等价实现转人工审查，不以字段形状代替规则正确性。
 
-**首轮证据**：本地COS、Foundry13.351/dnd5e5.3.3，Qwen3.7-plus与DeepSeek灰度均thinking high。6题×2模型×2臂共24次原始尝试，均终止并只读审计；含4次超时和1次供应商错误，没有重跑到成功。A1四次180秒，之后按用户要求对新试次放宽为300秒，体验目标120秒不变。共同skill/查询工具指纹一致，17个共同工具与候选额外1个foundry_build_query的差异已核对。详见[结果表](prep-character-pilot-results.md)、[逐项数据](prep-character-pilot-regrade-v3.json)、[完整性审计](prep-character-pilot-integrity.json)。
+**首轮证据**：本地COS、Foundry13.351/dnd5e5.3.3，Qwen3.7-plus与DeepSeek灰度均thinking high。6题×2模型×2臂共24次原始尝试，均终止并只读审计；含4次超时和1次供应商错误，没有重跑到成功。A1四次180秒，之后按用户要求对新试次放宽为300秒，体验目标120秒不变。共同skill/查询工具指纹一致，17个共同工具与候选额外1个foundry_build_query的差异已核对。详见[结果表](prep-character-pilot-results.md)、逐项数据（完整数据已移至私有 QA）、[完整性审计](prep-character-pilot-integrity.json)。
 
 **验收修订**：原v2误判了auto pack空/带前缀identifier、NPC种族表示、复制后嵌入ID与gear迁移；v3用审核后的来源UUID与实际配置识别。另补上越级能力、已收录法术职业/环阶、武器活动、法术攻击/DC和技能关联属性检查。技能属性是模型和旧参考创建器共同踩到的系统默认陷阱，原先“通过当前检查”的阶段性结论据此更新。详细证据、适用边界和变化过程见[修订记录](prep-character-benchmark-audit.md)。
 
@@ -1600,7 +1600,7 @@ CR准确性继续不参与benchmark评分；“按要求保留CR”是操作边�
 
 共用实验skill已统一：要求职业等级时必须落实累计能力和正常字段/必选项；不自动应用Trait不是可接受的交付缺口。额外攻击保留为能力，只是不叠加多重攻击次数；追加怪物必须核对属性差量。NPC指南补技能value/ability/total、豁免和活动集合读取方法，删除轻量NPC与完整职业成长相冲突的措辞。既有生产包文件未修改，auto pack未修改。
 
-验证：4项回归覆盖实际导入来源、子职、级别过滤、版本不符、歧义回退、职业条件消歧与源文档不变；本地COS对法师/战士/牧师/游荡者及子职做只读查询，所有返回UUID可读回、身份匹配，见[来源核验](prep-build-query-v2-source-check.json)。仍有无法唯一匹配的施法/额外攻击条目回退系统包；这不是宣称auto pack不存在。当前只证明来源查询正确可用，不证明LLM提速或正确率提升。
+验证：4项回归覆盖实际导入来源、子职、级别过滤、版本不符、歧义回退、职业条件消歧与源文档不变；本地COS对法师/战士/牧师/游荡者及子职做只读查询，所有返回UUID可读回、身份匹配，见来源核验（完整数据已移至私有 QA）。仍有无法唯一匹配的施法/额外攻击条目回退系统包；这不是宣称auto pack不存在。当前只证明来源查询正确可用，不证明LLM提速或正确率提升。
 
 下一轮两臂共用修正skill，JS查询对比新工具；输入版本标记character-v4-source-query-defaults，验收器仍v3。旧工具与skill归档于character-benchmark/history，旧24次试跑不改分、不混入新输入成绩。
 
@@ -1611,7 +1611,7 @@ CR准确性继续不参与benchmark评分；“按要求保留CR”是操作边�
 
 同步实验skill两臂的来源策略，输入版本character-v5-linked-growth，验收器仍v3。旧查询v2与skill已归档。未修改auto pack、生产工具或角色，未跑新模型成绩。
 
-验证：5项回归覆盖原样关联、同名干扰、系统链接保留、缺失链接/空配置、子职与等级过滤和源对象不变。本地COS只读查询五级战士/冠军勇士，额外攻击正确指向auto pack的ug1Y5YXiU65DLpsB，战斗风格6选1，技能8选2，属性提升2点；无回退和未解决链接。完整实际输出见[五级战士查询输出](prep-build-query-v3-fighter-output.json)。本次只验证读取链路，不认证导入后的全套实战自动化或LLM收益。
+验证：5项回归覆盖原样关联、同名干扰、系统链接保留、缺失链接/空配置、子职与等级过滤和源对象不变。本地COS只读查询五级战士/冠军勇士，额外攻击正确指向auto pack的对应职业特性，战斗风格6选1，技能8选2，属性提升2点；无回退和未解决链接。完整实际输出见五级战士查询输出（完整数据已移至私有 QA）。本次只验证读取链路，不认证导入后的全套实战自动化或LLM收益。
 
 
 ## 30. 查询 v4：候选资格与子职法术表（2026-09-09）
@@ -1620,14 +1620,14 @@ CR准确性继续不参与benchmark评分；“按要求保留CR”是操作边�
 
 从子职完整HTML中的法术表解析UUID（先解析后截断），读取真实Spell文档，使用CONFIG.DND5E的契约/完整施法等级表过滤环阶，输出spellAccess和spellTables。2014契约施法子职表标为expanded-list-candidates-not-granted；其他表仅标linked-spells-not-assumed-granted，不能推断自动习得。此版支持这些HTML表与UUID格式，未声称覆盖所有来源表示、半施法或多职业合并。候选描述最多220字符并标记截断，活动只返回类型预览，实际导入仍保留原文档完整机制；不把缩略输出当成自动化验证。
 
-7项回归通过，涵盖关联保留、缺失关联、等级排除、文本/条目前置条件、截断之后的法术链接及环阶过滤。本地COS查询邪术师/战士/法师/牧师及子职均解析成功，无断链报告。五级邪魔邪术师53个祈唤降至35个（18个越级排除、16个附加条件待满足），返回6个一至三环扩展法术和2枚三环契约位。紧凑JSON从61715字符降至53967字符，仍偏重；没有以牺牲条件或冒充完整机制来压缩。完整输出见[邪术师v4](prep-build-query-v4-warlock-output.json)，来源核验见[v4记录](prep-build-query-v4-source-check.json)。
+7项回归通过，涵盖关联保留、缺失关联、等级排除、文本/条目前置条件、截断之后的法术链接及环阶过滤。本地COS查询邪术师/战士/法师/牧师及子职均解析成功，无断链报告。五级邪魔邪术师53个祈唤降至35个（18个越级排除、16个附加条件待满足），返回6个一至三环扩展法术和2枚三环契约位。紧凑JSON从61715字符降至53967字符，仍偏重；没有以牺牲条件或冒充完整机制来压缩。完整输出见邪术师v4（完整数据已移至私有 QA），来源核验见[v4记录](prep-build-query-v4-source-check.json)。
 
 输入版本character-v6-eligible-growth；未跑新模型对照，不宣称提速。auto pack未改，文本前置条件缺少结构关联的问题仅记入todo。下一步应以新输出实测模型正确率和往返数，再决定候选摘要是否需要进一步压缩。
 
 
 ## 31. 全职业逐项审查启动（进行中）
 
-用户目标：每个职业选一个子职查询，发现不合理即修复，每个milestone提交。Milestone 1为查询v4与邪术师修复，commit 27db5ed。本地自动化包枚举确认13职业，含奇械师；五级固定用例见test/fixtures/build-query-class-cases.json。13次初查全部完成，摘要见[初查记录](prep-build-query-class-sweep-initial.json)，该记录是修复前证据，不是全绿认证。
+用户目标：每个职业选一个子职查询，发现不合理即修复，每个milestone提交。Milestone 1为查询v4与邪术师修复，commit 27db5ed。本地自动化包枚举确认13职业，含奇械师；五级固定用例见test/fixtures/build-query-class-cases.json。13次初查全部完成，摘要见初查记录（完整数据已移至私有 QA），该记录是修复前证据，不是全绿认证。
 
 初查待处理：半施法的spellAccess为空导致圣武士/奇械师法术表越级；奇械师注法候选池为空；逸闻学院没有ItemGrant需检查其他成长类型；塑能学者未出现在所选子职授予中需查源描述；游侠必得宿敌/探索与替代选择可能重复；德鲁伊一项可选能力链接标记版本冲突。包数据禁止修改，确认属于源数据的问题记录todo，查询负责如实暴露。所有职业仍需逐项检查和修复后复核，目标尚未完成。
 
@@ -1636,19 +1636,19 @@ CR准确性继续不参与benchmark评分；“按要求保留CR”是操作边�
 
 查询v5复用本地系统progression divisor/roundUp及单职业取整逻辑，修正五级圣武士、游侠、奇械师为二环上限；圣武士/炼金师表各保留4法术。保留2014一级半施法无槽的边界测试，奇械师一级可施法。空ItemChoice按系统配置的feat类型/子类型，在选定包内展开；仍无候选明确报告unresolved，不能当作完成。
 
-10项单元回归通过，13职业实查完整输出与工具hash见[查询v5复查](prep-build-query-class-sweep-v5.json)。此里程碑只解决上述读取问题，不宣称全职业审查完成。奇械师候选类别在包内缺少标记，已确认授予的“奇械师注法”说明含真实UUID列表，下一里程碑继续处理这个描述关联。逸闻额外3技能由Trait正常返回；塑能学者在子职描述中正常保留，不能要求必有独立Item。
+10项单元回归通过，13职业实查完整输出与工具hash见查询v5复查（完整数据已移至私有 QA）。此里程碑只解决上述读取问题，不宣称全职业审查完成。奇械师候选类别在包内缺少标记，已确认授予的“奇械师注法”说明含真实UUID列表，下一里程碑继续处理这个描述关联。逸闻额外3技能由Trait正常返回；塑能学者在子职描述中正常保留，不能要求必有独立Item。
 
 
 ### 31.2 Milestone：描述关联与13职业审查收口
 
-查询v6保留成长hint，展开授予文档内纯UUID列表；叙述示例和其他子职导航不当候选。实查确认奇械师14条注法链接全部断开，因此报告诊断并按用户纪律列todo，不用名称猜测覆盖源关系。其它职业来源/数值/候选逐项审查见[13职业审查表](prep-build-query-class-review.md)，最终证据见[完整v6输出](prep-build-query-class-sweep-v6.json)。
+查询v6保留成长hint，展开授予文档内纯UUID列表；叙述示例和其他子职导航不当候选。实查确认奇械师14条注法链接全部断开，因此报告诊断并按用户纪律列todo，不用名称猜测覆盖源关系。其它职业来源/数值/候选逐项审查见[13职业审查表](prep-build-query-class-review.md)，最终证据见完整v6输出（完整数据已移至私有 QA）。
 
 11项逻辑回归、14项当前指纹及实卡来源快照检查通过。本轮每职业一个子职的五级查询审查完成；工具能修的读取问题已修，必须改包的缺项/冲突已记录背景、需求和思路，auto pack保持不改。此结论不扩张为所有子职所有等级、完整车卡或LLM提速认证。既有benchmark/生产skill其他工作区改动未混入本轮提交。
 
 
 ### 31.3 Benchmark精确输入复核
 
-按用户要求，不再以五级全职业巡检代替实际六题。以cases.cjs生成A1/A2/A3/B1/B2/B3对应职业、子职、等级及A组种族，在COS只读查询。完整证据见[六题精确输出](prep-build-query-benchmark-exact.json)，6项边界检查通过：三级生命牧师4/2槽、4领域法术且无摧毁不死；三级盗贼偷袭2d6、2专精且无直觉闪避；五级法师4/3/2槽，冠军勇士专用额外攻击；种族均解析，无断链。查询工具未发现新的大错误。
+按用户要求，不再以五级全职业巡检代替实际六题。以cases.cjs生成A1/A2/A3/B1/B2/B3对应职业、子职、等级及A组种族，在COS只读查询。完整证据见六题精确输出（完整数据已移至私有 QA），6项边界检查通过：三级生命牧师4/2槽、4领域法术且无摧毁不死；三级盗贼偷袭2d6、2专精且无直觉闪避；五级法师4/3/2槽，冠军勇士专用额外攻击；种族均解析，无断链。查询工具未发现新的大错误。
 
 但确认当前v3验收器仍将evocation-savant强制按独立feat验收，无法接受自动化包子职描述中已存在的塑能学者。战斗风格/牧师额外熟练已有等价分支，此项没有。这是影响A1/B3的已确认验收缺陷，不应修改工具去捏造来源或额外导入来迎合。此次仅诊断和记录，未修改历史验收器或重评分；下一轮模型试跑前需用新验收版本补等价判定与负例测试。
 
@@ -1703,7 +1703,7 @@ JS157.506秒/29调用、工具105.582秒/23调用均通过。工具少51.924秒�
 
 ### 33.8 Reviewed v7整批完成与本轮结论
 
-24/24全部完成，启动器正常退出。24个组合唯一且齐全，输入文件及逐报告配置指纹核对通过，均300秒/high thinking，无超时、供应商错误或未结算工具调用。完整逐项判分与audit哈希已保存在[证据文件](prep-character-reviewed-v7-evidence.json)，结论见[整批报告](prep-character-reviewed-v7-results.md)。
+24/24全部完成，启动器正常退出。24个组合唯一且齐全，输入文件及逐报告配置指纹核对通过，均300秒/high thinking，无超时、供应商错误或未结算工具调用。完整逐项判分与audit哈希已保存在证据文件（完整数据已移至私有 QA），结论见[整批报告](prep-character-reviewed-v7-results.md)。
 
 正式通过率：Qwen JS/工具2/6与2/6；DeepSeek5/6与4/6；合计7/12与6/12。工具未提升总正确率。双方成功的5对中工具4快1慢，B1两模型正面、B3 DeepSeek反面（JS112.033秒/26调用，工具189.822秒/40调用）。Qwen B3工具通过、JS漏2个法术，耗时及调用近似。120秒内成功JS1/12、工具3/12，每组合仅一次，不宣称稳定概率或速度收益。
 
@@ -1719,7 +1719,7 @@ JS157.506秒/29调用、工具105.582秒/23调用均通过。工具少51.924秒�
 
 在本地 COS（Foundry 13、dnd5e 5.3.3）中，Actor Studio 模块当前未激活，但 dnd5e 原生 registry 已可直接取得职业/子职业法术关系。系统源码的 `DND5E.SPELL_LISTS` 指向规则包中的 JournalEntryPage；`registerSpellLists` 注册这些页面，`dnd5e.registry.spellLists` 提供 `forType("class", id)`、`forType("subclass", id)`、`forSpell(uuid)`。实测 `class:wizard` 返回 219 个法术，`subclass:draconic` 返回 10 个法术，列表项可解析为实际 compendium UUID；法术等级由 Item `system.level` 提供。
 
-Arcane 的 `auto2014-catalogue/src/spell-content.mjs` 是兼容层：它把调用方提供的职业和子职业映射写入 Actor Studio flags（职业列表为 `flags.foundryvtt-actor-studio.spellLists: [identifier]`，子职业列表为 `{level, lists}`），同时给法术写入 Arcane `spellClasses`；`auto2014-runtime/src/automation.js` 只在 Actor Studio 激活时选择 Arcane spell pack 并做 labels/来源配置。这些映射属于 Arcane 包侧维护的数据，不是 dnd5e Item 原生字段。
+Arcane 包侧的兼容层 `auto2014-catalogue/src/spell-content.mjs`（位于独立 runtime 仓，非本仓公开目录）：它把调用方提供的职业和子职业映射写入 Actor Studio flags（职业列表为 `flags.foundryvtt-actor-studio.spellLists: [identifier]`，子职业列表为 `{level, lists}`），同时给法术写入 Arcane `spellClasses`；同一 runtime 仓的 `auto2014-runtime/src/automation.js` 只在 Actor Studio 激活时选择 Arcane spell pack 并做 labels/来源配置。这些映射属于 Arcane 包侧维护的数据，不是 dnd5e Item 原生字段。
 
 ### 34.2 设计决定
 

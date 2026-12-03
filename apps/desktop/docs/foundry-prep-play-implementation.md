@@ -70,7 +70,7 @@ auto pack 改造按约定仅交接 TODO：召唤新协议、可选独立视觉�
 
 - 运行态确认 Foundry 13.351、dnd5e 5.3.3、Midi 13.0.63、DAE 13.0.28、Times Up 13.1.9、
   Arcane 0.3.18。没有改写任何模块代码或 pack。
-- 新增 opt-in runner `apps/desktop/test/review-prep-play-qa.mjs`，固定要求显式传入 QA-A origin、
+- 新增的 opt-in runner（现已移至私有 QA）固定要求显式传入 QA-A origin、
   CDP 9231 和 cos-a；每次派发前保存记录，失败不重放，保留 fixture UUID。使用本分支 SDK 原始
   runtime，真实 Foundry Document／Midi；这是 SDK 层证据，不冒充已通过完整模型流程。
 - `prep-play-1788782298272.json`（本机 Temp）通过：精确合集来源导入 Wolf、改名和 prototype 名、
@@ -158,12 +158,12 @@ auto pack 改造按约定仅交接 TODO：召唤新协议、可选独立视觉�
 这些 JSON 位于本机 Temp（模型测试在 `arcane-prep-play-model-qa` 子目录），不含密钥。
 仓库保留统计和 opt-in runner，不提交完整模型会话或世界资料。
 
-复现入口：`test/review-prep-play-qa.mjs` 验 SDK 真实世界；
+复现入口：私有 QA 中的 `review-prep-play-qa.mjs` 验 SDK 真实世界；
 `test/fixtures/prep-play-model-benchmark.cjs` 由 Electron main 运行，接受 `--qa-root`、`--qa-report`、
 `--baseline` 和 `--samples=10`，默认比较两版真实模型；也可单独传 `--scenarios=true`、
-`--edge-cases=true`、`--queue-checks=true` 或 `--native-faults=true`。备团场景还需
-`ARCANE_QA_NODE` 指向可用 Node。`--edge-cases=true --replay-report=<原边界报告>` 验证重启恢复；
-`test/review-prep-play-connection.mjs --qa-a-reload` 单独验证重连。
+`--queue-checks=true` 或 `--native-faults=true`。备团场景还需 `ARCANE_QA_NODE` 指向可用 Node。
+边界用例（`--edge-cases`，含重启恢复）依赖真实生产合集条目，入口和夹具只保留在私有 QA，
+公开树不再提供。`test/review-prep-play-connection.mjs --qa-a-reload` 单独验证重连。
 必须先按 QA Farm skill 核验 QA-A，配置独立加密 provider，并运行 SDK runner 生成带所有权的 fixture 报告。
 不要让这些真实 runner 与 `verify`／SDK build 并行：构建会重建 dist，可能干扰正在启动的测试进程。
 

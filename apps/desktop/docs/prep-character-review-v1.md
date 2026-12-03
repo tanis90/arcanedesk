@@ -2,7 +2,7 @@
 
 2026-09-09。本轮通过 arcane-cli 使用已登录的受控 Chrome（CDP 9230），在本地 COS 创建六张 NPC 卡。没有调用模型，没有改 auto pack。目的是确认验收项有实际可写、可读的数据，并请 DM 审阅哪些缺陷重要；不是宣称已经完成了正确性基准。
 
-[六题与默认提案](prep-character-benchmark-cases-v1.md) · [运行方法和实现边界](../test/character-benchmark/README.md) · [逐项检查与来源 hash](prep-character-review-v1.json) · [唯一技术方案](foundry-prep-play-technical-plan.md)
+[六题与默认提案](prep-character-benchmark-cases-v1.md) · [运行方法和实现边界](../test/character-benchmark/README.md) · 逐项检查与来源 hash（完整数据已移至私有 QA） · [唯一技术方案](foundry-prep-play-technical-plan.md)
 
 ## 到哪里审卡
 

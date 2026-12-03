@@ -2,7 +2,7 @@
 
 > 日期：2026-09-15
 > 状态：待实施（arcanedesk 侧已拍板走"改模块数据"方案）
-> 目标仓库：`arcanedesk-fvtt-mods-private`（模块 `arcane-dnd5e-2014-automation`）
+> 目标：`arcane-dnd5e-2014-automation` 模块的私有内容源与构建管线；本文只描述需求与验收，不指引公开仓路径。
 > 提出方：arcanedesk 备团工具 benchmark（r3 A3 试次）
 
 ---
@@ -15,7 +15,7 @@ dnd5e 数据把"子职业授予熟练"建成**两层**：Trait advancement 负�
 
 ## 2. 背景：怎么发现的
 
-arcanedesk 备团工具 benchmark（`arcanedesk-prep-play`，r3 批次，suite `character-v10-production-catalog`）的 A3 场景是"建 3 级生命领域矮人牧师"。验收器 `verify-v3.cjs` 有一项 `feature.bonus-proficiency`[core] 检查：角色身上应存在 feat 条目 `Compendium.dnd5e.classfeatures.Item.68bYIOvx6rIqnlOW`（SRD 的「附赠熟练项」）。该期望锚自一张用 SRD 包手工建的参照卡。
+arcanedesk 备团工具 benchmark（`arcanedesk-prep-play`，r3 批次，suite `character-v10-production-catalog`）的 A3 场景是"建 3 级生命领域矮人牧师"。验收器 `verify-v3.cjs` 有一项 `feature.bonus-proficiency`[core] 检查：角色身上应存在 SRD 的「附赠熟练项」feat 条目。该期望锚自一张用 SRD 包手工建的参照卡。
 
 r3 三个 A3 试次（工具臂×1、裸 JS 臂×2）全部此项失败，observed 均为 `[]`。实测排查（COS 世界，dnd5e 5.3.3）：
 
@@ -32,11 +32,11 @@ benchmark 三选一决策中拍板：由模块数据补齐（而非放宽验收�
 | 层 | 载体 | 内容 |
 |---|---|---|
 | 机械 | `Trait` advancement「护甲熟练」 | `grants = Set["armor:hvy"]` → 写进角色 traits |
-| 文本 | `ItemGrant` advancement「Features」 | 授予 feat 条目「附赠熟练项」（`68bYIOvx6rIqnlOW`，描述："在第1级选择该领域时，你获得重甲的熟练项。"）+「生命门徒」 |
+| 文本 | `ItemGrant` advancement「Features」 | 授予 feat 条目「附赠熟练项」（描述："在第1级选择该领域时，你获得重甲的熟练项。"）+「生命门徒」 |
 
 arcane 包（`arcane-dnd5e-2014-automation.subclasses`）生命领域 L1：Trait 一模一样在，ItemGrant 只有「生命门徒」——文本层整条缺失。
 
-**根因（已定位）**：donor classpack 原始数据就是这样。`subclass.jsonl` 的生命领域 L1 ItemGrant 原本就只引用 `JKRSuJBfZnXIx8Zu`（生命门徒）；donor 特性 dump（`class-abilityphb.jsonl` / `extra-ability.jsonl`）里也**没有**任何"附赠熟练项"feat 文档，只有 9 个 `type:"base"`、无描述、名为"获得XX熟练"的占位条目（不可用）。**不是我们的 advancement filter 丢的**，无需回查 filter 行为。
+**根因（已定位）**：donor classpack 原始数据就是这样。`subclass.jsonl` 的生命领域 L1 ItemGrant 原本就只引用「生命门徒」；donor 特性 dump（`class-abilityphb.jsonl` / `extra-ability.jsonl`）里也**没有**任何"附赠熟练项"feat 文档，只有 9 个 `type:"base"`、无描述、名为"获得XX熟练"的占位条目（不可用）。**不是我们的 advancement filter 丢的**，无需回查 filter 行为。
 
 ## 4. 影响面审计（全包子职业扫描，2026-09-15 实测）
 
@@ -80,8 +80,8 @@ arcane 包（`arcane-dnd5e-2014-automation.subclasses`）生命领域 L1：Trait
 每个 A 类子职业新增一条独立 feat 文档（与 SRD 惯例一致：每子职业一条，描述各自的具体熟练，不要做成共享单条）：
 
 - **命名**：遵循包内双语惯例 `中文 English`，如 `附赠熟练项 Bonus Proficiency` / `附赠熟练项 Bonus Proficiencies`；命流宗用 `慈悲妙手 Implements of Mercy`。
-- **结构模板**：`type: "feat"`，`system.type.value: "class"`，参照官方 5.3.3 样本 `local-samples/foundry-compendia/dnd5e.classfeatures.json` 的 `68bYIOvx6rIqnlOW`（Bonus Proficiency，Life）与 `e9ytGikyLFgwZ5wi`（Bonus Proficiencies，Lore）。SRD 覆盖的生命/逸闻两条可直接以官方文档为底本改双语名。
-- **描述文本**：取自 `private-content` 已授权的文档输入（见私有 repo AGENTS.md 的 `source-manifest.json`，15 个文档/翻译输入）。**红线：不得新引入未授权规则书文本或新翻译**（私有/公共 repo AGENTS 均明确）。描述写该子职业具体获得什么熟练（如风暴领域："你获得重甲和军用武器的熟练项。"）。
+- **结构模板**：`type: "feat"`，`system.type.value: "class"`，参照本地官方 dnd5e 5.3.3 合集样本中的 Bonus Proficiency (Life) 与 Bonus Proficiencies (Lore)。SRD 覆盖的生命/逸闻两条可直接以官方文档为底本改双语名。
+- **描述文本**：取自私有内容源中已授权的文档输入（15 个文档/翻译输入）。**红线：不得新引入未授权规则书文本或新翻译**（私有/公共 repo AGENTS 均明确）。描述写该子职业具体获得什么熟练（如风暴领域："你获得重甲和军用武器的熟练项。"）。
 - **id**：新生成稳定 16 字符 id（SRD 两条可保留官方 id 以利识别）。**不要**复用 donor 里 9 个 `type:"base"` 的"获得XX熟练"占位文档。
 - **图标**：从已 vendor 的 `assets/Nicons/` 中选（重甲类可用胸甲图标），构建日志 `[copyReferencedIcons] WARNING` 必须保持为空。
 - **纯文本条目**：不带 Activity、不带 Active Effect——熟练已由 Trait advancement 落卡，条目重复挂效果会double。这一条请写进生成器注释。
@@ -100,7 +100,7 @@ arcane 包（`arcane-dnd5e-2014-automation.subclasses`）生命领域 L1：Trait
 
 ### 5.5 验证器断言
 
-按现行管线（`npm run build:internal` / `npm run validate:internal` 及其验证器）为每个改动子职业加断言：
+按私有构建管线的构建与校验步骤为每个改动子职业加断言：
 
 - `hasItemGrant(<subclass>, <level>, [<新条目id>, ...])`；
 - Trait advancement 的 grants 回归断言（防注入时误改机械层）；
@@ -110,13 +110,13 @@ arcane 包（`arcane-dnd5e-2014-automation.subclasses`）生命领域 L1：Trait
 ### 5.6 实现约束
 
 - **生成器是唯一真源**：所有改动落在内容源/生成器输入，重建 pack；禁止手改 `packs/*.ldb` 或线上 Foundry 文件（两边 AGENTS 红线）。
-- 本 spec 有意**不锁定具体文件与行号**：私有 repo 构建管线在 2026-09 迁移过（`npm run build:internal`，foundry-pack-builder writeModule，17 包），`notes/how-to-add-a-class.md` 里描述的单文件生成器、`ensureItemGrant` helper、`classFeatureIds` 种子等是**参考模式**，以仓库当前管线与《职业自动化开发规范》为准。
-- 职业类改动需先读 `internal/auto2014/docs/foundry-automation/notes/职业自动化开发规范.md`（私有 repo AGENTS 强制）。
+- 本 spec 有意**不锁定具体文件与行号**：私有构建管线在 2026-09 迁移过（17 个包），早期单文件生成器、`ensureItemGrant` helper、`classFeatureIds` 种子等只是**参考模式**，以当前管线与《职业自动化开发规范》为准。
+- 职业类改动须先读私有构建仓库中的《职业自动化开发规范》。
 - 世界 Actor 与线上 pack 不是真源；**不回填任何已建角色**。
 
 ## 6. 验收标准
 
-1. `npm run build:internal` 成功，`npm run validate:internal` 全绿（含 5.5 新断言）。
+1. 私有构建管线的构建步骤成功，校验步骤全绿（含 5.5 新断言）。
 2. `build-summary.json` diff 仅出现预期新增条目与 advancement 变更；无 `dnd5e_classpack` uuid 泄漏；图标 WARNING 为空。
 3. 本地部署 COS 后 API probe（参照 how-to-add-a-class §3.4）：
    - 生命领域 advancement L1 ItemGrant 含新「附赠熟练项」且 Trait `armor:hvy` 不变；
@@ -127,16 +127,16 @@ arcane 包（`arcane-dnd5e-2014-automation.subclasses`）生命领域 L1：Trait
 
 ## 7. arcanedesk 侧联动（提出方负责，不在本 spec 实施范围）
 
-- `verify-v3.cjs` 的 `feature.bonus-proficiency` 期望当前锚定 SRD id `68bYIOvx6rIqnlOW`；新条目落地后改为接受 arcane 包新 id（或按条目名匹配），随后重跑 A3 场景确认通过。
+- `verify-v3.cjs` 的 `feature.bonus-proficiency` 期望当前锚定 SRD 条目；新条目落地后改为接受 arcane 包新 id（或按条目名匹配），随后重跑 A3 场景确认通过。
 - benchmark skill 与工具**不需要任何改动**——这正是选 ③ 而非 ② 的理由。
-- r3 已建试次角色（如 `Actor.qYRcIkWKVE8o3RQr`）维持现状，不回填。
+- r3 已建立的试次角色维持现状，不回填。
 
 ## 8. 附录：关键证据与素材索引
 
 实测环境：COS 世界，Foundry 13.351，dnd5e 5.3.3，2026-09-15。
 
-- 角色 traits：`Actor.qYRcIkWKVE8o3RQr`（工具臂）/ `Actor.jEwr4kJPZwU59n67`（JS 臂）`armorProf.value = ["lgt","med","shl","hvy"]`。
-- 两包生命领域 advancement 对比：SRD L1 ItemGrant = `[68bYIOvx6rIqnlOW, jF8AFfEMICIJnAkR]`；arcane L1 ItemGrant = `[2 领域法术, JKRSuJBfZnXIx8Zu]`。两包 Trait grants 均为 `["armor:hvy"]`。
-- donor 根因：`private-content/auto2014/docs/foundry-automation/notes/classpack-analysis/subclass.jsonl` 生命领域 L1 ItemGrant 本就只引 `JKRSuJBfZnXIx8Zu`；特性 dump 中无附赠熟练项 feat 文档。
-- 素材：语出惊人 donor id `XVwbRWKX20xZZWQB`（`class-abilityphb.jsonl`，type feat）；官方模板 `dnd5e.classfeatures` 的 `68bYIOvx6rIqnlOW` / `e9ytGikyLFgwZ5wi`；donor 占位文档（勿用）：`zucCzkJArfZFbnhb` 等 9 个 `type:"base"`。
-- benchmark 报告：`C:/qa/kimi/suite-a123-r3/` 各 trial `manifest.report`。
+- 角色 traits：工具臂与 JS 臂两张试次卡的 `armorProf.value` 均为 `["lgt","med","shl","hvy"]`。
+- 两包生命领域 advancement 对比：SRD L1 ItemGrant 包含「附赠熟练项」与另一项；arcane L1 ItemGrant 包含 2 个领域法术与「生命门徒」。两包 Trait grants 均为 `["armor:hvy"]`。
+- donor 根因：生命领域 L1 ItemGrant 本就只引「生命门徒」；特性 dump 中无附赠熟练项 feat 文档。
+- 素材：语出惊人的 donor feat（`class-abilityphb.jsonl`）；官方模板为 `dnd5e.classfeatures` 的 Bonus Proficiency 与 Bonus Proficiencies；donor 占位文档（勿用）为 9 个 `type:"base"` 条目。
+- benchmark 报告：本机私有 QA 批次目录中各 trial 的 `manifest.report`。

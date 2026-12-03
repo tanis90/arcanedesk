@@ -13,7 +13,7 @@
 
 2026-09-08 用户已指定改用本地 COS。使用 --target=local-cos 绑定 30000／9230／COS；
 默认 --target=qa-a 仍绑定 30101／9231／cos-a。不能把两种环境的样本混作同一基线。
-本地 COS 不运行 review-prep-play-qa 的战斗／故障场景；GM 登录后使用专用 Prep setup：
+本地 COS 不运行私有 QA 中 review-prep-play-qa 的战斗／故障场景；GM 登录后使用专用 Prep setup：
 
 ```powershell
 node apps/desktop/test/setup-prep-benchmark.mjs --target=local-cos
@@ -43,10 +43,9 @@ Farm 生命周期脚本属于 Foundry 环境仓库，须从其匹配镜像的干
 例如已测的 qa-aliyun-token-plan / qwen3.7-plus；不读取主 App profile，不在命令行传密钥。
 换供应商或模型时另建环境分组，不能把历史绝对耗时直接混作同一基线。
 
-```powershell
-# 生成当前 QA-A fixture；输出报告的绝对路径
-node apps/desktop/test/review-prep-play-qa.mjs --origin http://127.0.0.1:30101 --cdp-port 9231 --world cos-a
+私有 QA 中运行 `review-prep-play-qa.mjs` 生成当前 QA-A fixture；公开树不再提供依赖真实合集的 runner。
 
+```powershell
 # 替换这两个路径。qa-root 必须含已配置的 config/providers.json。
 $qaProfile = 'C:\qa\arcanedesk-benchmark'
 $fixtureReport = 'C:\qa\prep-play-current.json'
@@ -237,7 +236,7 @@ node apps/desktop/test/smoke-prep-read-status.mjs --target=local-cos --qa-report
 
 以[唯一技术方案 §14.26](foundry-prep-play-technical-plan.md#1426-修正后的-goal-与-loop)为准。每轮单因素，两臂各 3 次交错；迁移与既有题回归必须在冻结候选后执行。新增 `--thinking=off` 显式固定客户端档位；逐次 `modelConfiguration` 与 `requestModes` 保存模型能力和实际出站思考参数（不保存凭据或请求正文）。Qwen 基线校正后单独分组，不能与旧服务端默认思考报告混算提速。汇总 v3 新增 withinExperienceTarget / withinExperienceTargetRate。
 
-本轮结算与停止依据见[技术方案 §14.29](foundry-prep-play-technical-plan.md#1429-修正后-loop-的回归与最终结算)。批量接口已撤回；实验 NPC skill 尚未推广。牧师现为已见题，后续用例版本 draft2 忽略导入元数据比较机制并显式检查 2014 法术来源。历史 draft1 原始评分不改写，[独立复核](prep-priest-transfer-results.json)单独记录，不能当作重新预注册的成功率。
+本轮结算与停止依据见[技术方案 §14.29](foundry-prep-play-technical-plan.md#1429-修正后-loop-的回归与最终结算)。批量接口已撤回；实验 NPC skill 尚未推广。牧师现为已见题，后续用例版本 draft2 忽略导入元数据比较机制并显式检查 2014 法术来源。历史 draft1 原始评分不改写，独立复核（完整数据已移至私有 QA）单独记录，不能当作重新预注册的成功率。
 # 车卡成长查询实验入口
 
 `--comparison=build-query --cases=npc_wizard --samples=1 --thinking=high --task-timeout-ms=180000`：同一NPC/查包/成长查询skill，对照用JS，候选额外开放实验只读foundry_build_query；不加载SRD正文。`--reverse-first`反转首对顺序；其余连接及provider参数沿用下文。设计与首轮记录见[车卡查询实验](prep-build-query-results.md)。此实验调整未指定项为走默认，不能与旧轮自由补充措辞混算。

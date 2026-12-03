@@ -1,55 +1,55 @@
 {
-  "Compendium.arcane-dnd5e-2014-automation.classfeatures.Item.gGwznRsbuxkaqDVP": {
+  "Compendium.example-content.classfeatures.Item.0000000000000001": {
     "identifier": "spellcasting",
     "cls": "wizard",
     "level": 1
   },
-  "Compendium.arcane-dnd5e-2014-automation.classfeatures.Item.j1igHekQF2wcXNwW": {
+  "Compendium.example-content.classfeatures.Item.0000000000000002": {
     "identifier": "arcane-recovery",
     "cls": "wizard",
     "level": 1
   },
-  "Compendium.arcane-dnd5e-2014-automation.classfeatures.Item.elRfpVmvyiEFM3lu": {
+  "Compendium.example-content.classfeatures.Item.0000000000000003": {
     "identifier": "arcane-tradition",
     "cls": "wizard",
     "level": 2
   },
-  "Compendium.arcane-dnd5e-2014-automation.classfeatures.Item.mzSg8HVQ6BTvrxW6": {
+  "Compendium.example-content.classfeatures.Item.0000000000000004": {
     "identifier": "sculpt-spells",
     "cls": "wizard",
     "level": 2
   },
-  "Compendium.arcane-dnd5e-2014-automation.classfeatures.Item.SLo1i2EiMrGl2MzS": {
+  "Compendium.example-content.classfeatures.Item.0000000000000005": {
     "identifier": "empowered-evocation",
     "cls": "wizard",
     "level": 10
   },
-  "Compendium.arcane-dnd5e-2014-automation.classfeatures.Item.AQ0X21tf5cmjRmGT": {
+  "Compendium.example-content.classfeatures.Item.0000000000000006": {
     "identifier": "second-wind",
     "cls": "fighter",
     "level": 1
   },
-  "Compendium.arcane-dnd5e-2014-automation.classfeatures.Item.YdtxSgV9hbHLx416": {
+  "Compendium.example-content.classfeatures.Item.0000000000000007": {
     "identifier": "action-surge",
     "cls": "fighter",
     "level": 2
   },
-  "Compendium.arcane-dnd5e-2014-automation.classfeatures.Item.ug1Y5YXiU65DLpsB": {
+  "Compendium.example-content.classfeatures.Item.0000000000000008": {
     "identifier": "extra-attack",
     "cls": "fighter",
     "level": 5
   },
-  "Compendium.arcane-dnd5e-2014-automation.classfeatures.Item.xBVHiSNuo3OJrmNa": {
+  "Compendium.example-content.classfeatures.Item.0000000000000009": {
     "identifier": "improved-critical",
     "cls": "fighter",
     "level": 3
   },
-  "Compendium.arcane-dnd5e-2014-automation.classfeatures.Item.gJ9mPN6tqyxo0tyV": {
+  "Compendium.example-content.classfeatures.Item.0000000000000010": {
     "identifier": "remarkable-athlete",
     "cls": "fighter",
     "level": 7
   },
-  "Compendium.arcane-dnd5e-2014-automation.classfeatures.Item.VoKRG6XqUxTz4rT3": {
+  "Compendium.example-content.classfeatures.Item.0000000000000011": {
     "identifier": "dueling",
     "cls": "fighter",
     "level": 1
@@ -84,77 +84,77 @@
     "cls": "fighter",
     "level": 1
   },
-  "Compendium.arcane-dnd5e-2014-automation.classfeatures.Item.En7ex9752IkmvyKQ": {
+  "Compendium.example-content.classfeatures.Item.0000000000000012": {
     "identifier": "defense",
     "cls": "fighter",
     "level": 1
   },
-  "Compendium.arcane-dnd5e-2014-automation.classfeatures.Item.P92k8OSu7UBA9EUy": {
+  "Compendium.example-content.classfeatures.Item.0000000000000013": {
     "identifier": "spellcasting",
     "cls": "cleric",
     "level": 1
   },
-  "Compendium.arcane-dnd5e-2014-automation.classfeatures.Item.fdrypzReS8PCtLFN": {
+  "Compendium.example-content.classfeatures.Item.0000000000000014": {
     "identifier": "divine-domain",
     "cls": "cleric",
     "level": 1
   },
-  "Compendium.arcane-dnd5e-2014-automation.classfeatures.Item.68bYIOvx6rIqnlOW": {
+  "Compendium.example-content.classfeatures.Item.0000000000000015": {
     "identifier": "bonus-proficiency",
     "cls": "cleric",
     "level": 1
   },
-  "Compendium.arcane-dnd5e-2014-automation.classfeatures.Item.v8z4Z2NuBAbYnjxk": {
+  "Compendium.example-content.classfeatures.Item.0000000000000016": {
     "identifier": "channel-divinity",
     "cls": "cleric",
     "level": 2
   },
-  "Compendium.arcane-dnd5e-2014-automation.classfeatures.Item.IYuxMvRIO9feIxSe": {
+  "Compendium.example-content.classfeatures.Item.0000000000000017": {
     "identifier": "channel-divinity-turn-undead",
     "cls": "cleric",
     "level": 2
   },
-  "Compendium.arcane-dnd5e-2014-automation.classfeatures.Item.JKRSuJBfZnXIx8Zu": {
+  "Compendium.example-content.classfeatures.Item.0000000000000018": {
     "identifier": "disciple-of-life",
     "cls": "cleric",
     "level": 1
   },
-  "Compendium.arcane-dnd5e-2014-automation.classfeatures.Item.cVCWDgOyiytOouwE": {
+  "Compendium.example-content.classfeatures.Item.0000000000000019": {
     "identifier": "channel-divinity-preserve-life",
     "cls": "cleric",
     "level": 2
   },
-  "Compendium.arcane-dnd5e-2014-automation.classfeatures.Item.zwXiai18a2q90THH": {
+  "Compendium.example-content.classfeatures.Item.0000000000000020": {
     "identifier": "expertise",
     "cls": "rogue",
     "level": 1
   },
-  "Compendium.arcane-dnd5e-2014-automation.classfeatures.Item.AlFAC3Lz1ud2ry9T": {
+  "Compendium.example-content.classfeatures.Item.0000000000000021": {
     "identifier": "sneak-attack",
     "cls": "rogue",
     "level": 1
   },
-  "Compendium.arcane-dnd5e-2014-automation.classfeatures.Item.eXqCYX6BlKodEbgy": {
+  "Compendium.example-content.classfeatures.Item.0000000000000022": {
     "identifier": "thieves-cant",
     "cls": "rogue",
     "level": 1
   },
-  "Compendium.arcane-dnd5e-2014-automation.classfeatures.Item.biPF9xysyu0WBtJe": {
+  "Compendium.example-content.classfeatures.Item.0000000000000023": {
     "identifier": "cunning-action",
     "cls": "rogue",
     "level": 2
   },
-  "Compendium.arcane-dnd5e-2014-automation.classfeatures.Item.8cxR6XZCphM9Y7qx": {
+  "Compendium.example-content.classfeatures.Item.0000000000000024": {
     "identifier": "roguish-archetype",
     "cls": "rogue",
     "level": 3
   },
-  "Compendium.arcane-dnd5e-2014-automation.classfeatures.Item.nL8KdY6H1RD3FEqC": {
+  "Compendium.example-content.classfeatures.Item.0000000000000025": {
     "identifier": "fast-hands",
     "cls": "rogue",
     "level": 3
   },
-  "Compendium.arcane-dnd5e-2014-automation.classfeatures.Item.FUwvN3wZZvuWDJDn": {
+  "Compendium.example-content.classfeatures.Item.0000000000000026": {
     "identifier": "second-story-work",
     "cls": "rogue",
     "level": 3

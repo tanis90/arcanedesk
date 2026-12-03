@@ -319,7 +319,7 @@ ARCANE_FVTT_ORIGIN=http://127.0.0.1:30002 ARCANE_FVTT_CDP_PORT=9230 \
   "comparison": "matrix",
   "taskTimeoutMs": 300000,
   "cases": ["A5", "A12", "C1"],
-  "models": [{ "profile": "C:/qa/kimi-a3", "provider": "deepseek-for-benchmark", "model": "deepseek-flash" }]
+  "models": [{ "profile": "C:/qa/<profile>", "provider": "deepseek-for-benchmark", "model": "deepseek-flash" }]
 }
 ```
 

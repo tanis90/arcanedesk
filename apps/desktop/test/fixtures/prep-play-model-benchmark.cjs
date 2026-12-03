@@ -95,8 +95,7 @@ app.whenReady().then(async () => {
     socket.close(); console.log(JSON.stringify({ status: report.status, output })); app.exit(0); return;
   }
   if (option("edge-cases", "false") === "true") {
-    await require("./prep-play-world-edge-cases.cjs")({ evaluate, sourceId, combatId, fixture, report, save, root, runId, revision: revisions.candidate, replayReport: option("replay-report") });
-    socket.close(); console.log(JSON.stringify({ status: report.status, output })); app.exit(0); return;
+    throw Error("--edge-cases needs the private QA copy of prep-play-world-edge-cases.cjs; the public tree no longer carries real-production content fixtures.");
   }
   if (option("queue-checks", "false") === "true") {
     await require("./prep-play-world-queue.cjs")({ evaluate, sourceId, targetId, report, save, root, runId, revision: revisions.candidate, page });

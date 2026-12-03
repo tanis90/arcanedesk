@@ -20,19 +20,16 @@ cases.cjs保存实际任务正文与参考卡的一组选择；模型只通过ad
 
 history/character-skill-v2.md与history/pilot-controls-v2.json保存首轮旧输入和超时调整证据，不再参与新运行。首轮四次180秒、其余300秒，不混算。run-pilot.mjs是该历史批次的一次性编排，勿用它启动新实验。
 
-sources.json定位参考来源；source-aliases-v3.json保存已审核能力来源；spell-metadata.json保存319条固定SRD5.1元数据。规则数据只用于验收，不额外注入模型。runtime.cjs创建器已修正技能关联属性并使用体型骰追加HP；新参考卡为v3，旧卡不覆盖。
+sources.json定位参考来源；source-aliases-v3.json保存已审核能力来源；二者在公开树中使用中性占位 ID，真实来源映射只保留在私有 QA。spell-metadata.json保存319条固定SRD5.1元数据。规则数据只用于验收，不额外注入模型。runtime.cjs创建器已修正技能关联属性并使用体型骰追加HP；新参考卡为v3，旧卡不覆盖。
 
 ## 检查
 
 ~~~powershell
 node apps/desktop/test/character-benchmark/policy.test.mjs
-node apps/desktop/test/character-benchmark/verify-v3.test.mjs
-node apps/desktop/test/character-benchmark/adapter.test.mjs
-node apps/desktop/test/character-benchmark/verify-review.test.mjs
-node apps/desktop/test/character-benchmark/verify-v3-preservation.test.mjs
+node apps/desktop/test/character-benchmark/matrix-model-adapter.test.mjs
 ~~~
 
-前3项可离线运行；后2项需本机v3参考快照，首次先运行run-review。可用 --artifacts 指定归档目录。历史v2回归可用 verify-review.test.mjs --verifier=v2，不能将旧正例通过当成v3通过。
+公开树只保留不依赖真实合集内容的单元测试。涉及真实合集快照的 verify-v3、adapter、verify-review 与 preservation 回归已移至私有 QA；公开的 `sources.json` 和 `source-aliases-v3.json` 只保留中性占位 ID，不再包含生产文档 UUID。
 
 通过表示已编码配置满足，非全功能自动化认证。法术逐级获取分布只作诊断；未知来源、语言、完整装备组合和实际职业动作须单列人工审查。CR重评未实现，auto pack不改动。
 

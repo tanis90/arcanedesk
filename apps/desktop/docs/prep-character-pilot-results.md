@@ -2,7 +2,7 @@
 
 24 次既定试跑已终止并只读审计：6题 × 2模型 × 2臂，每组合一次。下表为统一 v3 验收器对原快照的重判，没有重跑模型、没有替模型修卡。
 
-通过仅指已编码配置检查及按时完成；不认证完整起始装备、语言和实战自动化。详见[使用手册](prep-character-benchmark-manual.md)、[验收修订记录](prep-character-benchmark-audit.md)与[逐项JSON](prep-character-pilot-regrade-v3.json)。
+通过仅指已编码配置检查及按时完成；不认证完整起始装备、语言和实战自动化。详见[使用手册](prep-character-benchmark-manual.md)、[验收修订记录](prep-character-benchmark-audit.md)与逐项 JSON（完整数据已移至私有 QA）。
 
 供应商错误 1 次，超时 4 次，均保留为原始尝试，没有重放到成功。供应商错误不能归因于模型车卡能力。
 

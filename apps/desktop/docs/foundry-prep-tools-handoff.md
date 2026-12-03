@@ -111,13 +111,13 @@
 
 ### 5.4 如何重跑
 
-参考配置：`C:/qa/kimi/suite-a123-r4.json`（或复制一份改 `outputDir`）。关键字段：
+参考配置：`C:/qa/<suite>/suite-a123-r4.json`（或复制一份改 `outputDir`）。关键字段：
 
 ```json
 {
   "models": [{ "model": "deepseek-flash", "provider": "deepseek", "profile": "C:/..." }],
   "fixtureReport": "C:/Users/.../prep-benchmark-fixture-*.json",
-  "outputDir": "C:/qa/kimi/suite-a123-rNEXT",
+  "outputDir": "C:/qa/<suite>/suite-a123-rNEXT",
   "cases": ["A1","A2","A3"],
   "comparison": "catalog",
   "taskTimeoutMs": 300000
@@ -128,7 +128,7 @@
 
 ```bash
 cd apps/desktop/test/character-benchmark
-node run-suite.mjs --config=C:/qa/kimi/suite-a123-rNEXT.json
+node run-suite.mjs --config=C:/qa/<suite>/suite-a123-rNEXT.json
 ```
 
 重跑前确保：Chrome 调试端口 9230 可用、Foundry 页签在 `http://127.0.0.1:30000/game`、GM 已登录、fixture 场景激活。

@@ -10,7 +10,7 @@
 - 初始代码56daaaf；期间提交仅记录本轮结果，冻结输入指纹保持一致。未修改auto pack、未修补失败卡后重评分、未重跑挑选成绩。
 - 24个预定组合完整且唯一，全部正常返回并独立审计，无供应商错误、超时或未结算工具调用。当前输入文件和逐报告配置/hash核对通过。
 
-[逐项验收证据及输入指纹](prep-character-reviewed-v7-evidence.json)、[逐次耗时与调用](prep-character-reviewed-v7-progress.json)、[失败复核旁注](prep-character-reviewed-v7-notes.md)。原始会话和报告位于本机TEMP的两个私有benchmark profile，批次manifest在TEMP/character-reviewed-v7-1788955489849；仓库证据保留原始audit的SHA256，不包含API key或私有思考内容。
+逐项验收证据及输入指纹（完整数据已移至私有 QA）、[逐次耗时与调用](prep-character-reviewed-v7-progress.json)、[失败复核旁注](prep-character-reviewed-v7-notes.md)。原始会话和报告位于本机TEMP的两个私有benchmark profile，批次manifest在TEMP/character-reviewed-v7-1788955489849；仓库证据保留原始audit的SHA256，不包含API key或私有思考内容。
 
 ## 正确率优先
 

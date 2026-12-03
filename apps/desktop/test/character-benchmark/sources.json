@@ -41,12 +41,12 @@
       "identifier": "sculpt-spells"
     },
     {
-      "uuid": "Compendium.arcane-dnd5e-2014-automation.basicweapons.Item.F567808128333146",
+      "uuid": "Compendium.example-content.basicweapons.Item.0000000000000001",
       "type": "weapon",
       "identifier": "quarterstaff"
     },
     {
-      "uuid": "Compendium.arcane-dnd5e-2014-automation.basicweapons.Item.78342EC246D19CE6",
+      "uuid": "Compendium.example-content.basicweapons.Item.0000000000000002",
       "type": "weapon",
       "identifier": "dagger"
     },
@@ -61,92 +61,92 @@
       "identifier": "spellbook"
     },
     {
-      "uuid": "Compendium.arcane-dnd5e-2014-automation.spells.Item.EOmsUcFQJTfG2oio",
+      "uuid": "Compendium.example-content.spells.Item.0000000000000003",
       "type": "spell",
       "identifier": "fire-bolt"
     },
     {
-      "uuid": "Compendium.arcane-dnd5e-2014-automation.spells.Item.Utk1OQRwYkMkFRD3",
+      "uuid": "Compendium.example-content.spells.Item.0000000000000004",
       "type": "spell",
       "identifier": "mage-hand"
     },
     {
-      "uuid": "Compendium.arcane-dnd5e-2014-automation.spells.Item.udsLtG0BugXHR2JQ",
+      "uuid": "Compendium.example-content.spells.Item.0000000000000005",
       "type": "spell",
       "identifier": "prestidigitation"
     },
     {
-      "uuid": "Compendium.arcane-dnd5e-2014-automation.spells.Item.ctW81uiX56xZR2c5",
+      "uuid": "Compendium.example-content.spells.Item.0000000000000006",
       "type": "spell",
       "identifier": "ray-of-frost"
     },
     {
-      "uuid": "Compendium.arcane-dnd5e-2014-automation.spells.Item.CKZTpZlxj7hjjo2H",
+      "uuid": "Compendium.example-content.spells.Item.0000000000000007",
       "type": "spell",
       "identifier": "mage-armor"
     },
     {
-      "uuid": "Compendium.arcane-dnd5e-2014-automation.spells.Item.z1mx84ONwkXKUZd7",
+      "uuid": "Compendium.example-content.spells.Item.0000000000000008",
       "type": "spell",
       "identifier": "shield"
     },
     {
-      "uuid": "Compendium.arcane-dnd5e-2014-automation.spells.Item.41JIhpDyM9Anm7cs",
+      "uuid": "Compendium.example-content.spells.Item.0000000000000009",
       "type": "spell",
       "identifier": "magic-missile"
     },
     {
-      "uuid": "Compendium.arcane-dnd5e-2014-automation.spells.Item.ghXTfe7sgCbgf1Q8",
+      "uuid": "Compendium.example-content.spells.Item.0000000000000010",
       "type": "spell",
       "identifier": "detect-magic"
     },
     {
-      "uuid": "Compendium.arcane-dnd5e-2014-automation.spells.Item.3OZnNhunvRtPOQmH",
+      "uuid": "Compendium.example-content.spells.Item.0000000000000011",
       "type": "spell",
       "identifier": "identify"
     },
     {
-      "uuid": "Compendium.arcane-dnd5e-2014-automation.spells.Item.JGT5bNqu9REL7Fuz",
+      "uuid": "Compendium.example-content.spells.Item.0000000000000012",
       "type": "spell",
       "identifier": "find-familiar"
     },
     {
-      "uuid": "Compendium.arcane-dnd5e-2014-automation.spells.Item.pub0OWVEB71XQx1n",
+      "uuid": "Compendium.example-content.spells.Item.0000000000000013",
       "type": "spell",
       "identifier": "feather-fall"
     },
     {
-      "uuid": "Compendium.arcane-dnd5e-2014-automation.spells.Item.KhwiSi9fwVfUPtku",
+      "uuid": "Compendium.example-content.spells.Item.0000000000000014",
       "type": "spell",
       "identifier": "sleep"
     },
     {
-      "uuid": "Compendium.arcane-dnd5e-2014-automation.spells.Item.1N8dDMMgZ1h1YJ3B",
+      "uuid": "Compendium.example-content.spells.Item.0000000000000015",
       "type": "spell",
       "identifier": "invisibility"
     },
     {
-      "uuid": "Compendium.arcane-dnd5e-2014-automation.spells.Item.wqfAVANuQonNBgnL",
+      "uuid": "Compendium.example-content.spells.Item.0000000000000016",
       "type": "spell",
       "identifier": "misty-step"
     },
     {
-      "uuid": "Compendium.arcane-dnd5e-2014-automation.spells.Item.X4c8xCkmF8U9HUMz",
+      "uuid": "Compendium.example-content.spells.Item.0000000000000017",
       "type": "spell",
       "identifier": "mirror-image"
     },
     {
-      "uuid": "Compendium.arcane-dnd5e-2014-automation.spells.Item.UJJu9c2UvCzVljiP",
+      "uuid": "Compendium.example-content.spells.Item.0000000000000018",
       "type": "spell",
       "identifier": "web"
     },
     {
-      "uuid": "Compendium.arcane-dnd5e-2014-automation.spells.Item.ztgcdrWPshKRpFd0",
+      "uuid": "Compendium.example-content.spells.Item.0000000000000019",
       "type": "spell",
       "identifier": "fireball"
     },
     {
-      "uuid": "Compendium.arcane-dnd5e-2014-automation.spells.Item.Ek45cBpVXvJdv1Qy",
+      "uuid": "Compendium.example-content.spells.Item.0000000000000020",
       "type": "spell",
       "identifier": "counterspell"
     }
@@ -203,7 +203,7 @@
       "identifier": "dueling"
     },
     {
-      "uuid": "Compendium.arcane-dnd5e-2014-automation.basicweapons.Item.ACF6564A64EEDF3D",
+      "uuid": "Compendium.example-content.basicweapons.Item.0000000000000021",
       "type": "weapon",
       "identifier": "longsword"
     },
@@ -218,7 +218,7 @@
       "identifier": "chain-mail"
     },
     {
-      "uuid": "Compendium.arcane-dnd5e-2014-automation.basicweapons.Item.5680E5DF807D71EA",
+      "uuid": "Compendium.example-content.basicweapons.Item.0000000000000022",
       "type": "weapon",
       "identifier": "handaxe"
     }
@@ -260,7 +260,7 @@
       "identifier": "channel-divinity-turn-undead"
     },
     {
-      "uuid": "Compendium.dnd5e.classfeatures.Item.68bYIOvx6rIqnlOW",
+      "uuid": "Compendium.dnd5e.classfeatures.Item.0000000000000001",
       "type": "feat",
       "identifier": "bonus-proficiency"
     },
@@ -285,12 +285,12 @@
       "identifier": "stonecunning"
     },
     {
-      "uuid": "Compendium.arcane-dnd5e-2014-automation.basicweapons.Item.6007BDFC48583052",
+      "uuid": "Compendium.example-content.basicweapons.Item.0000000000000023",
       "type": "weapon",
       "identifier": "light-hammer"
     },
     {
-      "uuid": "Compendium.arcane-dnd5e-2014-automation.basicweapons.Item.FA55F1F44608ED67",
+      "uuid": "Compendium.example-content.basicweapons.Item.0000000000000024",
       "type": "weapon",
       "identifier": "mace"
     },
@@ -305,72 +305,72 @@
       "identifier": "chain-mail"
     },
     {
-      "uuid": "Compendium.arcane-dnd5e-2014-automation.basicweapons.Item.15A3A6D6FEF0A465",
+      "uuid": "Compendium.example-content.basicweapons.Item.0000000000000025",
       "type": "weapon",
       "identifier": "light-crossbow"
     },
     {
-      "uuid": "Compendium.arcane-dnd5e-2014-automation.spells.Item.P7mF2MxSuVJwHRRY",
+      "uuid": "Compendium.example-content.spells.Item.0000000000000026",
       "type": "spell",
       "identifier": "guidance"
     },
     {
-      "uuid": "Compendium.arcane-dnd5e-2014-automation.spells.Item.n9pJzTDsAwQxJVRl",
+      "uuid": "Compendium.example-content.spells.Item.0000000000000027",
       "type": "spell",
       "identifier": "sacred-flame"
     },
     {
-      "uuid": "Compendium.arcane-dnd5e-2014-automation.spells.Item.MUO1uYN7JR1hm4dR",
+      "uuid": "Compendium.example-content.spells.Item.0000000000000028",
       "type": "spell",
       "identifier": "thaumaturgy"
     },
     {
-      "uuid": "Compendium.arcane-dnd5e-2014-automation.spells.Item.o8Dh7fblk1d16tnO",
+      "uuid": "Compendium.example-content.spells.Item.0000000000000029",
       "type": "spell",
       "identifier": "healing-word"
     },
     {
-      "uuid": "Compendium.arcane-dnd5e-2014-automation.spells.Item.gvdA9nPuWLck4tBl",
+      "uuid": "Compendium.example-content.spells.Item.0000000000000030",
       "type": "spell",
       "identifier": "sanctuary"
     },
     {
-      "uuid": "Compendium.arcane-dnd5e-2014-automation.spells.Item.arzCrMRgcNiQuh43",
+      "uuid": "Compendium.example-content.spells.Item.0000000000000031",
       "type": "spell",
       "identifier": "command"
     },
     {
-      "uuid": "Compendium.arcane-dnd5e-2014-automation.spells.Item.ghXTfe7sgCbgf1Q8",
+      "uuid": "Compendium.example-content.spells.Item.0000000000000010",
       "type": "spell",
       "identifier": "detect-magic"
     },
     {
-      "uuid": "Compendium.arcane-dnd5e-2014-automation.spells.Item.7buEm5KhI5lP8m1z",
+      "uuid": "Compendium.example-content.spells.Item.0000000000000032",
       "type": "spell",
       "identifier": "guiding-bolt"
     },
     {
-      "uuid": "Compendium.arcane-dnd5e-2014-automation.spells.Item.Opwh2PdX4runSBlm",
+      "uuid": "Compendium.example-content.spells.Item.0000000000000033",
       "type": "spell",
       "identifier": "aid"
     },
     {
-      "uuid": "Compendium.arcane-dnd5e-2014-automation.spells.Item.8dzaICjGy6mTUaUr",
+      "uuid": "Compendium.example-content.spells.Item.0000000000000034",
       "type": "spell",
       "identifier": "bless"
     },
     {
-      "uuid": "Compendium.arcane-dnd5e-2014-automation.spells.Item.uUWb1wZgtMou0TVP",
+      "uuid": "Compendium.example-content.spells.Item.0000000000000035",
       "type": "spell",
       "identifier": "cure-wounds"
     },
     {
-      "uuid": "Compendium.arcane-dnd5e-2014-automation.spells.Item.F0GsG0SJzsIOacwV",
+      "uuid": "Compendium.example-content.spells.Item.0000000000000036",
       "type": "spell",
       "identifier": "lesser-restoration"
     },
     {
-      "uuid": "Compendium.arcane-dnd5e-2014-automation.spells.Item.JbxsYXxSOTZbf9I0",
+      "uuid": "Compendium.example-content.spells.Item.0000000000000037",
       "type": "spell",
       "identifier": "spiritual-weapon"
     }
@@ -506,92 +506,92 @@
       "identifier": "sculpt-spells"
     },
     {
-      "uuid": "Compendium.arcane-dnd5e-2014-automation.spells.Item.EOmsUcFQJTfG2oio",
+      "uuid": "Compendium.example-content.spells.Item.0000000000000003",
       "type": "spell",
       "identifier": "fire-bolt"
     },
     {
-      "uuid": "Compendium.arcane-dnd5e-2014-automation.spells.Item.Utk1OQRwYkMkFRD3",
+      "uuid": "Compendium.example-content.spells.Item.0000000000000004",
       "type": "spell",
       "identifier": "mage-hand"
     },
     {
-      "uuid": "Compendium.arcane-dnd5e-2014-automation.spells.Item.udsLtG0BugXHR2JQ",
+      "uuid": "Compendium.example-content.spells.Item.0000000000000005",
       "type": "spell",
       "identifier": "prestidigitation"
     },
     {
-      "uuid": "Compendium.arcane-dnd5e-2014-automation.spells.Item.ctW81uiX56xZR2c5",
+      "uuid": "Compendium.example-content.spells.Item.0000000000000006",
       "type": "spell",
       "identifier": "ray-of-frost"
     },
     {
-      "uuid": "Compendium.arcane-dnd5e-2014-automation.spells.Item.CKZTpZlxj7hjjo2H",
+      "uuid": "Compendium.example-content.spells.Item.0000000000000007",
       "type": "spell",
       "identifier": "mage-armor"
     },
     {
-      "uuid": "Compendium.arcane-dnd5e-2014-automation.spells.Item.z1mx84ONwkXKUZd7",
+      "uuid": "Compendium.example-content.spells.Item.0000000000000008",
       "type": "spell",
       "identifier": "shield"
     },
     {
-      "uuid": "Compendium.arcane-dnd5e-2014-automation.spells.Item.41JIhpDyM9Anm7cs",
+      "uuid": "Compendium.example-content.spells.Item.0000000000000009",
       "type": "spell",
       "identifier": "magic-missile"
     },
     {
-      "uuid": "Compendium.arcane-dnd5e-2014-automation.spells.Item.ghXTfe7sgCbgf1Q8",
+      "uuid": "Compendium.example-content.spells.Item.0000000000000010",
       "type": "spell",
       "identifier": "detect-magic"
     },
     {
-      "uuid": "Compendium.arcane-dnd5e-2014-automation.spells.Item.3OZnNhunvRtPOQmH",
+      "uuid": "Compendium.example-content.spells.Item.0000000000000011",
       "type": "spell",
       "identifier": "identify"
     },
     {
-      "uuid": "Compendium.arcane-dnd5e-2014-automation.spells.Item.JGT5bNqu9REL7Fuz",
+      "uuid": "Compendium.example-content.spells.Item.0000000000000012",
       "type": "spell",
       "identifier": "find-familiar"
     },
     {
-      "uuid": "Compendium.arcane-dnd5e-2014-automation.spells.Item.pub0OWVEB71XQx1n",
+      "uuid": "Compendium.example-content.spells.Item.0000000000000013",
       "type": "spell",
       "identifier": "feather-fall"
     },
     {
-      "uuid": "Compendium.arcane-dnd5e-2014-automation.spells.Item.KhwiSi9fwVfUPtku",
+      "uuid": "Compendium.example-content.spells.Item.0000000000000014",
       "type": "spell",
       "identifier": "sleep"
     },
     {
-      "uuid": "Compendium.arcane-dnd5e-2014-automation.spells.Item.1N8dDMMgZ1h1YJ3B",
+      "uuid": "Compendium.example-content.spells.Item.0000000000000015",
       "type": "spell",
       "identifier": "invisibility"
     },
     {
-      "uuid": "Compendium.arcane-dnd5e-2014-automation.spells.Item.wqfAVANuQonNBgnL",
+      "uuid": "Compendium.example-content.spells.Item.0000000000000016",
       "type": "spell",
       "identifier": "misty-step"
     },
     {
-      "uuid": "Compendium.arcane-dnd5e-2014-automation.spells.Item.X4c8xCkmF8U9HUMz",
+      "uuid": "Compendium.example-content.spells.Item.0000000000000017",
       "type": "spell",
       "identifier": "mirror-image"
     },
     {
-      "uuid": "Compendium.arcane-dnd5e-2014-automation.spells.Item.UJJu9c2UvCzVljiP",
+      "uuid": "Compendium.example-content.spells.Item.0000000000000018",
       "type": "spell",
       "identifier": "web"
     },
     {
-      "uuid": "Compendium.arcane-dnd5e-2014-automation.spells.Item.ztgcdrWPshKRpFd0",
+      "uuid": "Compendium.example-content.spells.Item.0000000000000019",
       "type": "spell",
       "identifier": "fireball"
     },
     {
-      "uuid": "Compendium.arcane-dnd5e-2014-automation.spells.Item.Ek45cBpVXvJdv1Qy",
+      "uuid": "Compendium.example-content.spells.Item.0000000000000020",
       "type": "spell",
       "identifier": "counterspell"
     }

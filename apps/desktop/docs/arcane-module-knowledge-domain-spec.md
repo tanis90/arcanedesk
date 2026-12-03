@@ -2,7 +2,7 @@
 
 > 日期：2026-09-17
 > 状态：待实施（arcanedesk 侧已拍板走"改模块数据"方案）
-> 目标仓库：`arcanedesk-fvtt-mods-private`（模块 `arcane-dnd5e-2014-automation`）
+> 目标：`arcane-dnd5e-2014-automation` 模块的私有内容源与构建管线；本文只描述需求与验收，不指引公开仓路径。
 > 提出方：arcanedesk 备团工具 e2e 矩阵（`arcanedesk-prep-play`，全职业子职业 sweep 二扫）
 > 参照格式：同目录 `arcane-module-bonus-proficiency-spec.md`
 
@@ -34,10 +34,10 @@ PHB 2014 原文（Knowledge Domain, Blessings of Knowledge）：
 
 arcane 包（`arcane-dnd5e-2014-automation.subclasses`，identifier `knowledge-domain`，名称「知识领域 Knowledge Domain」）L1 实测（COS 世界，Foundry 13.351 / dnd5e 5.3.3，2026-09-17 经 fvtt-cli debug-eval 取数）：
 
-| advancement id | 标题 | 模式 | 配置 | 对应规则段 |
+| 槽位 | 标题 | 模式 | 配置 | 对应规则段 |
 |---|---|---|---|---|
-| `U054nyZPLUmE6cBU` | 知识祝福 | `default` | choices: [{count 2, pool: `languages:standard:*` + `languages:exotic` + `languages:exotic:*`}] | ① 语言 ✓ |
-| `RfNcL3EpBJbmd0kG` | 知识祝福 | `expertise` | choices: [{count 2, pool: `skills:arc/his/nat/rel`}] | ③ 双倍 ✓ |
+| 语言槽 | 知识祝福 | `default` | choices: [{count 2, pool: `languages:standard:*` + `languages:exotic` + `languages:exotic:*`}] | ① 语言 ✓ |
+| 双倍槽 | 知识祝福 | `expertise` | choices: [{count 2, pool: `skills:arc/his/nat/rel`}] | ③ 双倍 ✓ |
 | — | — | — | **缺失** | ② 授予熟练 ✗ |
 
 关键机制事实：dnd5e 原生 `TraitAdvancement.apply` 里，`mode === "expertise"` 且目标当前值为 0（未熟练）时**静默跳过、不写任何值**。expertise 模式只双倍、不代授。所以"授予"必须由一个独立的 default 模式槽完成，包里没有就是没有。
@@ -61,7 +61,7 @@ SRD 官方包（`dnd5e.subclasses`）无知识领域（不在免费 SRD 5.1 范�
   - `choices: [{ count: 2, pool: ["skills:arc", "skills:his", "skills:nat", "skills:rel"] }]`
 - **id**：新生成稳定 16 字符 id。
 
-现有的 expertise 双倍槽（`RfNcL3EpBJbmd0kG`）与 default 语言槽（`U054nyZPLUmE6cBU`）**保持不动**。
+现有的 expertise 双倍槽与 default 语言槽**保持不动**。
 
 ### 4.2 排序无需干预（但请在验证中断言）
 
@@ -107,13 +107,13 @@ dnd5e `TraitAdvancement.sortingValueForLevel` 的 modeOrder 把 `default` 排在
 
 同包另有一处内容数据问题，已在 sweep 二扫中登记，一并交给修包人：
 
-`way-of-the-kensei`（剑圣宗 Way of the Kensei）L3「剑圣武器（远程）」（advancement id `rxzZASzhM1wpndsL`）建成：
+`way-of-the-kensei`（剑圣宗 Way of the Kensei）L3「剑圣武器（远程）」advancement 建成：
 
 - `mode: "default"`，`choices: []`，`grants: ["weapon:sim:dart", "weapon:sim:lightcrossbow", "weapon:sim:shortbow", "weapon:sim:sling", "weapon:mar:blowgun", "weapon:mar:handcrossbow", "weapon:mar:longbow"]` —— **7 件远程武器熟练全部固定授予**。
 
 XGE 原文（Kensei Weapons）："Choose two types of weapons to be your kensei weapons: one melee weapon and one ranged weapon."——远程同样是 **7 选 1**，不是全授。落卡比规则多 6 件熟练。
 
-对照：同条目 L3「剑圣武器（近战）」（`udGLth7QYlXXvjzg`）建模正确（choices: [{count 1, pool: 21 显式键}]，grants 空）。
+对照：同条目 L3「剑圣武器（近战）」advancement 建模正确（choices: [{count 1, pool: 21 显式键}]，grants 空）。
 
 修法：把远程槽的 7 个键从 `grants` 挪进 `choices: [{ count: 1, pool: [...7 键] }]`，`grants` 置空。
 
