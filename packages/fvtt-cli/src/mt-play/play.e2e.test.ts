@@ -354,6 +354,104 @@ describe("mtcompat actor read and edit", () => {
     });
   });
 
+  it("adds current-runtime durability to stdout and the full receipt without changing verification", async () => {
+    await withFakeCdp([], async server => {
+      addPlay(server);
+      const directory = await tempDirectory();
+      const statePath = join(directory, "actor-state.json");
+      const outPath = join(directory, "edit-receipt.json");
+      await run(server, [
+        "actor-read",
+        "--actor-uuid",
+        "Actor.actor-1",
+        "--include",
+        "items",
+        "--state-out",
+        statePath,
+      ]);
+
+      const edit = await run(server, [
+        "actor-edit",
+        "--actor-uuid",
+        "Actor.actor-1",
+        "--json",
+        JSON.stringify({ changes: { name: "Durable" } }),
+        "--read-state",
+        statePath,
+        "--request-id",
+        "durable-1",
+        "--yes",
+        "--out",
+        outPath,
+      ]);
+      expect(edit.code, edit.stdout + edit.stderr).toBe(0);
+      const expected = {
+        status: "not-verified",
+        verificationScope: "current-runtime",
+      };
+      expect(edit.json.data.durability).toEqual(expected);
+      const saved = JSON.parse(await readFile(outPath, "utf8"));
+      expect(saved.durability).toEqual(expected);
+      expect(saved.verification).toEqual(edit.json.data.verification);
+      expect(saved.steps).toEqual(saved.verification);
+      expect(saved.verification).toContainEqual(
+        expect.objectContaining({ step: "name", state: "completed" })
+      );
+    });
+  });
+
+  it("keeps a durability verdict supplied by the page runtime", async () => {
+    await withFakeCdp([], async server => {
+      const play = addPlay(server);
+      const original = play.page.globals.__MT_AGENT_RUNTIME__;
+      play.page.globals.__MT_AGENT_RUNTIME__ = async (
+        action: string,
+        args: unknown,
+        options: unknown
+      ) => {
+        const receipt = await original(action, args, options);
+        return action === "actorEdit"
+          ? {
+              ...receipt,
+              durability: { status: "persisted", verificationScope: "new-session" },
+            }
+          : receipt;
+      };
+      const directory = await tempDirectory();
+      const statePath = join(directory, "actor-state.json");
+      const outPath = join(directory, "edit-receipt.json");
+      await run(server, [
+        "actor-read",
+        "--actor-uuid",
+        "Actor.actor-1",
+        "--include",
+        "items",
+        "--state-out",
+        statePath,
+      ]);
+
+      const edit = await run(server, [
+        "actor-edit",
+        "--actor-uuid",
+        "Actor.actor-1",
+        "--json",
+        JSON.stringify({ changes: { name: "Persisted" } }),
+        "--read-state",
+        statePath,
+        "--request-id",
+        "durable-2",
+        "--yes",
+        "--out",
+        outPath,
+      ]);
+      expect(edit.code, edit.stdout + edit.stderr).toBe(0);
+      const expected = { status: "persisted", verificationScope: "new-session" };
+      expect(edit.json.data.durability).toEqual(expected);
+      const saved = JSON.parse(await readFile(outPath, "utf8"));
+      expect(saved.durability).toEqual(expected);
+    });
+  });
+
   it("validates --yes, identity, world and GM", async () => {
     await withFakeCdp([], async server => {
       const play = addPlay(server);

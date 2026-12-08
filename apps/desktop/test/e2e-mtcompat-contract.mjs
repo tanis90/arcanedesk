@@ -136,6 +136,20 @@ function digest(bytes) {
   return createHash("sha256").update(bytes).digest("hex");
 }
 
+const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
+
+/** Poll an async read until the predicate accepts it, returning the last value either way. */
+async function waitForValue(load, predicate, timeoutMs = 20_000, intervalMs = 300) {
+  const started = Date.now();
+  let value = null;
+  for (;;) {
+    try { value = await load(); } catch { value = null; }
+    if (value && predicate(value)) return { ok: true, value, waitedMs: Date.now() - started };
+    if (Date.now() - started >= timeoutMs) return { ok: false, value, waitedMs: Date.now() - started };
+    await delay(intervalMs);
+  }
+}
+
 async function fetchStatus(url) {
   try {
     const response = await fetch(url, { cache: "no-store", signal: AbortSignal.timeout(15_000) });
@@ -175,6 +189,7 @@ function createPageContents(page) {
   page.on("close", () => emit("destroyed"));
   return {
     isDestroyed: () => page.isClosed(),
+    getURL: () => page.url(),
     executeJavaScript: (code) => page.evaluate(code),
     on: add,
     off: remove,
@@ -314,6 +329,7 @@ async function main() {
     const { readFoundryPageState, readPageAgentRuntimeSource, evaluateNavigationSafe } = await import(pathToFileURL(path.join(AZ, "foundry-web.js")).href);
     const { captureFoundryInputContext } = await import(pathToFileURL(path.join(AZ, "foundry-input-context.js")).href);
     const { AgentHost } = await import(pathToFileURL(path.join(AZ, "agent-host.js")).href);
+    const { MtLobbyClient } = await import(pathToFileURL(path.join(AZ, "mt-lobby-client.js")).href);
     const { PAGE_PROFILES } = await import(pathToFileURL(path.join(AZ, "page-profiles.js")).href);
 
     const createRuntime = runtimeSource => createMtcompatRuntimeClient({
@@ -406,6 +422,10 @@ async function main() {
       taskStorageDir: path.join(workDir, "tasks"),
     });
     host.describeCurrent = () => ({ id: "contract-e2e" });
+    host.lobbyClientInstance = new MtLobbyClient({
+      getWebContents: () => contents,
+      isTrustedLobbyUrl: url => url.startsWith(`${ORIGIN}/`),
+    });
     const inputContext = await captureFoundryInputContext(contents);
     if (!inputContext?.world?.id) throw new Error("captureFoundryInputContext returned no world");
     check("setup.input-binding", inputContext.world.id === campaignId && inputContext.world.origin === ORIGIN, inputContext);
@@ -447,7 +467,7 @@ async function main() {
     // ---- worldInfo --------------------------------------------------------
     const world = await invoke("world_status", {});
     check("world.info", world.details?.runtime?.name === "mt-agent-runtime"
-      && world.details?.runtime?.protocolVersion === 3
+      && world.details?.runtime?.protocolVersion === compatRuntime.protocolVersion
       && world.details?.world?.id === campaignId
       && world.details?.user?.isGM === true
       && String(world.details?.page?.path ?? "").endsWith("/play.html"), {
@@ -1048,8 +1068,10 @@ async function main() {
       && advanced.details?.verification?.classUuid === fighter?.uuid
       && advanced.details?.verification?.race?.uuid === human?.uuid
       && advanced.details?.verification?.hp?.max > 0
-      && advanced.details?.verification?.itemCount > 0, {
-      status: advanced.details?.status, code: advanced.details?.code,
+      && advanced.details?.verification?.itemCount > 0
+      && advanced.details?.durability?.status === "not-verified"
+      && advanced.details?.durability?.verificationScope === "current-runtime", {
+      status: advanced.details?.status, code: advanced.details?.code, durability: advanced.details?.durability,
       level: advanced.details?.verification?.level,
       classUuid: advanced.details?.verification?.classUuid,
       race: advanced.details?.verification?.race,
@@ -1063,6 +1085,71 @@ async function main() {
       && fighterAfter.details?.hp?.max >= 10, {
       items: fighterItemNames, hp: fighterAfter.details?.hp,
       receiptHp: advanced.details?.verification?.hp,
+    });
+
+    // ---- persistence proof: the same-page verification is not a survival proof ----
+    // The old B1 regression showed 5 items on the page and 0 after a refresh. Wait for the
+    // backend collection, then reload the real document and read through the real host tools.
+    const fighterActorId = String(fighterActorUuid ?? "").replace(/^Actor\./, "");
+    const restActor = async () => {
+      const list = await api.get(`/api/collections/foundry-actors/campaign/${campaignId}`);
+      const entries = Array.isArray(list) ? list : (list?.items ?? []);
+      const entry = entries.find(value => value?.foundry?._id === fighterActorId || value?._id === fighterActorId);
+      return entry?._id ? api.get(`/api/collections/foundry-actors/campaign/${campaignId}/id/${entry._id}`) : null;
+    };
+    const restDocOf = value => value?.foundry ?? value ?? {};
+    const persistedAdvance = await waitForValue(restActor, value => {
+      const doc = restDocOf(value);
+      const items = Array.isArray(doc.items) ? doc.items : [];
+      return Number(doc.system?.details?.level ?? items.find(item => item?.type === "class")?.system?.levels) === 1
+        && items.some(item => item?.type === "class")
+        && items.some(item => item?.type === "race")
+        && Number(doc.system?.attributes?.hp?.value) === Number(advanced.details?.verification?.hp?.value);
+    });
+    const persistedDoc = restDocOf(persistedAdvance.value);
+    const persistedItems = Array.isArray(persistedDoc.items) ? persistedDoc.items : [];
+    const persistedClass = persistedItems.find(item => item?.type === "class");
+    const persistedLevel = Number(persistedDoc.system?.details?.level ?? persistedClass?.system?.levels);
+    check("advancement.persisted-rest", persistedAdvance.ok === true
+      && persistedLevel === 1
+      && persistedItems.some(item => item?.type === "race")
+      && Number(persistedDoc.system?.attributes?.hp?.value) === Number(advanced.details?.verification?.hp?.value), {
+      waitedMs: persistedAdvance.waitedMs, level: persistedLevel,
+      items: persistedItems.map(item => `${item?.name}:${item?.type}`),
+      hp: persistedDoc.system?.attributes?.hp,
+    });
+
+    await page.reload({ waitUntil: "domcontentloaded", timeout: 60_000 });
+    const advanceReloadReady = await page.waitForFunction(
+      () => window.__MT_READY__ === true && typeof window.__MT_AGENT_RUNTIME__ === "function",
+      undefined, { timeout: 180_000, polling: 300 },
+    ).then(() => true, () => false);
+    await page.addScriptTag({ content: runtimeText });
+    const advanceAdoption = await adopt(null);
+    const advanceReloadedWorld = await invoke("world_status", {});
+    check("advancement.reload-runtime-ready", advanceReloadReady
+      && advanceAdoption.adopted === true && advanceAdoption.source === compatRuntime.source
+      && advanceReloadedWorld.details?.runtime?.name === "mt-agent-runtime"
+      && advanceReloadedWorld.details?.world?.id === campaignId
+      && advanceReloadedWorld.details?.user?.isGM === true, {
+      ready: advanceReloadReady, adopted: advanceAdoption.adopted, reason: advanceAdoption.reason,
+      runtime: advanceReloadedWorld.details?.runtime, world: advanceReloadedWorld.details?.world,
+      user: advanceReloadedWorld.details?.user,
+    });
+
+    const fighterAfterReload = await invoke("foundry_actor_get", { actorUuid: fighterActorUuid, include: ["items", "resources"] });
+    const reloadedItems = fighterAfterReload.details?.items ?? [];
+    const reloadedLevel = fighterAfterReload.details?.level;
+    check("advancement.persisted-new-document", fighterAfterReload.details?.actorUuid === fighterActorUuid
+      && reloadedItems.some(item => item?.type === "class")
+      && reloadedItems.some(item => item?.type === "race")
+      && reloadedLevel === 1
+      && fighterAfterReload.details?.hp?.value === advanced.details?.verification?.hp?.value
+      && fighterAfterReload.details?.hp?.max === advanced.details?.verification?.hp?.max, {
+      level: reloadedLevel, levelFromActorRead: fighterAfterReload.details?.level ?? null,
+      actorUuid: fighterAfterReload.details?.actorUuid,
+      items: reloadedItems.map(item => `${item?.name}:${item?.type}`),
+      hp: fighterAfterReload.details?.hp, receiptHp: advanced.details?.verification?.hp,
     });
 
     // ---- actorGrantItems: real sources, exact-name guard, idempotency ---
@@ -1475,6 +1562,7 @@ async function main() {
       jpegAndWebpUpload: true,
       syncPlacedTokensAcrossScenes: true,
       actorAdvanceAtLevelOne: true,
+      actorAdvancePersistenceAfterReload: true,
       actorGrantItems: true,
       sceneApplyTokenLifecycle: true,
       sceneImportFormats: true,

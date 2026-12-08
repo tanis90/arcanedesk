@@ -118,7 +118,7 @@ export function canonicalJson(value: unknown): string; // 见 §5
 
 ## 4. Artifact 与文件纪律
 
-- `--out <file>`：文件内容 = 该命令的完整结果 JSON（2 空格缩进、末尾换行），stdout 的 `data` 为投影 + `artifact`。`--state-out <file>`：文件内容 = 完整 `readState`（不是 envelope）。
+- `--out <file>`：文件内容 = 该命令的完整结果 JSON（2 空格缩进、末尾换行），stdout 的 `data` 为投影 + `artifact`。typed 写命令的完整回执与 stdout 投影带同一份 `durability`（见 §9.2）。`--state-out <file>`：文件内容 = 完整 `readState`（不是 envelope）。
 - 默认拒绝覆盖：目标已存在（含符号链接）→ `OUTPUT_FILE_EXISTS`，不写任何字节。
 - 原子写入：同目录临时文件 `.<basename>.<pid>.<rand>.tmp`，mode `0600`，写入 + fsync，再 `link(tmp, target)`（EEXIST 即拒绝）后 `unlink(tmp)`；失败时清理临时文件。父目录不存在 → `INPUT_INVALID`（不自动创建）。
 - 文件只输出调用方传入的路径形式；不输出 realpath。
@@ -283,7 +283,7 @@ static/play context 投影：
 ```
 
 - `--token-uuid` 过滤 token；`--action-query` 对 `actionRef/id/name/itemId/activityId` 做大小写无关子串匹配；`--offset/--limit` 分页扁平化 action 条目（默认 50，最大 100）。`staticContextValid` 仅 play-context：与同次调用 `staticContext` 的 `contextRef` 比较；`available` = static 定义在该 token 的 `availableActionIds` 中，narrative 动作按资源判断（与 Desktop `readPlay` 同口径）。过滤只影响 stdout；`--out` 存完整原始结果（static 与 play 分开存时用 `--out` 一次只存当前命令的结果）。
-- 写回执投影：`status/code/actorUuid/sceneUuid/revision/steps/warnings(≤50, 每条≤500 字)/verification/recovered`；其余字段丢弃，完整回执 `--out`。
+- 写回执投影：`status/code/actorUuid/sceneUuid/revision/steps/warnings(≤50, 每条≤500 字)/verification/recovered/durability`。所有经 `finishWrite`/`finishAssetWrite` 的 typed 写回执在 finish 边界先补 `durability:{status:"not-verified",verificationScope:"current-runtime"}`，再同时用于 stdout 投影和 `--out` 完整回执；runtime 已提供 `durability` 时保留原值，`rejected` 不带该字段。`completed` + `verification` 是**当前页面 runtime** 的终态；`durability.status:"not-verified"` 不表示未保存，只表示尚未用新文档/新会话证明持久化。最终持久化验收用 `navigate --url <同一 play URL> --yes` 等真实导航到新文档后重新 `actor-read` 对照；写命令不自动刷新、重开或重放。其余字段丢弃，完整回执 `--out`。
 
 ### 9.3 execute-action 解析（单次调用内）
 

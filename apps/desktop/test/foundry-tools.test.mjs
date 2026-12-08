@@ -41,6 +41,14 @@ test("new schemas reject unknown keys and unbounded selectors", () => {
   assert.equal(valid("map_scene_import", { operation: "update", sceneUuid: "Scene.s", readRef: "ref", sourcePath: "maps/church.json", readState: { sceneUuid: "Scene.s" } }), false);
 });
 
+test("actorAdvance separates current-runtime reconciliation from persistence acceptance", () => {
+  const tool = new Map(createFoundryTools({}).map(value => [value.name, value])).get("foundry_actor_advance");
+  assert.doesNotMatch(tool.description, /without follow-up reads/);
+  assert.match(tool.description, /current runtime/i);
+  assert.match(tool.description, /not-verified\/current-runtime/);
+  assert.match(tool.description, /foundry_actor_get/);
+});
+
 test("provider object schemas retain exact branch validation before host access or writes", async () => {
   const tools = new Map(createFoundryTools({}).map(tool => [tool.name, tool]));
   for (const [name, params] of [
