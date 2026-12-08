@@ -19,7 +19,7 @@
   "scripts": {
     "build": "node -e \"require('node:fs').rmSync('dist',{recursive:true,force:true})\" && tsc -p tsconfig.build.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "test": "vitest run src/foundry-runtime.test.ts",
+    "test": "npm run build && vitest run",
     "prepack": "npm run typecheck && npm test && npm run build"
   },
   "dependencies": {
@@ -28,8 +28,10 @@
   },
   "devDependencies": {
     "@types/node": "24.13.3",
+    "@types/ws": "^8.18.2",
     "typescript": "7.0.2",
-    "vitest": "4.1.11"
+    "vitest": "4.1.11",
+    "ws": "^8.23.1"
   },
   "engines": {
     "node": ">=24 <25"

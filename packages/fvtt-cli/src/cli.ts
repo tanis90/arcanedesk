@@ -1,8 +1,7 @@
 #!/usr/bin/env node
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { basename, dirname, extname, join, resolve } from "node:path";
-import { Command } from "commander";
-import { listTargets } from "./cdp-client.js";
+import { Command, CommanderError, Option } from "commander";
 import { CliError, errorToJson } from "./errors.js";
 import {
   FoundryRuntimeClient,
@@ -17,6 +16,13 @@ import {
   type FoundryTargetOptions,
 } from "./foundry-runtime.js";
 import { parseJsonInput, redactJsonSecrets, writeJson } from "./json.js";
+import {
+  MT_COMPAT_UNSUPPORTED_ALTERNATIVES,
+  registerMtCommands,
+} from "./mt-commands/index.js";
+import { redactLocalPaths } from "./output.js";
+import { listPageTargets, selectPageTarget } from "./page-target.js";
+import { parseProfileFlag, type ProfileId } from "./page-profile.js";
 
 interface GlobalOptions {
   host: string;
@@ -24,12 +30,24 @@ interface GlobalOptions {
   targetId?: string;
   targetUrl?: string;
   foreground?: boolean;
+  profile?: "auto" | ProfileId;
 }
 
 const sensitiveOutputValues = new Set<string>();
 
 function writeSafeJson(value: unknown): void {
   writeJson(redactJsonSecrets(value, sensitiveOutputValues));
+}
+
+function redactJsonPaths(value: unknown): unknown {
+  if (typeof value === "string") return redactLocalPaths(value);
+  if (Array.isArray(value)) return value.map(redactJsonPaths);
+  if (value && typeof value === "object") {
+    return Object.fromEntries(
+      Object.entries(value).map(([key, nested]) => [key, redactJsonPaths(nested)])
+    );
+  }
+  return value;
 }
 
 function cdpOptions(command: Command): FoundryTargetOptions {
@@ -42,15 +60,67 @@ function cdpOptions(command: Command): FoundryTargetOptions {
   };
 }
 
+const MTCOMPAT_FALLBACK_CODES = new Set([
+  "TARGET_UNAVAILABLE",
+  "ERR_CDP_UNREACHABLE",
+  "ERR_CDP_HTTP",
+  "ERR_CDP_BAD_TARGET_LIST",
+]);
+
+async function assertMtCompatRouting(
+  command: Command,
+  opts: GlobalOptions
+): Promise<void> {
+  let selection: Awaited<ReturnType<typeof selectPageTarget>>;
+  try {
+    selection = await selectPageTarget({
+      endpoint: {
+        host: opts.host,
+        port: Number.parseInt(opts.port, 10),
+      },
+      ...(opts.targetId ? { targetId: opts.targetId } : {}),
+      ...(opts.targetUrl ? { targetUrl: opts.targetUrl } : {}),
+      profile: parseProfileFlag(opts.profile ?? process.env.ARCANE_FVTT_PROFILE),
+      pageKinds: ["game", "join", "play", "lobby", "auth"],
+    });
+  } catch (error) {
+    if (error instanceof CliError && MTCOMPAT_FALLBACK_CODES.has(error.code)) return;
+    throw error;
+  }
+
+  if (selection.profile !== "mtcompat") return;
+
+  const name = command.name();
+  const alternatives = MT_COMPAT_UNSUPPORTED_ALTERNATIVES[name] ?? [];
+  const message = alternatives.length
+    ? `${name} is not supported on mtcompat pages; use ${alternatives.join(" or ")}`
+    : `${name} is not supported on mtcompat pages`;
+  throw new CliError(
+    "UNSUPPORTED_ON_MTCOMPAT",
+    message,
+    {
+      command: name,
+      page: selection.page,
+      target: {
+        id: selection.target.id,
+        title: selection.target.title,
+        url: selection.target.url,
+      },
+    },
+    { alternatives }
+  );
+}
+
 async function withRuntime<T>(
   command: Command,
   fn: (runtime: FoundryRuntimeClient, target: Awaited<ReturnType<typeof findFoundryTarget>>) => Promise<T>,
   foreground = false,
 ): Promise<T> {
+  const opts = command.optsWithGlobals<GlobalOptions>();
+  await assertMtCompatRouting(command, opts);
   const target = await findFoundryTarget(cdpOptions(command));
   const runtime = new FoundryRuntimeClient(target);
   return withRuntimeConnection(runtime, async () => {
-    const opts = command.optsWithGlobals<GlobalOptions>();
     if (opts.foreground || foreground) {
       await runtime.bringToFront();
     }
@@ -127,6 +197,13 @@ function parseTimeout(value: string | undefined, fallback: number): number {
   const parsed = Number.parseInt(value, 10);
   if (!Number.isFinite(parsed) || parsed <= 0) return fallback;
   return parsed;
+}
+
+function profileOption(): Option {
+  return new Option(
+    "--profile <profile>",
+    "Expected page profile: auto, foundry or mtcompat (defaults to ARCANE_FVTT_PROFILE or auto)"
+  ).choices(["auto", "foundry", "mtcompat"]);
 }
 
 function parseFiniteNumber(value: string, name: string): number {
@@ -220,6 +297,7 @@ function directCommand(
 
 async function main(): Promise<void> {
   const program = new Command();
+  program.exitOverride();
   program
     .name("arcane-fvtt")
     .description("Direct Chrome DevTools Protocol CLI for Arcane Foundry VTT")
@@ -235,6 +313,7 @@ async function main(): Promise<void> {
       "Exact Foundry tab URL or origin (absolute http(s) URL)",
       process.env.ARCANE_FVTT_TARGET_URL
     )
+    .addOption(profileOption())
     .option(
       "--foreground",
       "Focus/activate Foundry before a command (execute-turn does this automatically)",
@@ -247,7 +326,7 @@ async function main(): Promise<void> {
     .description("List debuggable Chrome tabs and mark Foundry /game and login candidates")
     .action(async function (this: Command) {
       const options = cdpOptions(this);
-      const targets = await listTargets(options);
+      const targets = await listPageTargets(options);
       writeJson({
         ok: true,
         data: targets.map(target => ({
@@ -258,6 +337,9 @@ async function main(): Promise<void> {
           foundryCandidate: isFoundryGameTarget(target, options.targetUrl),
           foundryLoginCandidate: isFoundryLoginTarget(target, options.targetUrl),
           debuggable: !!target.webSocketDebuggerUrl,
+          profile: target.classified.profile,
+          page: target.classified.page,
+          trusted: target.classified.trusted,
         })),
       });
     });
@@ -1320,10 +1402,31 @@ async function main(): Promise<void> {
     { write: true },
   );
 
+  const mtCommandContext = {
+    profileFlag: parseProfileFlag(process.env.ARCANE_FVTT_PROFILE),
+  };
+  registerMtCommands(program, mtCommandContext);
+  program.hook("preAction", (_thisCommand, actionCommand) => {
+    const opts = actionCommand.optsWithGlobals<GlobalOptions>();
+    mtCommandContext.profileFlag = parseProfileFlag(
+      opts.profile ?? process.env.ARCANE_FVTT_PROFILE
+    );
+  });
+
+  for (const command of program.commands) {
+    command.addOption(profileOption());
+  }
+
   await program.parseAsync(process.argv);
 }
 
 main().catch(error => {
-  writeSafeJson({ ok: false, error: errorToJson(error) });
+  if (error instanceof CommanderError) {
+    process.exitCode = error.exitCode === 0 ? 0 : 2;
+    return;
+  }
+  const json = redactJsonPaths(errorToJson(error)) as ReturnType<typeof errorToJson>;
+  json.message = redactLocalPaths(json.message);
+  writeSafeJson({ ok: false, error: json });
   process.exitCode = 1;
 });
