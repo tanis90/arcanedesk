@@ -361,3 +361,15 @@ arcane-fvtt skill pull --out <dir> [--revision <n>] [--offline] [--update] [--sk
 - 无 ruleset 的老战役 play 页启动失败：`#mt-boot-fatal` 覆盖层显示 `错误代码：RULESET_REQUIRED`，`__MT_READY__` 永不置位——已写入 §6 的启动失败探测。
 - 漂移：仓内 `apps/desktop/runtime/mt-agent-runtime.js` 为 v0.10.0 / protocolVersion 4，部署版为 v0.12.1 / 5；生产文件为 minified（254 KB vs 546 KB），印证"句柄在位时注入委托、不序列化源体"。FakeCdpServer 的 play 夹具装载仓内副本；M4 真实验收若发现 action 契约差异，以部署版回填。
 - 真实验收可用的测试战役：`6ae0c0808a74a4941ed4ef18`（"T7-内容库 验收"，ruleset 2024，owner spike-gm）。
+
+## 12. Lobby 真实返回形状（2026-12-08 本机栈只读探针，M2 投影与 fake 服务桩依据）
+
+- `lobbyPacksList {cursor?, limit?, moduleId?}` → `{ revision: "<sha256 hex>", modules: [{ moduleId, title, packs: [{ packId, moduleId, name, label, type, version, entryCount, importedAt, bookId, … }] }], packCount, total, limit, nextCursor }`。`limit` 作用于 module 分页；`revision` 是合集库读模型指纹（字符串）。
+- `lobbyPackRead { packId, query?, cursor?, limit? }` → `{ pack: {…同上}, revision, entries: [{ id, name, type, img, level?, … }], nextCursor, total, query, limit }`。**服务端不夹 limit（传 51 返回 51 条）**，CLI 必须把 `--limit` 夹到 1..50。条目带长 `img` URL，stdout 投影只保留 `{id, name, type, level?}`，完整条目走 `--out`。
+- `lobbyCampaignPacksGet { campaignId, cursor?, limit?, includeBuiltins? }` → `{ campaign: { id, name, ruleset, owner, playUrl }, ruleset, revision: "<sha>", packsRev, enabledSources, selectedCount, missingCount, refs: [], refTotal, refLimit, nextRefCursor, builtins, books, srdApplicable, hint }`。`expectedRevision` 对应 `revision`。
+- `lobbyCampaignPacksUpdate { campaignId, expectedRevision, add?, remove?, enabledSourcesPatch? }`：revision 不符 → 抛 `REVISION_MISMATCH`（"已拒绝写入（零写入）"）。
+- `lobbyPacksDeletePreview { packIds, expectedRevision?, campaignCursor?, campaignLimit? }` → `{ revision, packs: [{ packId, exists, label, moduleId, entryCount, batchCount, … }], missing: [], affectedCampaigns: [{ id, name }], affectedCampaignCount, campaignCursor, campaignLimit, nextCampaignCursor, assetCount, assets: { count, batchCount }, totals: { packs, entries, batches, campaigns, assets }, worldSnapshots }`；`expectedRevision` 不符 → 抛 `REVISION_MISMATCH`。
+- `lobbyPacksDelete { packIds, expectedRevision }`：服务先比库 revision，不符抛 `REVISION_MISMATCH`。
+- `lobbyImportStatus { jobId }` 未知任务 → 抛 `JOB_NOT_FOUND`；终态快照含 `report/failures(≤50)/warnings(≤50)/error/elapsedMs`，`failures` 在 status 层被服务裁到 50，完整失败列表以 `report` 为准。
+- `lobbyCampaignsList { cursor?, limit? }` → `{ campaigns: [{ id, name, ruleset, owner, playUrl }], total, limit, nextCursor }`。
+- 2000 条合集 ZIP（677 KB）inspect 约 330 ms，两次 `plan` 一致，`totals.entries = 2000`。
