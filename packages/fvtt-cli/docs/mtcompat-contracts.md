@@ -174,6 +174,8 @@ export async function withMtPage<T>(client, fn: () => Promise<T>): Promise<T>;
 
 `foundry-runtime.ts` 的 `FoundryRuntimeClient` 增加公开方法 `callRuntime(functionDeclaration, args, timeoutMs, onDispatch)`，`callFunction` 与 `direct()` 改为复用它；对外行为不变，既有 6519 行单测必须原样通过。
 
+play 启动失败探测（M0 探针发现）：页面 `mt-standalone.mjs` 启动失败时渲染 `#mt-boot-fatal [data-mt-error-code]`，文本形如 `错误代码：RULESET_REQUIRED`，且 `__MT_READY__` 永远不会为 true。`doctor`/`wait-ready`/`navigate` 在 play 页每次轮询都读取该元素；存在则立即失败：`error.code` = 覆盖层里的码（如 `RULESET_REQUIRED`、`BOOT_ERROR`），`details.bootErrorCode` 同值，`message` 说明"the play page failed to boot; not retried"。不把这类失败当成超时。
+
 ## 7. 路由守卫（cli.ts，M1a）
 
 - 全局选项新增 `--profile <auto|foundry|mtcompat>`（默认 auto，环境变量 `ARCANE_FVTT_PROFILE`）。
@@ -341,3 +343,21 @@ arcane-fvtt skill pull --out <dir> [--revision <n>] [--offline] [--update] [--sk
 - 纯函数（profile/urlDigest/canonicalJson/投影/围栏判定）直接单测。
 - Foundry 回归：既有 `foundry-runtime.test.ts` 原样通过；`typecheck` 覆盖全部 `src/**/*.ts`。
 - CI 只跑 fake CDP；真实部署验收手动。
+
+## 11. M0 探针结论（2026-12-08，本机全栈 `~/mt-local` + 生产静态 GET）
+
+环境：本机 ArcaneVTT 全栈 `https://mtlocal.internal:30002/user-files/compat`（与线上同构，开发/验收真源），账号 `spike-gm`（GM），浏览器 headless Chrome + playwright，登录方式同 compat stage 门（Keycloak password grant → `sessionStorage["mt.session"]`）。探针脚本与原始报告在 `/tmp/mtcompat-probe/`（不入仓）。
+
+| 探针 | 结论 | 证据 |
+|---|---|---|
+| 1 `navigateToLobby` 部署 | ✅ 本机栈与生产均已具备 | 两处 `agent-runtime.js` 都是 `mt-agent-runtime v0.12.1 / protocolVersion 5`，含 `navigateToLobby`、`pageEval`、lobby actions；`play-exit.mjs` 200 且含 `navigateToLobby`；实跑 play → lobby，1166 ms 后 lobby 的 auth/service 就绪，`__MT_PLAY_EXIT__.version = 1` |
+| 2 plan 稳定性 | ✅ 两次 inspect 的 `plan` 字节级一致 | module 与 world 各 inspect 两次（间隔 1.5 s），`canonicalJson(plan)` 的 SHA256 相同；`preparationId` 两次不同；plan 内唯一时间类字段是 `file.lastModified`（文件 mtime，同一未改动文件稳定）。`planSha256` 只算 `plan`、不输出 `preparationId` 的设计成立 |
+| 3 图片上传通道 | ✅ 登录会话下通道在位 | `worldInfo().capabilities.imageUploadEntryAvailable === true`，`typeof FilePicker.upload === "function"`，`__MT_AUTH__.accessToken` 在位（只记录布尔）。P1 图片路径可行，但真实上传仍未验收 |
+
+其他事实：
+
+- lobby 服务：`version 6 / apiVersion 6`，`dispatch` 与 11 个 typed 方法齐全；`lobbyRulesetsList` 不在服务对象上，`import("./rulesets.mjs")` 回退可用（返回 `2014/2024/coc7`）。`lobbyCampaignsList` 返回 `{campaigns,total,limit,nextCursor}`。
+- play 就绪（带 ruleset 的战役）约 5.5 s；`worldInfo.world.id` 即 campaign id。
+- 无 ruleset 的老战役 play 页启动失败：`#mt-boot-fatal` 覆盖层显示 `错误代码：RULESET_REQUIRED`，`__MT_READY__` 永不置位——已写入 §6 的启动失败探测。
+- 漂移：仓内 `apps/desktop/runtime/mt-agent-runtime.js` 为 v0.10.0 / protocolVersion 4，部署版为 v0.12.1 / 5；生产文件为 minified（254 KB vs 546 KB），印证"句柄在位时注入委托、不序列化源体"。FakeCdpServer 的 play 夹具装载仓内副本；M4 真实验收若发现 action 契约差异，以部署版回填。
+- 真实验收可用的测试战役：`6ae0c0808a74a4941ed4ef18`（"T7-内容库 验收"，ruleset 2024，owner spike-gm）。
