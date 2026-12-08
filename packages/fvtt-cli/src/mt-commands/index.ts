@@ -56,19 +56,29 @@ const ROUTE_FALLBACK_CODES = new Set([
 let activeContext: MtCommandContext = { profileFlag: "auto" };
 
 const LOGIN_HINT_COMMANDS = new Set(["doctor", "wait-ready", "login"]);
+const MTCOMPAT_PAGE_KINDS = new Set(["play", "lobby", "auth"]);
 
-async function findAuthPage(opts: RouteGlobalOptions): Promise<PageTarget | null> {
+async function listMtcompatPages(opts: RouteGlobalOptions): Promise<PageTarget[]> {
   let targets: PageTarget[];
   try {
     targets = await listPageTargets({ host: opts.host, port: Number.parseInt(opts.port, 10) });
   } catch {
-    return null;
+    return [];
   }
   const expectedOrigin = opts.targetUrl ? originOf(opts.targetUrl) : null;
-  return targets.find(target =>
-    target.classified.trusted && target.classified.page === "auth"
+  return targets.filter(target =>
+    target.classified.trusted
     && (expectedOrigin === null || target.classified.origin === expectedOrigin)
-  ) ?? null;
+  );
+}
+
+function targetSummaries(targets: PageTarget[]): Array<Record<string, unknown>> {
+  return targets.map(target => ({
+    id: target.id,
+    title: target.title,
+    url: target.url,
+    page: target.classified.page,
+  }));
 }
 
 function originOf(url: string): string | null {
@@ -98,13 +108,27 @@ export async function routeMtmOrFoundry(
     });
   } catch (error) {
     if (error instanceof CliError && ROUTE_FALLBACK_CODES.has(error.code)) {
-      if (error.code === "TARGET_UNAVAILABLE" && LOGIN_HINT_COMMANDS.has(command.name())) {
-        const authPage = await findAuthPage(opts);
-        if (authPage) {
+      if (error.code === "TARGET_UNAVAILABLE") {
+        const candidates = Array.isArray((error.details as { candidates?: unknown } | undefined)?.candidates)
+          ? ((error.details as { candidates: Array<{ page?: string }> }).candidates)
+          : [];
+        if (candidates.some(candidate => MTCOMPAT_PAGE_KINDS.has(String(candidate.page)))) {
+          throw error;
+        }
+        const mtcompatPages = await listMtcompatPages(opts);
+        if (mtcompatPages.length > 0) {
+          const authPage = mtcompatPages.find(page => page.classified.page === "auth");
+          if (authPage && LOGIN_HINT_COMMANDS.has(command.name())) {
+            throw new CliError(
+              "LOGIN_REQUIRED",
+              "The mtcompat page is in the Keycloak sign-in flow; sign in directly in the browser, then retry",
+              { authUrl: authPage.url, target: { id: authPage.id } }
+            );
+          }
           throw new CliError(
-            "LOGIN_REQUIRED",
-            "The mtcompat page is in the Keycloak sign-in flow; sign in directly in the browser, then retry",
-            { authUrl: authPage.url, target: { id: authPage.id } }
+            "TARGET_UNAVAILABLE",
+            "No current page matches the requested URL; pass --target-id or --target-url of the current mtcompat page",
+            { profile: parseProfileFlag(opts.profile ?? process.env.ARCANE_FVTT_PROFILE), candidates: targetSummaries(mtcompatPages) }
           );
         }
       }

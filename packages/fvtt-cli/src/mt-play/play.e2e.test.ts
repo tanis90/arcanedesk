@@ -228,6 +228,35 @@ describe("mtcompat doctor and wait-ready", () => {
       expect(result.json.error.code).toBe("LOGIN_REQUIRED");
     });
   });
+
+  it("keeps polling while the page is still booting instead of failing fast", async () => {
+    await withFakeCdp([], async server => {
+      const play = addPlay(server);
+      play.page.globals.game.ready = false;
+      setTimeout(() => { play.page.globals.game.ready = true; }, 600);
+      const result = await run(server, ["wait-ready", "--timeout", "30", "--interval", "50"]);
+      expect(result.code).toBe(0);
+      expect(result.json.ok).toBe(true);
+    });
+    await withFakeCdp([], async server => {
+      const play = addPlay(server, { runtime: "none" });
+      const donor = fakePlayPage({ url: play.url });
+      setTimeout(() => {
+        play.page.globals.__MT_AGENT_RUNTIME__ = donor.globals.__MT_AGENT_RUNTIME__;
+        play.page.globals.__MT_AGENT_RUNTIME_SOURCE__ = donor.globals.__MT_AGENT_RUNTIME_SOURCE__;
+      }, 600);
+      const result = await run(server, ["wait-ready", "--timeout", "30", "--interval", "50"]);
+      expect(result.code).toBe(0);
+      expect(result.json.ok).toBe(true);
+      expect(result.json.data.runtime.name).toBe("mt-agent-runtime");
+    });
+    await withFakeCdp([], async server => {
+      const play = addPlay(server);
+      play.page.globals.game.ready = false;
+      const result = await run(server, ["wait-ready", "--timeout", "1", "--interval", "50"]);
+      expect(result.json.error.code).toBe("TARGET_TIMEOUT");
+    });
+  });
 });
 
 describe("mtcompat world info", () => {

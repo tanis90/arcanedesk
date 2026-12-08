@@ -197,11 +197,11 @@ export const waitReadyHandler: MtHandler = async (command, ctx) => {
       } catch (error) {
         if (
           error instanceof CliError &&
-          (error.code === "CAPABILITY_UNAVAILABLE" || error.code === "ACTION_FORBIDDEN")
+          ((error.code === "CAPABILITY_UNAVAILABLE" && adopted) || error.code === "ACTION_FORBIDDEN")
         ) {
           throw error;
         }
-        last = error instanceof Error ? error.message : String(error);
+        last = error instanceof CliError ? { code: error.code, message: error.message } : error instanceof Error ? error.message : String(error);
       }
       await sleep(Math.min(interval, Math.max(1, deadline - Date.now())));
     }
@@ -318,8 +318,30 @@ export const navigateHandler: MtHandler = async (command, ctx) => {
         await withMtPage(client, async () => {
           const boot = await client.readBootFatal();
           if (boot) throw bootFatalError(boot);
-          await client.adoptRuntime();
-          const info = await client.worldInfo();
+          try {
+            await client.adoptRuntime();
+          } catch (error) {
+            // The page registers its runtime late in the boot and the handshake itself needs game/user.
+            if (
+              error instanceof CliError
+              && (error.code === "CAPABILITY_UNAVAILABLE" || error.code === "ACTION_REJECTED")
+            ) {
+              last = { code: error.code, message: error.message };
+              return;
+            }
+            throw error;
+          }
+          let info;
+          try {
+            info = await client.worldInfo();
+          } catch (error) {
+            // game/user are not in place yet while the SPA boots.
+            if (error instanceof CliError && error.code === "ACTION_REJECTED") {
+              last = { code: error.code, message: error.message };
+              return;
+            }
+            throw error;
+          }
           if (!playReady(info)) {
             last = info;
             return;
