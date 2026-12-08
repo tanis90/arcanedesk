@@ -28,6 +28,18 @@ function bootFatalError(code: string): CliError {
   );
 }
 
+function lobbyNotReadyError(probe: unknown): CliError {
+  const value = probe && typeof probe === "object" ? (probe as { auth?: boolean; service?: boolean; protocolVersion?: number | null }) : null;
+  if (value?.auth && (!value.service || (value.protocolVersion !== null && value.protocolVersion !== undefined && value.protocolVersion < 2))) {
+    return new CliError(
+      "CAPABILITY_UNAVAILABLE",
+      "The mtcompat lobby service is missing or too old on this page; upgrade the mtcompat front end",
+      { service: value.service ?? null, protocolVersion: value.protocolVersion ?? null }
+    );
+  }
+  return new CliError("TARGET_TIMEOUT", "Timed out waiting for the mtcompat lobby service", { last: probe });
+}
+
 function playReady(info: Record<string, any>): boolean {
   const worldId = info?.world?.id;
   const userId = info?.user?.id;
@@ -161,11 +173,7 @@ export const waitReadyHandler: MtHandler = async (command, ctx) => {
       last = probe;
       await sleep(Math.min(interval, Math.max(1, deadline - Date.now())));
     }
-    throw new CliError(
-      "TARGET_TIMEOUT",
-      "Timed out waiting for the mtcompat lobby service",
-      { last }
-    );
+    throw lobbyNotReadyError(last);
   }
 
   if (ctx.page !== "play") {
@@ -368,6 +376,7 @@ export const navigateHandler: MtHandler = async (command, ctx) => {
     await sleep(100);
   }
 
+  if (expectedPage === "lobby") throw lobbyNotReadyError(last);
   throw new CliError(
     "TARGET_TIMEOUT",
     "Timed out waiting for the mtcompat page after navigation",

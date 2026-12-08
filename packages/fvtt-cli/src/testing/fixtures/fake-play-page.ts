@@ -156,10 +156,57 @@ function fakeActor(overrides: Record<string, any> = {}): Record<string, any> {
   return actor;
 }
 
-function fakeToken(actor: Record<string, any>, sceneId: string): Record<string, any> {
+export interface FakeActorWithItemsOptions {
+  id?: string;
+  uuid?: string;
+  name?: string;
+  itemNamePrefix?: string;
+  activityType?: string;
+}
+
+export function fakeActorWithItems(
+  count: number,
+  options: FakeActorWithItemsOptions = {}
+): Record<string, any> {
+  const actorId = options.id ?? "actor-1";
+  const namePrefix = options.itemNamePrefix ?? "Item";
+  const activityType = options.activityType ?? "attack";
+  const items = Array.from({ length: Math.max(0, count) }, (_value, index) => {
+    const suffix = index + 1;
+    const itemId = `${actorId}-item-${suffix}`;
+    return fakeItem({
+      id: itemId,
+      uuid: `Item.${itemId}`,
+      name: `${namePrefix} ${suffix}`,
+      type: "weapon",
+      system: {
+        activities: collection([
+          fakeActivity({
+            id: `${actorId}-activity-${suffix}`,
+            name: `Strike ${suffix}`,
+            type: activityType,
+          }),
+        ]),
+      },
+    });
+  });
+  return fakeActor({
+    id: actorId,
+    uuid: options.uuid ?? `Actor.${actorId}`,
+    name: options.name ?? "Fake Actor",
+    items: collection(items),
+  });
+}
+
+function fakeToken(
+  actor: Record<string, any>,
+  sceneId: string,
+  overrides: Record<string, any> = {}
+): Record<string, any> {
+  const id = String(overrides.id ?? "token-1");
   const token: Record<string, any> = {
-    id: "token-1",
-    uuid: `Scene.${sceneId}.Token.token-1`,
+    id,
+    uuid: `Scene.${sceneId}.Token.${id}`,
     name: actor.name,
     documentName: "Token",
     actor,
@@ -174,6 +221,18 @@ function fakeToken(actor: Record<string, any>, sceneId: string): Record<string, 
     elevation: 0,
     texture: { src: null },
     ring: { enabled: false, subject: { texture: null } },
+    ...overrides,
+  };
+  token.id = id;
+  token.uuid = String(overrides.uuid ?? `Scene.${sceneId}.Token.${id}`);
+  token.name = String(overrides.name ?? actor.name);
+  token.actor = overrides.actor ?? actor;
+  token.actorId = String(overrides.actorId ?? actor.id);
+  token.texture = { src: null, ...(overrides.texture ?? {}) };
+  token.ring = {
+    enabled: false,
+    subject: { texture: null },
+    ...(overrides.ring ?? {}),
   };
   token.toObject = (): Record<string, any> => ({
     id: token.id,
@@ -282,6 +341,52 @@ function fakeScene(
   return scene;
 }
 
+export interface FakeSceneWithTokensOptions {
+  sceneId?: string;
+  sceneName?: string;
+  actionsPerToken?: number;
+  actorNamePrefix?: string;
+}
+
+export interface FakeSceneWithTokensResult {
+  scene: Record<string, any>;
+  tokens: Array<Record<string, any>>;
+  actors: Array<Record<string, any>>;
+}
+
+export function fakeSceneWithTokens(
+  count: number,
+  options: FakeSceneWithTokensOptions = {}
+): FakeSceneWithTokensResult {
+  const sceneId = options.sceneId ?? "scene-1";
+  const actionsPerToken = options.actionsPerToken ?? 20;
+  const actorNamePrefix = options.actorNamePrefix ?? "Token Actor";
+  const actors: Array<Record<string, any>> = [];
+  const tokens: Array<Record<string, any>> = [];
+  for (let index = 1; index <= Math.max(0, count); index += 1) {
+    const actor = fakeActorWithItems(actionsPerToken, {
+      id: `actor-${index}`,
+      name: `${actorNamePrefix} ${index}`,
+    });
+    const token = fakeToken(actor, sceneId, {
+      id: `token-${index}`,
+      name: `Token ${index}`,
+    });
+    actors.push(actor);
+    tokens.push(token);
+  }
+  const fallbackToken = tokens[0] ?? fakeToken(fakeActor(), sceneId);
+  const scene = fakeScene(
+    {
+      id: sceneId,
+      name: options.sceneName ?? "Fake Scene",
+      tokens: collection(tokens),
+    },
+    fallbackToken
+  );
+  return { scene, tokens, actors };
+}
+
 function valuesOf<T>(value: any): T[] {
   if (!value) return [];
   if (typeof value.values === "function") return Array.from(value.values()) as T[];
@@ -310,14 +415,27 @@ function fromUuidFor(game: Record<string, any>) {
   };
 }
 
-export function fakeGameStub(): {
+export interface FakeGameStubOptions {
+  actors?: Array<Record<string, any>>;
+  scenes?: Array<Record<string, any>>;
+  scene?: Record<string, any>;
+  targets?: Array<Record<string, any>>;
+}
+
+export function fakeGameStub(options: FakeGameStubOptions = {}): {
   game: Record<string, any>;
   globals: Record<string, any>;
 } {
-  const actor = fakeActor();
-  const token = fakeToken(actor, "scene-1");
-  const scene = fakeScene({}, token);
-  scene.tokens = collection([token]);
+  const fallbackActor = fakeActor();
+  const fallbackToken = fakeToken(fallbackActor, "scene-1");
+  const fallbackScene = fakeScene({}, fallbackToken);
+  fallbackScene.tokens = collection([fallbackToken]);
+
+  const actors = options.actors ?? [fallbackActor];
+  const scenes = options.scenes ?? [fallbackScene];
+  const scene = options.scene ?? scenes[0] ?? fallbackScene;
+  const placeables = valuesOf<Record<string, any>>(scene.tokens);
+  const targets = options.targets ?? (placeables.length > 0 ? placeables : [fallbackToken]);
 
   const game: Record<string, any> = {
     ready: true,
@@ -326,7 +444,7 @@ export function fakeGameStub(): {
       id: "user-gm",
       name: "Gamemaster",
       isGM: true,
-      targets: collection([token]),
+      targets: collection(targets),
       target: null,
     },
     system: {
@@ -336,8 +454,8 @@ export function fakeGameStub(): {
     },
     version: "13.0.0",
     release: { version: "13.0.0" },
-    actors: collection([actor]),
-    scenes: collection([scene]),
+    actors: collection(actors),
+    scenes: collection(scenes),
     folders: collection([]),
     modules: collection([{ id: "dnd5e", version: "4.0.0", active: true }]),
     items: collection([]),
@@ -348,7 +466,7 @@ export function fakeGameStub(): {
       scene,
       ready: true,
       tokens: {
-        placeables: [token],
+        placeables,
         controlled: collection([]),
         get: (id: string): Record<string, any> | null => scene.tokens.get(id),
         setTargets: (): void => {},
@@ -358,7 +476,6 @@ export function fakeGameStub(): {
     document: { getElementById: (): null => null },
     ui: { notifications: {} },
     i18n: { localize: (text: string): string => text },
-    fromUuid: fromUuidFor({ actors: collection([actor]), scenes: collection([scene]) }),
   };
   game.fromUuid = fromUuidFor(game);
 
@@ -400,6 +517,7 @@ export interface FakePlayPageOptions {
   runtime?: "real" | "none" | "broken";
   auth?: unknown;
   bootFatal?: string;
+  bootDelayMs?: number;
 }
 
 const DEFAULT_PLAY_URL = "https://arcanemap.com/user-files/compat/play.html";
@@ -461,6 +579,16 @@ export function fakePlayPage(options: FakePlayPageOptions = {}): FakePage {
     script.runInContext(page.context, { timeout: 10000 });
   } else if (runtime === "broken") {
     page.globals.__MT_AGENT_RUNTIME_SOURCE__ = "not a function";
+  }
+
+  if (options.bootDelayMs !== undefined) {
+    const delay = Math.max(0, options.bootDelayMs);
+    game.ready = false;
+    page.globals.__MT_READY__ = false;
+    page.globals.setTimeout(() => {
+      game.ready = true;
+      page.globals.__MT_READY__ = true;
+    }, delay);
   }
 
   return page;
