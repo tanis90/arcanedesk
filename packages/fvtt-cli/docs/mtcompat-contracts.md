@@ -267,7 +267,7 @@ export async function withFakeCdp(targets, fn: (server) => Promise<void>): Promi
 | `execute-turn`（既有） | executeTurn | — | mtcompat：要求 GM 与 `--yes`，保留 typed interruption 回执，紧凑输出 |
 | `battle-context` / `turn-context`（既有） | battleContext / turnContext | — | mtcompat 完整内容只经显式 `--out`；无 `--out` 超 32 KiB → `OUTPUT_TOO_LARGE` |
 | `page-eval --script @file.js\|@- --yes [--out] [--timeout]` | pageEval | — | completed → `data = { status, value(投影), touched, missing }`，完整 receipt `--out`；rejected → 错误 envelope（code 来自 receipt） |
-| `image-apply` | imageApply | — | P1，本期只在 mtcompat 上返回 `CAPABILITY_UNAVAILABLE`（"local image upload not verified"）；dataPath 输入透传 |
+| `image-apply` | imageApply | — | P1，本期只在 mtcompat 上返回 `CAPABILITY_UNAVAILABLE`（"local image upload not verified"）；dataPath 输入透传。`sourcePath` 上传链见 [`image-upload-design.md`](./image-upload-design.md) |
 
 `requestId`：`/^[A-Za-z0-9._-]{8,128}$/`，不符 → `INPUT_INVALID`。
 

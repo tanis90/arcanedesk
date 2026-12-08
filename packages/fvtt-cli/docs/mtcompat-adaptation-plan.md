@@ -408,7 +408,7 @@ lobby-import-job --job-id <id> --expected-url-digest <digest>
 
 本地图片 P1 的边界：
 
-- 仅支持 Desktop 已定义的 PNG/JPEG/WebP，最大 10 MiB；扩展名与真实格式必须一致。
+- 仅支持 Desktop 已定义的 PNG/JPEG/WebP，最大 32 MiB（runtime 与 Desktop 的真实上限）；格式由字节魔数判定并在页面 Chromium 真实解码，不信任文件扩展名。设计与流程见 [`image-upload-design.md`](./image-upload-design.md)。
 - 使用 CLI 持有的固定 Chromium 表达式调用 `createImageBitmap` 校验尺寸，不接受模型代码。
 - 页面上传通道或凭据不可用时返回 `CAPABILITY_UNAVAILABLE`；未通过真实图片上传验收前，不宣称 sourcePath 已完成支持。
 - Scene 的本地背景图复用同一适配器；不提供独立 `asset-upload` 别名。
