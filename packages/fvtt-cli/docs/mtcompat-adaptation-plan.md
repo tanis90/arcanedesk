@@ -397,6 +397,7 @@ lobby-import-job --job-id <id> --expected-url-digest <digest>
 | `scene-read` | `sceneRead` | `--state-out` 保存完整 readState |
 | `scene-apply` | `sceneApply` | update 需要 `--read-state`；create 注入 world/requestId |
 | `image-apply`（P1） | `imageApply` | dataPath 优先；sourcePath 走文件围栏、固定 Chromium 解码和内部上传载荷 |
+| `scene-import`（P1） | sceneImport | 奥法地图"地图描述"原生导入的 Agent 入口：Foundry 场景 JSON / UVTT / 纯图片三格式，扩展名判型；纯图片经同一解码/上传适配器；update 需 `--read-state`；换底图优先用它而非 `scene-apply` |
 | `conditions-set` | `conditionsSet` | 显式 mode；CLI 注入 world，不支持 selected 选择器 |
 | `actor-read` | `actorRead` | `--state-out` 保存完整 readState |
 | `actor-create` | `actorCreate` | 注入 world；要求调用方 requestId 和明确 name |
