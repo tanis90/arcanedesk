@@ -16,11 +16,13 @@ arcane-fvtt doctor --target-url <lobby-url>
 arcane-fvtt wait-ready --target-url <lobby-url> [--timeout <s>]
 ```
 
-- 没有大厅 tab 时，用受限导航打开受信大厅地址：
+- 没有大厅 tab 时，用受限导航把**当前 mtcompat 页面**导航到受信大厅地址（它不会打开新 tab）：
 
 ```bash
-arcane-fvtt navigate --url <lobby-url> --yes
+arcane-fvtt navigate --url <lobby-url> --yes [--target-id <current-tab-id>]
 ```
+
+  同时开着多个 mtcompat 页面时必须用 `--target-id`（或完整的 `--target-url`）指明导航哪个 tab，否则返回 `TARGET_UNAVAILABLE` 并列出候选。
 
 - 未登录返回 `LOGIN_REQUIRED`：请用户在浏览器完成登录，再重跑 `doctor`/`wait-ready`。不要代填账号、密码或验证码。
 - 缺 `__MT_LOBBY_SERVICE__`、方法或版本不足时返回 `CAPABILITY_UNAVAILABLE`：让用户更新/重开前端，不要改用 `page-eval` 调服务。
@@ -98,10 +100,11 @@ arcane-fvtt lobby-return [--yes] [--timeout <s>=30]
 - 大厅工作结束后回到原战役：
 
 ```bash
-arcane-fvtt navigate --url <returnPlayUrl> --yes
+arcane-fvtt navigate --url <returnPlayUrl> --target-id <returned-tab-id> --yes
 ```
 
-- 回程后重新 `doctor`/`wait-ready` 确认 play 就绪，再继续游戏内操作。
+  `lobby-return` 是原 tab 原地导航到大厅，所以回程就用同一个 tab id（先 `tabs` 查）；大厅若另有 tab 也开着，不指明会歧义。
+- 回程后 `wait-ready --target-url <returnPlayUrl>` 确认 play 就绪（页面启动要几秒，navigate/wait-ready 会等到就绪），再继续游戏内操作。
 
 ## 错误与处置
 
