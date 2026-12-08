@@ -1,7 +1,7 @@
 import type { Command } from "commander";
 import { CliError } from "../errors.js";
 import { parseProfileFlag, type PageKind } from "../page-profile.js";
-import { selectPageTarget, type PageTarget } from "../page-target.js";
+import { listPageTargets, selectPageTarget, type PageTarget } from "../page-target.js";
 import type { MtHandler } from "../mt-play/types.js";
 import { registerLobbyCommands } from "./lobby.js";
 import { registerPlayCommands } from "./play.js";
@@ -55,6 +55,30 @@ const ROUTE_FALLBACK_CODES = new Set([
 
 let activeContext: MtCommandContext = { profileFlag: "auto" };
 
+const LOGIN_HINT_COMMANDS = new Set(["doctor", "wait-ready", "login"]);
+
+async function findAuthPage(opts: RouteGlobalOptions): Promise<PageTarget | null> {
+  let targets: PageTarget[];
+  try {
+    targets = await listPageTargets({ host: opts.host, port: Number.parseInt(opts.port, 10) });
+  } catch {
+    return null;
+  }
+  const expectedOrigin = opts.targetUrl ? originOf(opts.targetUrl) : null;
+  return targets.find(target =>
+    target.classified.trusted && target.classified.page === "auth"
+    && (expectedOrigin === null || target.classified.origin === expectedOrigin)
+  ) ?? null;
+}
+
+function originOf(url: string): string | null {
+  try {
+    return new URL(url).origin;
+  } catch {
+    return null;
+  }
+}
+
 export async function routeMtmOrFoundry(
   command: Command,
   foundry: () => Promise<void>
@@ -74,6 +98,16 @@ export async function routeMtmOrFoundry(
     });
   } catch (error) {
     if (error instanceof CliError && ROUTE_FALLBACK_CODES.has(error.code)) {
+      if (error.code === "TARGET_UNAVAILABLE" && LOGIN_HINT_COMMANDS.has(command.name())) {
+        const authPage = await findAuthPage(opts);
+        if (authPage) {
+          throw new CliError(
+            "LOGIN_REQUIRED",
+            "The mtcompat page is in the Keycloak sign-in flow; sign in directly in the browser, then retry",
+            { authUrl: authPage.url, target: { id: authPage.id } }
+          );
+        }
+      }
       return foundry();
     }
     throw error;

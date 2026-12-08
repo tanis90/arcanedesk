@@ -688,24 +688,26 @@ async function main(): Promise<void> {
     .option("--expr", "Treat --script as an expression and return it")
     .option("--timeout <ms>", "Runtime eval timeout in milliseconds", "30000")
     .action(async function (this: Command) {
-      if (process.env.ARCANE_FVTT_DEBUG_EVAL !== "1") {
-        throw new CliError(
-          "ERR_DEBUG_EVAL_DISABLED",
-          "debug-eval is disabled; set ARCANE_FVTT_DEBUG_EVAL=1 for local human debugging"
-        );
-      }
+      await routeMtmOrFoundry(this, async () => {
+        if (process.env.ARCANE_FVTT_DEBUG_EVAL !== "1") {
+          throw new CliError(
+            "ERR_DEBUG_EVAL_DISABLED",
+            "debug-eval is disabled; set ARCANE_FVTT_DEBUG_EVAL=1 for local human debugging"
+          );
+        }
 
-      const opts = this.opts<{ script: string; arg?: string; expr?: boolean; timeout?: string }>();
-      const rawScript = await readTextInput(opts.script);
-      const script = opts.expr ? `return (${rawScript});` : rawScript;
-      const arg = await parseJsonInput(opts.arg);
-      const data = await withRuntime(this, runtime =>
-        runtime.debugEval(script, arg, { timeoutMs: parseTimeout(opts.timeout, 30000) })
-      );
-      writeJson({
-        ok: true,
-        data,
-        meta: { action: "debugEval", directCdp: true, unsafe: true },
+        const opts = this.opts<{ script: string; arg?: string; expr?: boolean; timeout?: string }>();
+        const rawScript = await readTextInput(opts.script);
+        const script = opts.expr ? `return (${rawScript});` : rawScript;
+        const arg = await parseJsonInput(opts.arg);
+        const data = await withRuntime(this, runtime =>
+          runtime.debugEval(script, arg, { timeoutMs: parseTimeout(opts.timeout, 30000) })
+        );
+        writeJson({
+          ok: true,
+          data,
+          meta: { action: "debugEval", directCdp: true, unsafe: true },
+        });
       });
     });
 

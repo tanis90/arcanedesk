@@ -173,4 +173,40 @@ describe("cli mtcompat routing", () => {
       expect(result.stdout).not.toContain(missing);
     });
   });
+
+  it("routes debug-eval to UNSUPPORTED_ON_MTCOMPAT before the env gate", async () => {
+    await withFakeCdp([], async server => {
+      addPlayTarget(server);
+
+      const result = await runCli(["debug-eval", "--script", "return 1"], {
+        port: server.port,
+        cwd: packageDirectory,
+        env: { ARCANE_FVTT_DEBUG_EVAL: "0" },
+      });
+
+      expect(result.code).toBe(1);
+      expect(result.json.error.code).toBe("UNSUPPORTED_ON_MTCOMPAT");
+      expect(result.json.error.alternatives).toEqual(["page-eval"]);
+    });
+  });
+
+  it("reports LOGIN_REQUIRED when the requested play page sits on the Keycloak auth flow", async () => {
+    await withFakeCdp([], async server => {
+      const playUrl = `${server.origin}/user-files/compat/play.html?campaign=c1`;
+      const authUrl = `${server.origin}/auth/realms/arcanevtt/protocol/openid-connect/auth?client_id=arcanevtt`;
+      server.addTarget({ id: "auth", url: authUrl, title: "Sign in", page: createFakePage({ kind: "auth", url: authUrl }) });
+
+      const doctor = await runCli(["doctor", "--target-url", playUrl], { port: server.port, cwd: packageDirectory });
+
+      expect(doctor.code).toBe(1);
+      expect(doctor.json.error.code).toBe("LOGIN_REQUIRED");
+      expect(doctor.json.error.details.authUrl).toBe(authUrl);
+
+      const search = await runCli(["actor-search", "--target-url", playUrl, "--query", "x"], {
+        port: server.port,
+        cwd: packageDirectory,
+      });
+      expect(search.json.error.code).not.toBe("LOGIN_REQUIRED");
+    });
+  });
 });
