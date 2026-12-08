@@ -1933,6 +1933,16 @@ export class FoundryRuntimeClient {
     return response.result?.value;
   }
 
+  async callSession<T = unknown>(
+    method: string,
+    params: Record<string, unknown> = {},
+    timeoutMs = 30000,
+  ): Promise<T> {
+    const deadline = Date.now() + Math.max(1, timeoutMs);
+    await this.waitForMainExecutionContext(deadline);
+    return this.session.call<T>(method, params, Math.max(1, deadline - Date.now()));
+  }
+
   private async callFunction(
     functionDeclaration: string,
     args: Array<{ value: unknown }>,
