@@ -373,3 +373,28 @@ arcane-fvtt skill pull --out <dir> [--revision <n>] [--offline] [--update] [--sk
 - `lobbyImportStatus { jobId }` 未知任务 → 抛 `JOB_NOT_FOUND`；终态快照含 `report/failures(≤50)/warnings(≤50)/error/elapsedMs`，`failures` 在 status 层被服务裁到 50，完整失败列表以 `report` 为准。
 - `lobbyCampaignsList { cursor?, limit? }` → `{ campaigns: [{ id, name, ruleset, owner, playUrl }], total, limit, nextCursor }`。
 - 2000 条合集 ZIP（677 KB）inspect 约 330 ms，两次 `plan` 一致，`totals.entries = 2000`。
+
+## 13. M4 真实环境验收记录（2026-12-08，本机全栈 + 真实 headless Chrome 155 / CDP 9333）
+
+方式：真实 Chrome 开 CDP 9333，用 `Page.addScriptToEvaluateOnNewDocument` 注入 password-grant 会话（含 refresh token），CLI 以子进程无状态接入；受信通过 `ARCANE_FVTT_PROFILE_OVERRIDES`。页面 runtime 为部署版 v0.12.1 / protocolVersion 5，lobby service apiVersion 6。
+
+| 验收项 | 结果 | 要点 |
+|---|---|---|
+| `tabs` / `doctor` / `wait-ready` | ✅ | play 返回 runtime/world/user/capabilities；lobby 返回 auth/runtime/service/protocolVersion/fileInput；auth 页 → `LOGIN_REQUIRED` |
+| `world-info` / `static-context` / `play-context` / `content-search` | ✅ | 投影与合同一致；`battle-context` 无战斗时透传 `NO_ACTIVE_COMBAT` |
+| `actor-read --state-out → actor-edit --read-state` | ✅ | 真实改名 completed + verification；字段被并发修改后 `READ_REF_STALE` 零写；已恢复原名 |
+| `conditions-set`（prep） | ✅ | prone 置位/撤销各一次，回执含 before/after |
+| `page-eval`（只读脚本） | ✅ | completed，`accessToken` 被脱敏为 `[REDACTED]`，`--out` 落完整 receipt；无 `--yes` → `INPUT_INVALID`；`login` → `LOGIN_REQUIRED`；`debug-eval` → `UNSUPPORTED_ON_MTCOMPAT(alternatives: page-eval)` |
+| `lobby-rulesets` / `lobby-campaigns` | ✅ | 2014/2024/coc7；战役分页 `{campaigns,total,limit,nextCursor}`（注意：服务按创建升序分页，新战役在最后一页） |
+| 世界导入 dry-run → `--yes --expected-plan-sha256 --wait` | ✅ | dry-run 落完整 plan + planSha256；篡改哈希 → `PLAN_CHANGED` 零写；正式导入 succeeded；`--out` 落终态 report |
+| `lobby-import-job` 跨进程 | ✅ | 新进程按 `jobId + expected-url-digest` 查到同一任务；错误 digest → `TARGET_CHANGED`；未知 → `JOB_NOT_FOUND` |
+| 2000 条合集 dry-run | ✅ | 只输出计数（entries=2000）与 planSha256 |
+| 合集导入 → `lobby-packs-read --pack-id` → `lobby-packs-delete` | ✅ | 条目页无 `img`、969 字节；delete dry-run 后 `--yes` 删除，库 revision 变化 |
+| `lobby-campaign-packs-get/update` | ✅ | 陈旧 revision → `REVISION_MISMATCH` 零写；`--add` 后 revision 变化 |
+| `lobby-return` → `navigate` 回 play → `wait-ready` | ✅ | play 原地导航到大厅并等 auth/service 就绪；回程需用 `--target-id` 指定原 tab（大厅另有 tab 时会歧义，CLI 如实报 `TARGET_UNAVAILABLE`）；页面启动窗口内 `wait-ready`/`navigate` 轮询到就绪 |
+
+真实验收暴露并已修复的问题：`debug-eval` 路由顺序、auth 页 `LOGIN_REQUIRED` 提示、目标歧义误报 `CAPABILITY_UNAVAILABLE`、启动窗口内 runtime 未装载/`game` 未就位被当成致命错误、lobby 服务缺失时报泛化 `TARGET_TIMEOUT`。
+
+漂移：仓内 runtime 0.10.0/4 与部署版 0.12.1/5 在本次用到的 action 上未观察到契约差异；无需回填 fake 页面。
+
+已知限制：真实 `static-context` 单条动作约 460 字节，`--limit 100` 的真实页面可能触发 `OUTPUT_TOO_LARGE`（CLI 明确报错，Agent 应降到 50 或用 `--action-query` 缩小范围）；本次真实环境未覆盖 `execute-action` 的真实动作（验收战役场景无 token）与本地图片上传（P1）。
