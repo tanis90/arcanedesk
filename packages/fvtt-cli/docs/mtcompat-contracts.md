@@ -384,6 +384,8 @@ arcane-fvtt skill pull --out <dir> [--revision <n>] [--offline] [--update] [--sk
 | `world-info` / `static-context` / `play-context` / `content-search` | ✅ | 投影与合同一致；`battle-context` 无战斗时透传 `NO_ACTIVE_COMBAT` |
 | `actor-read --state-out → actor-edit --read-state` | ✅ | 真实改名 completed + verification；字段被并发修改后 `READ_REF_STALE` 零写；已恢复原名 |
 | `conditions-set`（prep） | ✅ | prone 置位/撤销各一次，回执含 before/after |
+| `image-apply`（本地图片上传） | ✅ | upload-only 64×64 PNG → 真实 OSS URL；应用到角色后 `img` 为新 URL；用 `dataPath` 恢复原头像；伪图片 → `INPUT_INVALID`，截断 PNG → `IMAGE_DECODE_FAILED`（零上传），越界 → `FILE_OUTSIDE_FENCE`，带 query 的 dataPath → `INPUT_INVALID` |
+| `scene-import`（地图导入） | ✅ | 纯图片 create（name + grid）→ 场景 256×256 / grid 64 / 5ft / 底图 OSS URL；`--read-state` update 换底图；陈旧 readState → `READ_REF_STALE`；UVTT create → 4 面墙 + 内嵌图上传；两个验收场景已删除 |
 | `page-eval`（只读脚本） | ✅ | completed，`accessToken` 被脱敏为 `[REDACTED]`，`--out` 落完整 receipt；无 `--yes` → `INPUT_INVALID`；`login` → `LOGIN_REQUIRED`；`debug-eval` → `UNSUPPORTED_ON_MTCOMPAT(alternatives: page-eval)` |
 | `lobby-rulesets` / `lobby-campaigns` | ✅ | 2014/2024/coc7；战役分页 `{campaigns,total,limit,nextCursor}`（注意：服务按创建升序分页，新战役在最后一页） |
 | 世界导入 dry-run → `--yes --expected-plan-sha256 --wait` | ✅ | dry-run 落完整 plan + planSha256；篡改哈希 → `PLAN_CHANGED` 零写；正式导入 succeeded；`--out` 落终态 report |
@@ -397,4 +399,4 @@ arcane-fvtt skill pull --out <dir> [--revision <n>] [--offline] [--update] [--sk
 
 漂移：仓内 runtime 0.10.0/4 与部署版 0.12.1/5 在本次用到的 action 上未观察到契约差异；无需回填 fake 页面。
 
-已知限制：真实 `static-context` 单条动作约 460 字节，`--limit 100` 的真实页面可能触发 `OUTPUT_TOO_LARGE`（CLI 明确报错，Agent 应降到 50 或用 `--action-query` 缩小范围）；本次真实环境未覆盖 `execute-action` 的真实动作（验收战役场景无 token）与本地图片上传（P1）。
+已知限制：真实 `static-context` 单条动作约 460 字节，`--limit 100` 的真实页面可能触发 `OUTPUT_TOO_LARGE`（CLI 明确报错，Agent 应降到 50 或用 `--action-query` 缩小范围）；本次真实环境未覆盖 `execute-action` 的真实动作（验收战役场景无 token）。图片/地图导入的 Design 见 `image-upload-design.md`，已按 §10 在真实环境验收（2026-12-08）；上传到 OSS 的两张测试小图未单独清理。

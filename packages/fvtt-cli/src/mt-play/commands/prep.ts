@@ -1,6 +1,12 @@
 import { CliError } from "../../errors.js";
 import { writeArtifact } from "../../output.js";
+import {
+  adaptImageObject,
+  assertImageUploadChannel,
+  hasImageSourcePath,
+} from "../image.js";
 import { readReadStateFile, requireRequestId } from "../state.js";
+import { assetSourcePolicy, finishAssetWrite } from "./assets.js";
 import {
   emitMt,
   finishWrite,
@@ -93,14 +99,25 @@ export const actorCreateHandler: MtHandler = async (command, ctx) => {
   rejectNoGmOnWrite(opts);
   const requestId = requireRequestId(opts.requestId);
   const args = await readObjectJson(opts.json);
+  const needsChannel = hasImageSourcePath(args.image);
   await withAdopted(ctx, async client => {
+    if (needsChannel) await assertImageUploadChannel(client);
+    const adapted = args.image !== undefined
+      ? await adaptImageObject(args.image, {
+          target: client.target,
+          uploadAvailable: true,
+          ...assetSourcePolicy(opts),
+        })
+      : null;
     const world = client.currentWorld();
     const receipt = await client.call<Record<string, any>>(
       "actorCreate",
-      { ...args, world, requestId },
+      { ...args, ...(adapted ? { image: adapted.image } : {}), world, requestId },
       { requireGM: true, timeoutMs: runtimeTimeout(opts, 60000), page: "play" }
     );
-    await finishWrite(ctx, "actorCreate", receipt, opts, {});
+    await finishAssetWrite(ctx, "actorCreate", receipt, opts, {}, {
+      image: adapted?.summary ?? undefined,
+    });
   });
 };
 
@@ -116,20 +133,31 @@ export const actorEditHandler: MtHandler = async (command, ctx) => {
       ? (json.changes as Record<string, unknown>)
       : json;
   const readState = await readReadStateFile(opts.readState, { actorUuid });
+  const needsChannel = hasImageSourcePath(changes.image);
   await withAdopted(ctx, async client => {
+    if (needsChannel) await assertImageUploadChannel(client);
     await client.assertWorld(readState.world);
+    const adapted = changes.image !== undefined
+      ? await adaptImageObject(changes.image, {
+          target: client.target,
+          uploadAvailable: true,
+          ...assetSourcePolicy(opts),
+        })
+      : null;
     const receipt = await client.call<Record<string, any>>(
       "actorEdit",
       {
         actorUuid,
-        changes,
+        changes: adapted ? { ...changes, image: adapted.image } : changes,
         readState,
         world: client.currentWorld(),
         requestId,
       },
       { requireGM: true, timeoutMs: runtimeTimeout(opts), page: "play" }
     );
-    await finishWrite(ctx, "actorEdit", receipt, opts, { actorUuid });
+    await finishAssetWrite(ctx, "actorEdit", receipt, opts, { actorUuid }, {
+      image: adapted?.summary ?? undefined,
+    });
   });
 };
 
@@ -183,6 +211,12 @@ export const actorAdvanceHandler: MtHandler = async (command, ctx) => {
   });
 };
 
+function sceneBackgroundInput(args: Record<string, unknown>): unknown {
+  const scene = args.scene;
+  if (!scene || typeof scene !== "object" || Array.isArray(scene)) return undefined;
+  return (scene as Record<string, unknown>).background;
+}
+
 export const sceneApplyHandler: MtHandler = async (command, ctx) => {
   const opts = options(command);
   requireYes(opts);
@@ -190,6 +224,8 @@ export const sceneApplyHandler: MtHandler = async (command, ctx) => {
   const requestId = requireRequestId(opts.requestId);
   const args = await readObjectJson(opts.json);
   const operation = args.operation;
+  const backgroundInput = sceneBackgroundInput(args);
+  const needsChannel = hasImageSourcePath(backgroundInput);
 
   if (operation === "update") {
     const sceneUuid = typeof args.sceneUuid === "string" ? args.sceneUuid : "";
@@ -198,13 +234,32 @@ export const sceneApplyHandler: MtHandler = async (command, ctx) => {
     }
     const readState = await readReadStateFile(opts.readState, { sceneUuid });
     await withAdopted(ctx, async client => {
+      if (needsChannel) await assertImageUploadChannel(client);
       await client.assertWorld(readState.world);
+      const adapted = backgroundInput !== undefined
+        ? await adaptImageObject(backgroundInput, {
+            target: client.target,
+            uploadAvailable: true,
+            ...assetSourcePolicy(opts),
+          })
+        : null;
+      const scene = adapted
+        ? { ...(args.scene as Record<string, unknown>), background: adapted.image }
+        : args.scene;
       const receipt = await client.call<Record<string, any>>(
         "sceneApply",
-        { ...args, readState, world: client.currentWorld(), requestId },
+        {
+          ...args,
+          ...(scene !== undefined ? { scene } : {}),
+          readState,
+          world: client.currentWorld(),
+          requestId,
+        },
         { requireGM: true, timeoutMs: runtimeTimeout(opts, 60000), page: "play" }
       );
-      await finishWrite(ctx, "sceneApply", receipt, opts, { sceneUuid });
+      await finishAssetWrite(ctx, "sceneApply", receipt, opts, { sceneUuid }, {
+        image: adapted?.summary ?? undefined,
+      });
     });
     return;
   }
@@ -217,12 +272,30 @@ export const sceneApplyHandler: MtHandler = async (command, ctx) => {
       );
     }
     await withAdopted(ctx, async client => {
+      if (needsChannel) await assertImageUploadChannel(client);
+      const adapted = backgroundInput !== undefined
+        ? await adaptImageObject(backgroundInput, {
+            target: client.target,
+            uploadAvailable: true,
+            ...assetSourcePolicy(opts),
+          })
+        : null;
+      const scene = adapted
+        ? { ...(args.scene as Record<string, unknown>), background: adapted.image }
+        : args.scene;
       const receipt = await client.call<Record<string, any>>(
         "sceneApply",
-        { ...args, world: client.currentWorld(), requestId },
+        {
+          ...args,
+          ...(scene !== undefined ? { scene } : {}),
+          world: client.currentWorld(),
+          requestId,
+        },
         { requireGM: true, timeoutMs: runtimeTimeout(opts, 60000), page: "play" }
       );
-      await finishWrite(ctx, "sceneApply", receipt, opts, {});
+      await finishAssetWrite(ctx, "sceneApply", receipt, opts, {}, {
+        image: adapted?.summary ?? undefined,
+      });
     });
     return;
   }
@@ -277,12 +350,4 @@ export const conditionsSetHandler: MtHandler = async (command, ctx) => {
   });
 };
 
-export const imageApplyHandler: MtHandler = async command => {
-  const opts = options(command);
-  requireYes(opts);
-  rejectNoGmOnWrite(opts);
-  throw new CliError(
-    "CAPABILITY_UNAVAILABLE",
-    "Local image upload is not verified for mtcompat in this CLI build"
-  );
-};
+export { imageApplyHandler } from "./assets.js";

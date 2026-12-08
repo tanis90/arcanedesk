@@ -23,6 +23,7 @@ import {
   sceneApplyHandler,
   sceneReadHandler,
 } from "../mt-play/commands/prep.js";
+import { sceneImportHandler } from "../mt-play/commands/assets.js";
 import {
   advancementPlanHandler,
   compendiumBrowseHandler,
@@ -63,6 +64,16 @@ function subcommand(program: Command, name: string): Command {
   return command;
 }
 
+function addAllowRoot(command: Command): void {
+  if (command.options.some(option => option.long === "--allow-root")) return;
+  command.option(
+    "--allow-root <dir>",
+    "Additional allowed source directory (repeatable)",
+    (value: string, previous: string[]) => [...previous, value],
+    []
+  );
+}
+
 function makeOptionOptional(command: Command, long: string): void {
   const option = command.options.find(entry => entry.long === long);
   if (option) option.mandatory = false;
@@ -88,11 +99,12 @@ function registerRouted(
   handlers: Record<string, MtHandler>,
   handler: MtHandler,
   configure: (command: Command) => void,
-  includeTimeout = true
+  includeTimeout = true,
+  timeoutDefault = "30000"
 ): void {
   const command = program.command(name).description(description);
   if (includeTimeout) {
-    command.option("--timeout <ms>", "Runtime call timeout in milliseconds", "30000");
+    command.option("--timeout <ms>", "Runtime call timeout in milliseconds", timeoutDefault);
   }
   configure(command);
   command.action(async function (this: Command) {
@@ -152,6 +164,7 @@ export function registerPlayCommands(
     addOption(command, "--yes", "Confirm the write after user approval");
     addOption(command, "--no-gm", "Not allowed on mtcompat writes");
     addOption(command, "--out <path>", "Write the complete write receipt JSON to this path");
+    addAllowRoot(command);
   });
 
   for (const name of ["actor-edit", "actor-grant-items", "actor-advance"] as const) {
@@ -168,6 +181,7 @@ export function registerPlayCommands(
       addOption(command, "--yes", "Confirm the write after user approval");
       addOption(command, "--no-gm", "Not allowed on mtcompat writes");
       addOption(command, "--out <path>", "Write the complete write receipt JSON to this path");
+      if (name === "actor-edit") addAllowRoot(command);
     });
   }
 
@@ -222,6 +236,7 @@ export function registerPlayCommands(
       command.option("--yes", "Confirm the write after user approval");
       command.option("--no-gm", "Not allowed on mtcompat writes");
       command.option("--out <path>", "Write the complete write receipt JSON to this path");
+      addAllowRoot(command);
     }
   );
 
@@ -333,15 +348,39 @@ export function registerPlayCommands(
   registerRouted(
     program,
     "image-apply",
-    "Apply an image to an mtcompat document (P1)",
+    "Apply a local or Data-path image to an mtcompat document",
     route,
     handlers,
     imageApplyHandler,
     command => {
       command.requiredOption("--json <json>", "JSON object args or @file path");
+      command.option("--request-id <id>", "Idempotent request identity");
       command.option("--yes", "Confirm the write after user approval");
       command.option("--no-gm", "Not allowed on mtcompat writes");
       command.option("--out <path>", "Write the complete write receipt JSON to this path");
-    }
+      addAllowRoot(command);
+    },
+    true,
+    "60000"
+  );
+
+  registerRouted(
+    program,
+    "scene-import",
+    "Import a Foundry scene JSON, UVTT map or image as an mtcompat Scene",
+    route,
+    handlers,
+    sceneImportHandler,
+    command => {
+      command.requiredOption("--json <json>", "JSON object args or @file path");
+      command.option("--read-state <file>", "readState file written by scene-read --state-out");
+      command.option("--request-id <id>", "Idempotent request identity");
+      command.option("--yes", "Confirm the write after user approval");
+      command.option("--no-gm", "Not allowed on mtcompat writes");
+      command.option("--out <path>", "Write the complete write receipt JSON to this path");
+      addAllowRoot(command);
+    },
+    true,
+    "120000"
   );
 }

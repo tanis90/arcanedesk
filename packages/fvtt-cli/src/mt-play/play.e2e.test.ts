@@ -470,7 +470,7 @@ describe("mtcompat prep writes", () => {
     await withFakeCdp([], async server => {
       addPlay(server);
       const image = await run(server, ["image-apply", "--json", "{}", "--yes"]);
-      expect(image.json.error.code).toBe("CAPABILITY_UNAVAILABLE");
+      expect(image.json.error.code).toBe("INPUT_INVALID");
 
       const create = await run(server, [
         "actor-create",

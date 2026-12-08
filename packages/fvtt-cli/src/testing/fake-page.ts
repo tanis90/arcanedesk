@@ -1,6 +1,126 @@
+import { createHash } from "node:crypto";
 import vm from "node:vm";
 
 export type FakePageKind = "play" | "lobby" | "auth" | "other";
+
+export interface FakeUploadCall {
+  dirPath: string;
+  name: string;
+  type: string;
+  size: number;
+  bytes: Buffer;
+}
+
+export interface FakeImageUploadScript {
+  url?: string | ((call: FakeUploadCall) => string | Promise<string>);
+  fail?: boolean;
+  pending?: boolean;
+}
+
+export interface FakeImageEnvironmentOptions {
+  upload: boolean | FakeImageUploadScript;
+  decode?:
+    | Map<string, { width: number; height: number }>
+    | Record<string, { width: number; height: number }>;
+  calls?: FakeUploadCall[];
+}
+
+class FakeBlob {
+  constructor(
+    readonly bytes: Buffer,
+    readonly type: string
+  ) {}
+}
+
+class FakeImageFile extends FakeBlob {
+  readonly name: string;
+  readonly lastModified: number;
+
+  constructor(parts: Array<Buffer | Uint8Array | string>, name: string, options: { type?: string } = {}) {
+    super(
+      Buffer.concat(parts.map(part => (Buffer.isBuffer(part) ? part : Buffer.from(part)))),
+      options.type ?? ""
+    );
+    this.name = name;
+    this.lastModified = Date.now();
+  }
+
+  get size(): number {
+    return this.bytes.length;
+  }
+}
+
+export function installImageEnvironment(
+  sandbox: Record<string, any>,
+  options: FakeImageEnvironmentOptions
+): void {
+  const calls = options.calls ?? [];
+  sandbox.__IMAGE_UPLOADS__ = calls;
+  const decode =
+    options.decode instanceof Map
+      ? options.decode
+      : new Map(Object.entries(options.decode ?? {}));
+  sandbox.__IMAGE_DECODE_MAP__ = decode;
+  if (sandbox.__MT_AUTH__ === undefined) {
+    sandbox.__MT_AUTH__ = { accessToken: "x" };
+  }
+
+  sandbox.atob = (value: string): string =>
+    Buffer.from(String(value), "base64").toString("latin1");
+  sandbox.Blob = FakeBlob;
+  sandbox.File = FakeImageFile;
+  sandbox.fetch = async (input: string): Promise<Record<string, unknown>> => {
+    if (typeof input !== "string" || !input.startsWith("data:")) {
+      throw new Error("The fake page fetch only supports data URLs");
+    }
+    const comma = input.indexOf(",");
+    if (comma < 0) throw new Error("Invalid data URL");
+    const meta = input.slice(5, comma).split(";");
+    const mimeType = meta[0] ?? "";
+    const bytes = Buffer.from(input.slice(comma + 1), "base64");
+    return { ok: true, blob: async () => new FakeBlob(bytes, mimeType) };
+  };
+  sandbox.createImageBitmap = async (blob: FakeBlob): Promise<Record<string, unknown>> => {
+    const bytes = Buffer.from(blob?.bytes ?? []);
+    const key = createHash("sha256").update(bytes).digest("hex");
+    const dimensions = decode.get(key);
+    if (!dimensions) {
+      throw new Error("IMAGE_DECODE_FAILED: no scripted dimensions for these bytes");
+    }
+    return {
+      width: dimensions.width,
+      height: dimensions.height,
+      close: (): void => {},
+    };
+  };
+
+  const script: FakeImageUploadScript =
+    typeof options.upload === "boolean" ? {} : options.upload;
+  sandbox.FilePicker = {
+    upload: async (
+      category: unknown,
+      dirPath: unknown,
+      file: FakeImageFile,
+      ..._rest: unknown[]
+    ): Promise<Record<string, string>> => {
+      const call: FakeUploadCall = {
+        dirPath: String(dirPath ?? ""),
+        name: String(file?.name ?? ""),
+        type: String(file?.type ?? ""),
+        size: Number(file?.size ?? 0),
+        bytes: Buffer.from(file?.bytes ?? []),
+      };
+      calls.push(call);
+      if (script.fail) throw new Error("IMAGE_UPLOAD_FAILED: scripted upload failure");
+      if (script.pending) return new Promise<Record<string, string>>(() => {});
+      const url =
+        typeof script.url === "function"
+          ? await script.url(call)
+          : script.url ?? `https://files.example/${call.name}`;
+      return { url };
+    },
+  };
+}
 
 export interface FakeFile {
   name: string;

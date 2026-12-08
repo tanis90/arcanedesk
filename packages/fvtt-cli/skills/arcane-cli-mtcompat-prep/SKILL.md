@@ -80,24 +80,34 @@ arcane-fvtt conditions-set --mode combat --json @conditions.json --yes [--out <r
 - `targets[].kind === "selected"` 会返回 `INPUT_INVALID`：CLI 不依赖 UI 选区，改为显式 uuid。
 - 先展示将添加/移除的状态与目标，再 `--yes`。战斗中改状态同样走本命令，不要求 `execute-turn`。
 
-## 图片上传（P1 限制）
+## 本地图片与地图导入
 
 ```bash
-arcane-fvtt image-apply --json @image.json --yes [--out <receipt.json>] [--target-url <play-url>]
+arcane-fvtt image-apply --json @image.json --request-id <id> --yes [--allow-root <dir>]… [--out <receipt.json>] [--target-url <play-url>]
+arcane-fvtt scene-import --json @import.json --request-id <id> --yes [--read-state <state.json>] [--allow-root <dir>]… [--out <receipt.json>] [--target-url <play-url>]
 ```
 
-当前 mtcompat 上可能返回 `CAPABILITY_UNAVAILABLE`（本地图片上传尚未验收）。如实告知用户，不要改用 `page-eval` 手工上传，也不要把图片 base64 放进对话或命令行。
+- `sourcePath` 是本地文件路径，CLI 负责围栏、SHA-256、页面解码与上传；`dataPath` 是已经存在的 Data 相对路径或裸 HTTPS 图片 URL，只校验形状，不上传、不解码。
+- 文件必须位于当前工作目录或 `--allow-root` 指定目录内（可重复）；越界返回 `FILE_OUTSIDE_FENCE`。图片上限 32 MiB，Foundry 场景 JSON 上限 10 MiB。
+- 只支持 PNG/JPEG/WebP，以字节魔数判定，扩展名不参与；截断图在页面解码阶段拒绝（`IMAGE_DECODE_FAILED`），不会上传。
+- 不要把图片字节、base64 或 data URL 放进对话、命令行参数或 `--json`；只给路径。回执只含文件名、大小、SHA-256、MIME、扩展名与宽高。
+- `scene-import` 按扩展名判型：`.json` 为 Foundry 场景 JSON，`.dd2vtt/.uvtt/.df2vtt` 为 UVTT，`.png/.jpg/.jpeg/.webp` 为纯图片背景。纯图片可带 `name` 与 `grid`；`name` 也可用于 UVTT create；`backgroundSourcePath` 只用于 Foundry JSON。
+- `scene-import --operation update` 必须带 `--read-state`（来自 `scene-read --state-out`）；成功后页面指纹已变，需要重新 `scene-read`。
+- 换地图底图优先用 `scene-import`（纯图片格式），不要用 `scene-apply` 的 `scene.background`：后者只是普通字段更新，不处理旋转元数据、缩略图与网格。
+- 上传或写入 dispatch 后中断返回 `JOB_INDETERMINATE`（`retry:false`）：先读回目标对账，不要自动重放。
 
 ## 错误与处置
 
 | code | 处置 |
 |---|---|
 | `LOGIN_REQUIRED` | 让用户自行登录后重跑 `doctor`/`wait-ready` |
-| `CAPABILITY_UNAVAILABLE` | 页面 runtime/action 或版本不足，或图片通道未验收；更新前端或改用可行路径 |
+| `CAPABILITY_UNAVAILABLE` | 页面 runtime/action 或版本不足，或图片上传通道缺席；更新前端或对图片改用 `dataPath` |
 | `RULESET_REQUIRED` | play 页启动缺规则集；先在大厅选择规则集 |
 | `READ_REF_INVALID` / `READ_REF_STALE` | 重新读取目标生成新 readState，不改旧文件 |
 | `WORLD_CHANGED` | 重新读取；不要跨世界复用 readState |
 | `REVISION_MISMATCH` | 目标已变化；重新读取并展示新状态后让用户决定 |
+| `IMAGE_DECODE_FAILED` | 图片损坏或格式伪装；换算一张可解码的 PNG/JPEG/WebP，不要重试同一文件 |
+| `FILE_OUTSIDE_FENCE` | 源文件不在 cwd 或 `--allow-root` 内；移动文件或补允许目录 |
 | `JOB_INDETERMINATE` | 先读取对账，不自动重放，`retry:false` |
 | `OUTPUT_TOO_LARGE` | 加 `--out` 重跑，不截断 |
 | `OUTPUT_FILE_EXISTS` | 换唯一文件名；readState 不复用旧路径 |

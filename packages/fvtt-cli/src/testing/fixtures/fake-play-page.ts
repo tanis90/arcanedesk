@@ -1,6 +1,11 @@
 import { readFileSync } from "node:fs";
 import vm from "node:vm";
-import { createFakePage, type FakePage } from "../fake-page.js";
+import {
+  createFakePage,
+  installImageEnvironment,
+  type FakeImageUploadScript,
+  type FakePage,
+} from "../fake-page.js";
 
 type FakeCollection<T> = T[] & {
   get(id: string): T | null;
@@ -85,6 +90,10 @@ function fakeItem(overrides: Record<string, any> = {}): Record<string, any> {
     ...overrides,
   };
   item.system = system;
+  item.update = async (patch: Record<string, unknown>): Promise<Record<string, any>> => {
+    for (const [key, value] of Object.entries(patch)) setPath(item, key, value);
+    return item;
+  };
   return item;
 }
 
@@ -138,6 +147,24 @@ function fakeActor(overrides: Record<string, any> = {}): Record<string, any> {
   };
   actor.items = items;
   actor.prototypeToken = prototypeToken;
+  for (const item of valuesOf<Record<string, any>>(items)) item.parent ??= actor;
+  actor.updateEmbeddedDocuments = async (
+    _type: string,
+    updates: Array<Record<string, any>>
+  ): Promise<Record<string, any>[]> => {
+    const changed: Record<string, any>[] = [];
+    for (const update of updates) {
+      const entry = valuesOf<Record<string, any>>(items).find(
+        item => item.id === (update._id ?? update.id)
+      );
+      if (!entry) continue;
+      for (const [key, value] of Object.entries(update)) {
+        if (key !== "_id") setPath(entry, key, value);
+      }
+      changed.push(entry);
+    }
+    return changed;
+  };
   actor.update = async (patch: Record<string, unknown>): Promise<Record<string, any>> => {
     for (const [key, value] of Object.entries(patch)) setPath(actor, key, value);
     return actor;
@@ -341,6 +368,82 @@ function fakeScene(
   return scene;
 }
 
+function fakeJournalEntry(overrides: Record<string, any> = {}): Record<string, any> {
+  const id = String(overrides.id ?? "journal-1");
+  const imagePage: Record<string, any> = {
+    id: "page-image-1",
+    uuid: `JournalEntry.${id}.JournalEntryPage.page-image-1`,
+    documentName: "JournalEntryPage",
+    name: "Image Page",
+    type: "image",
+    src: null,
+  };
+  imagePage.toObject = (): Record<string, any> => ({
+    id: imagePage.id,
+    uuid: imagePage.uuid,
+    name: imagePage.name,
+    type: imagePage.type,
+    src: imagePage.src,
+  });
+  const textPage: Record<string, any> = {
+    id: "page-text-1",
+    uuid: `JournalEntry.${id}.JournalEntryPage.page-text-1`,
+    documentName: "JournalEntryPage",
+    name: "Text Page",
+    type: "text",
+    text: { content: "" },
+  };
+  textPage.toObject = (): Record<string, any> => ({
+    id: textPage.id,
+    uuid: textPage.uuid,
+    name: textPage.name,
+    type: textPage.type,
+    text: textPage.text,
+  });
+  const pages = collection([imagePage, textPage]);
+  const journal: Record<string, any> = {
+    id,
+    uuid: `JournalEntry.${id}`,
+    documentName: "JournalEntry",
+    name: String(overrides.name ?? "Fake Journal"),
+    pages,
+    ...overrides,
+  };
+  journal.pages = pages;
+  for (const page of valuesOf<Record<string, any>>(pages)) page.parent = journal;
+  journal.update = async (patch: Record<string, any>): Promise<Record<string, any>> => {
+    if (Array.isArray(patch.pages)) {
+      const next = patch.pages.map((data: Record<string, any>) => {
+        const existing = valuesOf<Record<string, any>>(pages).find(page => page.id === data.id);
+        const page: Record<string, any> = {
+          documentName: "JournalEntryPage",
+          type: existing?.type ?? "text",
+          ...data,
+          parent: journal,
+        };
+        page.toObject = (): Record<string, any> => ({
+          id: page.id,
+          uuid: page.uuid,
+          name: page.name,
+          type: page.type,
+          src: page.src,
+          text: page.text,
+        });
+        return page;
+      });
+      journal.pages = collection(next);
+    }
+    return journal;
+  };
+  journal.toObject = (): Record<string, any> => ({
+    id: journal.id,
+    uuid: journal.uuid,
+    name: journal.name,
+    pages: valuesOf<Record<string, any>>(journal.pages).map(page => page.toObject()),
+  });
+  return journal;
+}
+
 export interface FakeSceneWithTokensOptions {
   sceneId?: string;
   sceneName?: string;
@@ -411,6 +514,12 @@ function fromUuidFor(game: Record<string, any>) {
         if (item?.uuid === uuid || item?.id === uuid) return item;
       }
     }
+    for (const journal of valuesOf<Record<string, any>>(game.journal)) {
+      if (journal?.uuid === uuid || journal?.id === uuid) return journal;
+      for (const page of valuesOf<Record<string, any>>(journal?.pages)) {
+        if (page?.uuid === uuid || page?.id === uuid) return page;
+      }
+    }
     return null;
   };
 }
@@ -420,6 +529,7 @@ export interface FakeGameStubOptions {
   scenes?: Array<Record<string, any>>;
   scene?: Record<string, any>;
   targets?: Array<Record<string, any>>;
+  journal?: Array<Record<string, any>>;
 }
 
 export function fakeGameStub(options: FakeGameStubOptions = {}): {
@@ -456,6 +566,7 @@ export function fakeGameStub(options: FakeGameStubOptions = {}): {
     release: { version: "13.0.0" },
     actors: collection(actors),
     scenes: collection(scenes),
+    journal: collection(options.journal ?? [fakeJournalEntry()]),
     folders: collection([]),
     modules: collection([{ id: "dnd5e", version: "4.0.0", active: true }]),
     items: collection([]),
@@ -518,6 +629,8 @@ export interface FakePlayPageOptions {
   auth?: unknown;
   bootFatal?: string;
   bootDelayMs?: number;
+  imageUpload?: boolean | FakeImageUploadScript;
+  imageDecode?: Map<string, { width: number; height: number }>;
 }
 
 const DEFAULT_PLAY_URL = "https://arcanemap.com/user-files/compat/play.html";
@@ -568,6 +681,12 @@ export function fakePlayPage(options: FakePlayPageOptions = {}): FakePage {
   };
   if (options.auth !== undefined) {
     globals.__MT_AUTH__ = options.auth;
+  }
+  if (options.imageUpload !== undefined) {
+    installImageEnvironment(globals, {
+      upload: options.imageUpload,
+      ...(options.imageDecode !== undefined ? { decode: options.imageDecode } : {}),
+    });
   }
 
   const page = createFakePage({ kind: "play", url, globals });
