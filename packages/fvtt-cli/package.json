@@ -12,14 +12,17 @@
   },
   "files": [
     "dist",
+    "skills",
     "README.md",
     "LICENSE",
     "NOTICE"
   ],
   "scripts": {
-    "build": "node -e \"require('node:fs').rmSync('dist',{recursive:true,force:true})\" && tsc -p tsconfig.build.json",
+    "build": "node -e \"require('node:fs').rmSync('dist',{recursive:true,force:true})\" && tsc -p tsconfig.build.json && node scripts/build-cli-skills-baseline.mjs",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "npm run build && vitest run",
+    "skills:baseline": "node scripts/build-cli-skills-baseline.mjs",
+    "skills:publish": "node scripts/publish-cli-skills.mjs",
     "prepack": "npm run typecheck && npm test && npm run build"
   },
   "dependencies": {
