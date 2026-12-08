@@ -180,10 +180,11 @@ export function normalizeRuntimeReceipt(receipt: unknown, action: string): unkno
         : status === "partial"
           ? "PARTIAL_WRITE"
           : "JOB_INDETERMINATE";
-  const message =
+  const rawMessage =
     typeof value.message === "string" && value.message
       ? value.message
       : `${action} returned status ${status}`;
+  const message = rawMessage.startsWith(`${code}: `) ? rawMessage.slice(code.length + 2) : rawMessage;
 
   if (status === "rejected") {
     throw new CliError(code, message, details);
