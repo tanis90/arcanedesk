@@ -4,6 +4,16 @@ function detached(value) {
   try { return JSON.parse(JSON.stringify(value)); } catch { return value; }
 }
 
+/**
+ * In-page receipts prove execution in the current page runtime, never that the backend
+ * persisted the write. An explicit existing durability verdict wins (future senders may
+ * already know more); otherwise mark the receipt as current-runtime only.
+ */
+function withCurrentRuntimeDurability(value) {
+  if (value.durability !== undefined) return value;
+  return { ...value, durability: { status: "not-verified", verificationScope: "current-runtime" } };
+}
+
 /** Adapt SDK receipts at the Desktop boundary while preserving the legacy SDK protocol. */
 export function normalizeFoundryWriteReceipt(value, { action, args }) {
   if (!value || !["completed", "rejected", "partial", "indeterminate"].includes(value.status)) return value;
@@ -36,14 +46,14 @@ export function normalizeFoundryWriteReceipt(value, { action, args }) {
   });
   const verification = detachedVerification(value.verification);
   return value.status === "completed"
-    ? { ...value, steps, verification: verification ?? [{ kind: "native-execution", confirmed: true }], warnings: value.warnings ?? [] }
-    : {
+    ? withCurrentRuntimeDurability({ ...value, steps, verification: verification ?? [{ kind: "native-execution", confirmed: true }], warnings: value.warnings ?? [] })
+    : withCurrentRuntimeDurability({
       ...value,
       steps,
       ...(verification === undefined ? {} : { verification }),
       retry: false,
       message: value.message ?? "Execution is not fully confirmed; inspect this operation before any further action.",
-    };
+    });
 }
 
 /** Entry arrays and single verification objects both keep their shape; only identity is copied. */

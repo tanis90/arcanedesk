@@ -39,6 +39,7 @@ arcane-fvtt scene-read --scene-uuid <uuid> [--include <a,b>] [--limit <n>] [--cu
 - `--state-out` 是后续写命令的 `--read-state` 来源。不要把 readState 复制进对话、不要 `cat`、不要用编辑器改写后凑用。
 - `--limit` 控制分页；大角色（例如 2000 个 Item）只用 `actor-read --state-out` 控制输出，不要把它和合集导入混淆。
 - 写前 CLI 会校验 `readState.world`、`readState.actorUuid`/`sceneUuid` 与目标一致，并与当前 `worldInfo` 比较。不一致返回 `READ_REF_INVALID`/`READ_REF_STALE`/`WORLD_CHANGED`：重新读取生成新文件，不要改旧文件。
+- `actor-read` 原样透传页面 runtime 提供的 `level`、`acDetail` 与 `items.effects`：`level` 用于确认角色等级并与 `advancement-plan`/`actor-advance` 的升级目标对齐；`acDetail` 用于解释 AC 终值构成、核对改 AC 前后的差异，不要手写推导派生字段；`items.effects` 用于核对物品自带的主动效果是否已在角色上，排查重复授予或效果未落地。这些字段由前端 runtime 提供，CLI 只透传、不补写；字段缺失时按当前 runtime 版本如实说明。
 
 ## 写角色
 
@@ -55,8 +56,9 @@ arcane-fvtt actor-advance --actor-uuid <uuid> --json @args.json --read-state <st
 2. `--request-id` 由调用方生成并保留，格式 `/^[A-Za-z0-9._-]{8,128}$/`。同一个逻辑写入的核对以它为准。
 3. 编辑、发物品、升级必须带刚读取的 `--read-state`；`actor-create` 不需要 readState，但必须显式给 `name` 与来源。
 4. 用户确认后才加 `--yes`；`--yes` 不是用户确认本身。
-5. 写回执 stdout 只含 `status/code/actorUuid/revision/steps/warnings(≤50)/verification/recovered` 等投影；完整回执用 `--out`。
+5. 写回执 stdout 只含 `status/code/actorUuid/revision/steps/warnings(≤50)/verification/recovered/durability` 等投影；完整回执用 `--out`。`durability:{status:"not-verified",verificationScope:"current-runtime"}` 表示 `completed` + `verification` 只是当前页面 runtime 的终态，不是刷新或新会话后的持久化证明；`not-verified` 不代表未保存。
 6. 写调用 dispatch 后超时、导航或上下文丢失返回 `JOB_INDETERMINATE` + `retry:false`。先重新读取角色对账，不要自动重放同一写入。
+7. 需要证明持久化（交付、刷新或新会话验收）时，用 `navigate --url <同一 play URL> --yes` 真实导航到新文档，再 `actor-read` 重新读取对照；不要在每次写操作后自动导航、刷新或重放。
 
 ## 写场景
 
@@ -68,6 +70,7 @@ arcane-fvtt scene-apply --json @scene.json --read-state <state.json> --request-i
 - `operation=create` 不需要 `--read-state`；`operation=update` 必须带刚读取的场景 readState。
 - token 布局、场景字段等活动写在一次命令内提交；不要用 `page-eval` 绕过 typed 场景写入。
 - 先只读核对现有场景与将变更的字段/token，再让用户确认。
+- 场景写回执的 `durability` 同样是当前运行时语义；需要持久化证明时按“写角色”第 7 条导航到新文档后重新 `scene-read`。
 
 ## 设置状态
 
@@ -95,6 +98,7 @@ arcane-fvtt scene-import --json @import.json --request-id <id> --yes [--read-sta
 - `scene-import --operation update` 必须带 `--read-state`（来自 `scene-read --state-out`）；成功后页面指纹已变，需要重新 `scene-read`。
 - 换地图底图优先用 `scene-import`（纯图片格式），不要用 `scene-apply` 的 `scene.background`：后者只是普通字段更新，不处理旋转元数据、缩略图与网格。
 - 上传或写入 dispatch 后中断返回 `JOB_INDETERMINATE`（`retry:false`）：先读回目标对账，不要自动重放。
+- `image-apply`/`scene-import` 回执同样带 `durability`；它只说明当前页面 runtime 完成，最终持久化仍以新文档读取为准。
 
 ## 错误与处置
 

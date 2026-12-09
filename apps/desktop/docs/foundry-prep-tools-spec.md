@@ -27,7 +27,10 @@ list 信息不全被迫裸 eval 读原文、create/update/grant 工具在工具�
 1. **写入 = 引用导入**。advance/grant 从 compendium 原文档直接导入，法术 activities、
    装备攻击活动的保真与模型是否读过全文无关。detail 不再是写入正确性的前提（对 spec
    旧结论的修正：旧结论假设模型手工装配写入数据）。
-2. **回执即对账**。写工具返回 verification；模型收到回执后不得再裸 eval 自检。
+2. **回执做当前运行时对账**。写工具返回 verification，顶层 `durability` 标为
+   `not-verified/current-runtime`；当前运行时状态以回执为准，不再裸 eval 自检同一结果。
+   要证明刷新或新会话后的持久化，需在新文档用 `foundry_actor_get` 读取，不得把页内回执
+   冒充 persisted。
 3. **rules 从锚推导或标注，模型默认不传**。有锚调用（plan、带 classUuid 的 browse）从
    职业文档推导（显式 `system.source.rules` > 包名含 `24` > 默认 2014）；无锚目录
    （class/race）双版本都返回、条目自带 `rules` 标注，模型按 DM 指令选行；`rules`
@@ -316,8 +319,9 @@ budget 只对 class+granted 两桶，种族白送的戏法/环法不再造成假
 resources（带 uses 条目）、hpFill/slotFill/spellFill。hpFill 与 slotFill
 同属 0 级建档收尾（hpFill 仅 character 且仅发生拉满时出现——种族不加 con 无漂移时
 自然满血、无 hpFill；slotFill 把 spellN/pact 的 value 填到 max）。
-收到回执即对账完成，禁止再裸 eval 自检；回执未覆盖的字段先视为工具缺口上报，再考虑
-补读。
+收到回执即完成当前运行时对账，禁止再裸 eval 自检同一结果；回执未覆盖的字段先视为工具缺口
+上报，再考虑补读。需要持久化验收时，刷新或新会话后用 `foundry_actor_get` 读取目标文档，
+与回执逐项核对；普通写入不需要每次刷新。
 
 ## 4. 主流程（发现 → 建档 → 写入）
 

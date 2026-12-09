@@ -61,9 +61,9 @@ async function baselineRoutes(): Promise<{ routes: Map<string, Buffer>; bundle: 
   const manifest = await readFile(join(baselineDirectory, "manifest.json"));
   const bundle = await readFile(join(baselineDirectory, "bundle.tar.gz"));
   const routes = new Map<string, Buffer>();
-  routes.set("/latest.json", Buffer.from('{"schemaVersion":1,"revision":1}'));
-  routes.set("/1/manifest.json", manifest);
-  routes.set("/1/bundle.tar.gz", bundle);
+  routes.set("/latest.json", Buffer.from('{"schemaVersion":1,"revision":2}'));
+  routes.set("/2/manifest.json", manifest);
+  routes.set("/2/bundle.tar.gz", bundle);
   return { routes, bundle };
 }
 
@@ -91,7 +91,7 @@ describe("setup and skill list", () => {
     expect(result.json.data.skills).toMatchObject({
       source: missingBaseUrl(),
       latestRevision: null,
-      bundledRevision: 1,
+      bundledRevision: 2,
       minCliVersion: "0.1.0",
       pullAllowed: false,
     });
@@ -105,7 +105,7 @@ describe("setup and skill list", () => {
     const result = await runCli(["skill", "list", "--json"], { port: 1 });
 
     expect(result.code).toBe(0);
-    expect(result.json.data.revision).toBe(1);
+    expect(result.json.data.revision).toBe(2);
     expect(result.json.data.skills).toHaveLength(6);
     const names = result.json.data.skills.map((skill: any) => skill.name).sort();
     expect(names).toEqual([
@@ -117,7 +117,7 @@ describe("setup and skill list", () => {
       "arcane-cli-troubleshooting",
     ]);
     for (const skill of result.json.data.skills) {
-      expect(skill.revision).toBe(1);
+      expect(skill.revision).toBe(2);
       expect(skill.requiresCli).toBe(">=0.1.0");
       expect(skill.description.length).toBeGreaterThan(0);
     }
@@ -135,8 +135,8 @@ describe("setup and skill list", () => {
     expect(result.code).toBe(0);
     expect(result.json.data.skills).toEqual({
       source: server.url,
-      latestRevision: 1,
-      bundledRevision: 1,
+      latestRevision: 2,
+      bundledRevision: 2,
       minCliVersion: "0.1.0",
       pullAllowed: true,
     });
@@ -155,7 +155,7 @@ describe("skill pull", () => {
     expect(Buffer.byteLength(result.stdout)).toBeLessThanOrEqual(32 * 1024);
     expect(result.json.data).toMatchObject({
       source: "baseline",
-      revision: 1,
+      revision: 2,
       minCliVersion: "0.1.0",
       out: "installed",
     });
@@ -171,7 +171,7 @@ describe("skill pull", () => {
     const installedManifest = JSON.parse(
       await readFile(join(output, ".arcane-skill-manifest.json"), "utf8")
     );
-    expect(installedManifest.revision).toBe(1);
+    expect(installedManifest.revision).toBe(2);
     expect(installedManifest.files).toHaveLength(7);
 
     const files = new Map<string, string>(
@@ -234,7 +234,7 @@ describe("skill pull", () => {
 
     expect(result.code).toBe(0);
     expect(result.json.data.source).toBe("remote");
-    expect(result.json.data.revision).toBe(1);
+    expect(result.json.data.revision).toBe(2);
     expect((await stat(join(cwd, "remote", ".arcane-skill-manifest.json"))).isFile()).toBe(true);
   });
 
@@ -302,7 +302,7 @@ describe("skill pull", () => {
     const { routes, bundle } = await baselineRoutes();
     const corrupted = Buffer.from(bundle);
     corrupted[0] = corrupted[0]! ^ 0xff;
-    routes.set("/1/bundle.tar.gz", corrupted);
+    routes.set("/2/bundle.tar.gz", corrupted);
     const server = await startServer(routes);
 
     const result = await runCli(
@@ -322,7 +322,7 @@ describe("skill pull", () => {
     expect(result.json.error.code).toBe("SKILL_BUNDLE_INVALID");
     expect(await readFile(sharedPath)).toEqual(before);
     const kept = JSON.parse(await readFile(join(cwd, "installed", ".arcane-skill-manifest.json"), "utf8"));
-    expect(kept.revision).toBe(1);
+    expect(kept.revision).toBe(2);
   });
 
   it("does not fall back when the network fails", async () => {

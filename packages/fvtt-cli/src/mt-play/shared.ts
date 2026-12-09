@@ -3,7 +3,11 @@ import { CliError } from "../errors.js";
 import { parseJsonInput } from "../json.js";
 import { emitSuccess, redactLocalPaths, writeArtifact, type Artifact } from "../output.js";
 import { MtPageClient, withMtPage } from "../page-runtime.js";
-import { projectWriteReceipt, type WriteReceiptIdentity } from "./receipts.js";
+import {
+  projectWriteReceipt,
+  withWriteReceiptDurability,
+  type WriteReceiptIdentity,
+} from "./receipts.js";
 import type { MtHandlerContext } from "./types.js";
 
 export function options(command: Command): Record<string, any> {
@@ -111,10 +115,11 @@ export async function finishWrite(
   opts: Record<string, any>,
   identity: WriteReceiptIdentity
 ): Promise<void> {
-  const data = projectWriteReceipt(receipt, identity);
+  const stored = withWriteReceiptDurability(receipt);
+  const data = projectWriteReceipt(stored, identity);
   if (typeof opts.out === "string" && opts.out) {
     try {
-      data.artifact = await writeArtifact(opts.out, receipt);
+      data.artifact = await writeArtifact(opts.out, stored);
     } catch (error) {
       if (!(error instanceof CliError)) throw error;
       data.artifactError = {

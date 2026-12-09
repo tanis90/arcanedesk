@@ -17,7 +17,11 @@ import {
   type RuntimeImage,
 } from "../image.js";
 import { readSourceFile } from "../file-fence.js";
-import { projectWriteReceipt, type WriteReceiptIdentity } from "../receipts.js";
+import {
+  projectWriteReceipt,
+  withWriteReceiptDurability,
+  type WriteReceiptIdentity,
+} from "../receipts.js";
 import { readReadStateFile, requireRequestId } from "../state.js";
 import {
   emitMt,
@@ -87,13 +91,14 @@ export async function finishAssetWrite(
   identity: WriteReceiptIdentity,
   extras: Record<string, unknown>
 ): Promise<void> {
-  const data = projectWriteReceipt(receipt, identity);
+  const stored = withWriteReceiptDurability(receipt);
+  const data = projectWriteReceipt(stored, identity);
   for (const [key, value] of Object.entries(extras)) {
     if (value !== undefined) data[key] = value;
   }
   if (typeof opts.out === "string" && opts.out) {
     try {
-      data.artifact = await writeArtifact(opts.out, receipt);
+      data.artifact = await writeArtifact(opts.out, stored);
     } catch (error) {
       if (!(error instanceof CliError)) throw error;
       data.artifactError = {

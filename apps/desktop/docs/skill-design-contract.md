@@ -631,3 +631,10 @@
 - 解析后的去向写在路由表里：模组 PDF 转 `arcane-module-reader`，角色卡转 `arcane-actor-update`，其余直接阅读回答。纯文本与图片直接 `read`，不过 MinerU。
 - 系统提示（cn 与 intl）各加一条路由：读 PDF、Word、Excel 先读 `arcane-file-reader`。
 - skill bundle revision 单调递增到 r64。
+
+### 写回执与持久化验收分层（2026-12-08，r68）
+
+- 本条取代 2026-09-15「发现工具三分」记录中的「写路径回执即对账」，以及 D3「receipt 即终态」的写后验收口径，不改写原记录：写工具的 `completed` 只表示当前页面 runtime 内执行完成；`verification` 是当前运行时终态，不是刷新或新会话后的持久化证明。回执顶层统一带 `durability:{status:"not-verified",verificationScope:"current-runtime"}`（已有值不覆盖；`rejected` 不带该字段）。
+- 当前运行时对账（字段是否落地、数量、warning）继续以回执为准，不要求普通每次写入都刷新页面。需要证明持久化时（交付、刷新或新会话验收），在导航或新会话后用 `foundry_actor_get` 重新读取目标文档，并与回执逐项核对；不得把页内 verification 冒充 persisted，也不自动刷新、重开页面、重放写入或给每次写操作加隐式导航。
+- skill 与工具描述同步改写：`arcane-actor-update` 区分当前运行时执行对账与最终持久化验收；`foundry_actor_advance` 的 preservation 等字段只用于当前运行时对账，持久化验收需新文档读取。真实 E2E 在 advance 同页对账后增加刷新/新文档 actorRead 硬断言（level、class/race Items、HP 与回执一致），防止旧「页内 5 件、刷新 0 件」回归。
+- skill bundle revision 单调递增到 r68。

@@ -36,7 +36,7 @@ arcane-fvtt execute-action --actions @actions.json --yes [--target-token-uuid <u
 2. 用户确认效果与目标后才加 `--yes`。`--yes` 不是用户确认本身；不要连续自动执行多个动作。
 3. CLI 在单次调用内重新读取 static/play、解析 `actionRef` 并注入 `world/contextRef/turn/resolvedActions`。`play.contextRef !== static.contextRef` 时返回 `STATIC_CONTEXT_STALE`，零写入；找不到动作返回 `ACTION_REFERENCE_UNKNOWN`。
 4. `--resolution auto|narrative` 按动作资源选择；`--advance` 表示结算后推进回合，只在用户明确要求时使用。
-5. 回执投影为 `status/code/actorUuid/sceneUuid/revision/steps/warnings(≤50)/verification/recovered`。完整回执用 `--out`，不 `cat`。
+5. 回执投影为 `status/code/actorUuid/sceneUuid/revision/steps/warnings(≤50)/verification/recovered/durability`。完整回执用 `--out`，不 `cat`。`durability:{status:"not-verified",verificationScope:"current-runtime"}` 表示 `completed` + `verification` 只是当前页面 runtime 的终态，不是刷新或新会话后的持久化证明；`not-verified` 不代表未保存。需要持久化验收时，用 `navigate --url <同一 play URL> --yes` 导航到新文档后重新读取对照，不在每次执行后自动导航或重放。
 6. `partial`/`indeterminate` 回执映射为稳定错误码并带 `retry:false`。先重新读取角色/回合对账，绝不自动重放。
 
 ## 回合与战斗状态

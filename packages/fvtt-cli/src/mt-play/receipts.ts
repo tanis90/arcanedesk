@@ -16,26 +16,43 @@ function projectWarnings(value: unknown): string[] | undefined {
   });
 }
 
+const CURRENT_RUNTIME_DURABILITY = Object.freeze({
+  status: "not-verified",
+  verificationScope: "current-runtime",
+});
+
+const DURABILITY_STATUSES = new Set(["completed", "partial", "indeterminate"]);
+
+export function withWriteReceiptDurability(
+  receipt: Record<string, any>
+): Record<string, any> {
+  if (receipt.durability !== undefined) return receipt;
+  if (!DURABILITY_STATUSES.has(String(receipt.status))) return receipt;
+  return { ...receipt, durability: { ...CURRENT_RUNTIME_DURABILITY } };
+}
+
 export function projectWriteReceipt(
   receipt: Record<string, any>,
   identity: WriteReceiptIdentity = {}
 ): Record<string, any> {
+  const source = withWriteReceiptDurability(receipt);
   const projected: Record<string, any> = {
-    status: receipt.status ?? null,
+    status: source.status ?? null,
   };
-  if (receipt.code !== undefined) projected.code = receipt.code;
-  if (receipt.message !== undefined) projected.message = receipt.message;
-  const actorUuid = receipt.actorUuid ?? identity.actorUuid;
-  const sceneUuid = receipt.sceneUuid ?? identity.sceneUuid;
+  if (source.code !== undefined) projected.code = source.code;
+  if (source.message !== undefined) projected.message = source.message;
+  const actorUuid = source.actorUuid ?? identity.actorUuid;
+  const sceneUuid = source.sceneUuid ?? identity.sceneUuid;
   if (actorUuid !== undefined) projected.actorUuid = actorUuid;
   if (sceneUuid !== undefined) projected.sceneUuid = sceneUuid;
-  if (receipt.revision !== undefined) projected.revision = receipt.revision;
-  if (receipt.steps !== undefined) projected.steps = receipt.steps;
-  const warnings = projectWarnings(receipt.warnings);
+  if (source.revision !== undefined) projected.revision = source.revision;
+  if (source.steps !== undefined) projected.steps = source.steps;
+  const warnings = projectWarnings(source.warnings);
   if (warnings !== undefined) projected.warnings = warnings;
-  if (receipt.verification !== undefined) projected.verification = receipt.verification;
-  if (receipt.recovered !== undefined) projected.recovered = receipt.recovered;
-  if (receipt.dataPath !== undefined) projected.dataPath = receipt.dataPath;
+  if (source.verification !== undefined) projected.verification = source.verification;
+  if (source.recovered !== undefined) projected.recovered = source.recovered;
+  if (source.dataPath !== undefined) projected.dataPath = source.dataPath;
+  if (source.durability !== undefined) projected.durability = source.durability;
   return projected;
 }
 

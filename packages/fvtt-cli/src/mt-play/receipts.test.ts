@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { projectTurnReceipt, projectWriteReceipt } from "./receipts.js";
+import {
+  projectTurnReceipt,
+  projectWriteReceipt,
+  withWriteReceiptDurability,
+} from "./receipts.js";
 
 describe("write receipt projection", () => {
   it("keeps the documented fields and bounds warnings", () => {
@@ -28,13 +32,46 @@ describe("write receipt projection", () => {
     expect(projected.warnings?.[0]).toHaveLength(500);
     expect(projected.verification).toEqual([{ ok: true }]);
     expect(projected.recovered).toBe(true);
+    expect(projected.durability).toEqual({
+      status: "not-verified",
+      verificationScope: "current-runtime",
+    });
     expect(projected.huge).toBeUndefined();
+  });
+
+  it("keeps an explicit durability verdict and omits the field on rejection", () => {
+    const explicit = { status: "persisted", verificationScope: "new-session" };
+    expect(projectWriteReceipt({ status: "completed", durability: explicit }).durability).toEqual(explicit);
+    expect(projectWriteReceipt({ status: "rejected", code: "SOURCE_MISMATCH" }).durability).toBeUndefined();
+  });
+
+  it("decorates the raw receipt without touching runtime fields or an explicit verdict", () => {
+    const verification = [{ ok: true }];
+    const original = { status: "completed", verification };
+    const decorated = withWriteReceiptDurability(original);
+    expect(decorated).not.toBe(original);
+    expect(decorated.verification).toBe(verification);
+    expect(decorated.durability).toEqual({
+      status: "not-verified",
+      verificationScope: "current-runtime",
+    });
+    expect(original).not.toHaveProperty("durability");
+
+    const explicit = {
+      status: "completed",
+      durability: { status: "persisted", verificationScope: "new-session" },
+    };
+    expect(withWriteReceiptDurability(explicit)).toBe(explicit);
+    expect(withWriteReceiptDurability({ status: "rejected" })).toEqual({
+      status: "rejected",
+    });
   });
 
   it("falls back to the command identity", () => {
     expect(projectWriteReceipt({ status: "partial" }, { sceneUuid: "Scene.s" })).toEqual({
       status: "partial",
       sceneUuid: "Scene.s",
+      durability: { status: "not-verified", verificationScope: "current-runtime" },
     });
   });
 });

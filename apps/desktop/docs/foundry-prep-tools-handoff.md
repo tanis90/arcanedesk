@@ -32,13 +32,13 @@
 | `foundry_actor_grant_items` | 零散授予，按来源去重 |
 | `foundry_actor_advance` | 一次完成升级，装备/法术走 `additionalItems`，`fullSpellList` 授满准备施法者 |
 
-- 所有写工具走 `readRef`（`foundry_actor_get` 先读），回执即对账。
+- 所有写工具走 `readRef`（`foundry_actor_get` 先读）；回执做当前运行时对账，持久化验收需刷新/新会话后读取。
 - fvtt-cli 已同步：`actor-create`、`actor-edit`、`actor-grant-items`、`actor-advance` 等命令。
 
 ### 2.3 教义与 skill
 
 - `arcane-content-catalog`：三次拿全教义——`browse class` → `advancement_plan`（拿子职业池）→ `browse race`。
-- `arcane-actor-update`：写工具链 + 回执即对账；0 级建档 advance 自动满血。
+- `arcane-actor-update`：写工具链 + 当前运行时回执对账；持久化验收分层；0 级建档 advance 自动满血。
 - 共享契约：`apps/desktop/docs/skill-design-contract.md` §6 记录了所有关键决策。
 
 ## 3. 本轮已修复的 A1-A3 缺口
