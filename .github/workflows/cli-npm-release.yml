@@ -749,8 +749,18 @@ jobs:
             exit 1
           fi
           npm dist-tag add "$CLI_PACKAGE_NAME@$VERSION" latest
-          latest="$(npm view "$CLI_PACKAGE_NAME" dist-tags.latest)"
+          latest=""
+          for attempt in $(seq 1 12); do
+            if [[ "$attempt" -gt 1 ]]; then
+              sleep 10
+            fi
+            latest="$(npm view "$CLI_PACKAGE_NAME" dist-tags.latest 2>/dev/null || true)"
+            if [[ "$latest" == "$VERSION" ]]; then
+              break
+            fi
+            echo "latest dist-tag is ${latest:-nothing}; expected $VERSION (attempt ${attempt}/12)"
+          done
           if [[ "$latest" != "$VERSION" ]]; then
-            echo "latest dist-tag is $latest; expected $VERSION" >&2
+            echo "latest dist-tag is ${latest:-nothing}; expected $VERSION" >&2
             exit 1
           fi
