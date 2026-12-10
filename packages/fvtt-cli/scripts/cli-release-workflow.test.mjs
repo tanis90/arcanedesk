@@ -201,6 +201,31 @@ describe("cli-npm-release workflow", () => {
     assert.match(smoke, /VERSION: \$\{\{ inputs\.version \}\}/);
   });
 
+  it("resolves the tarball to an absolute path without bash 4 mapfile", () => {
+    assert.ok(!npmWorkflow.includes("mapfile"), "macOS system bash 3.2 has no mapfile");
+    for (const job of ["packages", "install-smoke", "stage", "publish"]) {
+      const block = jobBlock(npmWorkflow, job);
+      assert.match(block, /cli_tgz="\$\(node -e '/, `${job} must resolve the tarball with Node`);
+      assert.match(block, /path\.resolve\(dir, tarballs\[0\]\)/, `${job} must emit an absolute tarball path`);
+      assert.match(block, /expected exactly one CLI tarball/, `${job} must enforce exactly one tarball`);
+      assert.ok(!block.includes("tarballs[@]"), `${job} must not depend on a bash array`);
+      assert.ok(
+        !/tar -xOf "\$cli_tgz"/.test(block),
+        `${job} must feed the tarball on stdin so Windows drive paths are not read as tar remotes`
+      );
+    }
+
+    const smoke = jobBlock(npmWorkflow, "install-smoke");
+    assert.match(smoke, /printf 'CLI_TGZ=%s\\n' "\$cli_tgz" >> "\$GITHUB_ENV"/);
+    assert.match(smoke, /npm install -g "\$CLI_TGZ"/);
+    assert.ok(
+      !/npm install -g (?:pkg\/|\.\/|\.\.\/)/.test(smoke),
+      "npm must install the resolved absolute path, not a relative glob"
+    );
+    assert.match(jobBlock(npmWorkflow, "stage"), /npm stage publish "\$CLI_TGZ"/);
+    assert.match(jobBlock(npmWorkflow, "publish"), /npm publish "\$CLI_TGZ"/);
+  });
+
   it("reads the version from package.json instead of hardcoding it", () => {
     assert.ok(!npmWorkflow.includes("0.1.0"), "the CLI version must come from package.json");
     assert.match(npmWorkflow, /CLI_PACKAGE_PATH: packages\/fvtt-cli/);

@@ -183,13 +183,21 @@ jobs:
           VERSION: ${{ inputs.version }}
         run: |
           set -euo pipefail
-          mapfile -t tarballs < <(find artifacts/npm -maxdepth 1 -name '*.tgz' -print | sort)
-          if [[ "${#tarballs[@]}" -ne 1 ]]; then
-            echo "expected exactly one CLI tarball, found ${#tarballs[@]}" >&2
-            exit 1
-          fi
-          packed_name="$(tar -xOf "${tarballs[0]}" package/package.json | node -e 'let s="";process.stdin.on("data",c=>s+=c).on("end",()=>process.stdout.write(JSON.parse(s).name))')"
-          packed_version="$(tar -xOf "${tarballs[0]}" package/package.json | node -e 'let s="";process.stdin.on("data",c=>s+=c).on("end",()=>process.stdout.write(JSON.parse(s).version))')"
+          cli_tgz="$(node -e '
+            const fs = require("node:fs");
+            const path = require("node:path");
+            const dir = process.argv[1];
+            const tarballs = (fs.existsSync(dir) ? fs.readdirSync(dir) : [])
+              .filter((name) => name.endsWith(".tgz"))
+              .sort();
+            if (tarballs.length !== 1) {
+              console.error(`expected exactly one CLI tarball in ${dir}, found ${tarballs.length}`);
+              process.exit(1);
+            }
+            process.stdout.write(path.resolve(dir, tarballs[0]));
+          ' artifacts/npm)"
+          packed_name="$(tar -xzOf - package/package.json < "$cli_tgz" | node -e 'let s="";process.stdin.on("data",c=>s+=c).on("end",()=>process.stdout.write(JSON.parse(s).name))')"
+          packed_version="$(tar -xzOf - package/package.json < "$cli_tgz" | node -e 'let s="";process.stdin.on("data",c=>s+=c).on("end",()=>process.stdout.write(JSON.parse(s).version))')"
           if [[ "$packed_name" != "$CLI_PACKAGE_NAME" ]]; then
             echo "packed CLI is $packed_name, not $CLI_PACKAGE_NAME" >&2
             exit 1
@@ -264,18 +272,25 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          mapfile -t tarballs < <(find pkg -maxdepth 1 -name '*.tgz' -print | sort)
-          if [[ "${#tarballs[@]}" -ne 1 ]]; then
-            echo "expected exactly one CLI tarball, found ${#tarballs[@]}" >&2
-            exit 1
-          fi
-          cli_tgz="${tarballs[0]}"
-          packed_name="$(tar -xOf "$cli_tgz" package/package.json | node -e 'let s="";process.stdin.on("data",c=>s+=c).on("end",()=>process.stdout.write(JSON.parse(s).name))')"
+          cli_tgz="$(node -e '
+            const fs = require("node:fs");
+            const path = require("node:path");
+            const dir = process.argv[1];
+            const tarballs = (fs.existsSync(dir) ? fs.readdirSync(dir) : [])
+              .filter((name) => name.endsWith(".tgz"))
+              .sort();
+            if (tarballs.length !== 1) {
+              console.error(`expected exactly one CLI tarball in ${dir}, found ${tarballs.length}`);
+              process.exit(1);
+            }
+            process.stdout.write(path.resolve(dir, tarballs[0]));
+          ' pkg)"
+          packed_name="$(tar -xzOf - package/package.json < "$cli_tgz" | node -e 'let s="";process.stdin.on("data",c=>s+=c).on("end",()=>process.stdout.write(JSON.parse(s).name))')"
           if [[ "$packed_name" != "$CLI_PACKAGE_NAME" ]]; then
             echo "tarball is $packed_name, not $CLI_PACKAGE_NAME" >&2
             exit 1
           fi
-          echo "CLI_TGZ=$cli_tgz" >> "$GITHUB_ENV"
+          printf 'CLI_TGZ=%s\n' "$cli_tgz" >> "$GITHUB_ENV"
 
       - name: Install only the CLI tarball globally
         shell: bash
@@ -391,18 +406,25 @@ jobs:
       - name: Resolve the single CLI tarball
         run: |
           set -euo pipefail
-          mapfile -t tarballs < <(find pkg -maxdepth 1 -name '*.tgz' -print | sort)
-          if [[ "${#tarballs[@]}" -ne 1 ]]; then
-            echo "expected exactly one CLI tarball, found ${#tarballs[@]}" >&2
-            exit 1
-          fi
-          cli_tgz="${tarballs[0]}"
-          packed_name="$(tar -xOf "$cli_tgz" package/package.json | node -e 'let s="";process.stdin.on("data",c=>s+=c).on("end",()=>process.stdout.write(JSON.parse(s).name))')"
+          cli_tgz="$(node -e '
+            const fs = require("node:fs");
+            const path = require("node:path");
+            const dir = process.argv[1];
+            const tarballs = (fs.existsSync(dir) ? fs.readdirSync(dir) : [])
+              .filter((name) => name.endsWith(".tgz"))
+              .sort();
+            if (tarballs.length !== 1) {
+              console.error(`expected exactly one CLI tarball in ${dir}, found ${tarballs.length}`);
+              process.exit(1);
+            }
+            process.stdout.write(path.resolve(dir, tarballs[0]));
+          ' pkg)"
+          packed_name="$(tar -xzOf - package/package.json < "$cli_tgz" | node -e 'let s="";process.stdin.on("data",c=>s+=c).on("end",()=>process.stdout.write(JSON.parse(s).name))')"
           if [[ "$packed_name" != "$CLI_PACKAGE_NAME" ]]; then
             echo "tarball is $packed_name, not $CLI_PACKAGE_NAME" >&2
             exit 1
           fi
-          echo "CLI_TGZ=$cli_tgz" >> "$GITHUB_ENV"
+          printf 'CLI_TGZ=%s\n' "$cli_tgz" >> "$GITHUB_ENV"
 
       - name: Require a permitted ref
         run: |
@@ -508,14 +530,21 @@ jobs:
       - name: Resolve the single CLI tarball
         run: |
           set -euo pipefail
-          mapfile -t tarballs < <(find pkg -maxdepth 1 -name '*.tgz' -print | sort)
-          if [[ "${#tarballs[@]}" -ne 1 ]]; then
-            echo "expected exactly one CLI tarball, found ${#tarballs[@]}" >&2
-            exit 1
-          fi
-          cli_tgz="${tarballs[0]}"
-          packed_name="$(tar -xOf "$cli_tgz" package/package.json | node -e 'let s="";process.stdin.on("data",c=>s+=c).on("end",()=>process.stdout.write(JSON.parse(s).name))')"
-          packed_version="$(tar -xOf "$cli_tgz" package/package.json | node -e 'let s="";process.stdin.on("data",c=>s+=c).on("end",()=>process.stdout.write(JSON.parse(s).version))')"
+          cli_tgz="$(node -e '
+            const fs = require("node:fs");
+            const path = require("node:path");
+            const dir = process.argv[1];
+            const tarballs = (fs.existsSync(dir) ? fs.readdirSync(dir) : [])
+              .filter((name) => name.endsWith(".tgz"))
+              .sort();
+            if (tarballs.length !== 1) {
+              console.error(`expected exactly one CLI tarball in ${dir}, found ${tarballs.length}`);
+              process.exit(1);
+            }
+            process.stdout.write(path.resolve(dir, tarballs[0]));
+          ' pkg)"
+          packed_name="$(tar -xzOf - package/package.json < "$cli_tgz" | node -e 'let s="";process.stdin.on("data",c=>s+=c).on("end",()=>process.stdout.write(JSON.parse(s).name))')"
+          packed_version="$(tar -xzOf - package/package.json < "$cli_tgz" | node -e 'let s="";process.stdin.on("data",c=>s+=c).on("end",()=>process.stdout.write(JSON.parse(s).version))')"
           if [[ "$packed_name" != "$CLI_PACKAGE_NAME" ]]; then
             echo "tarball is $packed_name, not $CLI_PACKAGE_NAME" >&2
             exit 1
@@ -524,7 +553,7 @@ jobs:
             echo "packed CLI version $packed_version does not match $VERSION" >&2
             exit 1
           fi
-          echo "CLI_TGZ=$cli_tgz" >> "$GITHUB_ENV"
+          printf 'CLI_TGZ=%s\n' "$cli_tgz" >> "$GITHUB_ENV"
 
       - name: Require a permitted ref
         run: |
