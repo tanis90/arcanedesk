@@ -13,6 +13,7 @@
   "files": [
     "dist",
     "skills",
+    "skill-hub",
     "README.md",
     "LICENSE",
     "NOTICE"

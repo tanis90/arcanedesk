@@ -33,6 +33,14 @@
   },
   "overrides": {
     "cross-spawn": "^7.1.2",
-    "katex": "^0.18.4"
+    "katex": "^0.18.4",
+    "dompurify": "^3.5.1",
+    "ws": "^8.23.2",
+    "@earendil-works/pi-coding-agent": {
+      "minimatch": "11.0.12"
+    },
+    "electron-builder": {
+      "tar": "^7.5.22"
+    }
   }
 }

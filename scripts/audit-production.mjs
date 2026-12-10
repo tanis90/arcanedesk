@@ -33,6 +33,15 @@
 //      minimatch 11.0.3，均已修复——升级 SDK 后删除 undici 与 minimatch 两条豁免。
 //      发版前不升 SDK 是刻意的：1.3.0 → 1.7.0 跨 4 个 minor，agent 核心行为需单独回归。
 //
+// 复核（2026-12-10）：dompurify / minimatch / tar / ws 四项阻断发布，均有实际修复版本，
+// 通过根 overrides 与 apps/desktop 的直接依赖升级解决，不改运行时代码：
+//   - dompurify ^3.5.1（mermaid 声明 ^3.3.3，可直接升级）
+//   - ws ^8.23.2（openai ^8.21.0 / @google/genai ^8.18.0，可直接升级）
+//   - apps/desktop 的直接依赖 tar 7.5.22 → 8.1.7（7.x 全部受影响）；electron-builder
+//     子树保留 ^7.5.22，避免发布工具链跨到 8.x major
+//   - pi-coding-agent 子树的 minimatch 11.0.12（SDK 1.3.0 仍声明 10.2.6）
+// 因此 minimatch 豁免本次不再命中；条目保留用于记录 SDK 1.3.0 的历史缺口。
+//
 // 豁免是 (包名 + GHSA 集合 + 影响路径) 的三元组——同一 advisory 出现在别的包里、
 // 或这些包引入了新的影响路径，门禁立刻重新变红。豁免条目长期未命中会打印清理提示。
 // 临时全面严格模式：AUDIT_STRICT=1 时忽略豁免清单（等价于裸 npm audit）。

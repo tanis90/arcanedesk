@@ -1,0 +1,145 @@
+name: Build CLI packages
+description: >-
+  Shared Node.js 24 setup, locked workspace install, CLI verification and
+  npm pack for @arcanedesk/foundry-sdk and @arcanedesk/fvtt-cli.
+
+inputs:
+  node-version:
+    description: Node.js version used for the build
+    required: false
+    default: "24.12.0"
+  npm-version:
+    description: npm CLI version pinned before install/pack (trusted publishing needs >=11.21.0)
+    required: false
+    default: "11.21.0"
+  run-verify:
+    description: Run the CLI typecheck and test suite before packing
+    required: false
+    default: "true"
+  pack-destination:
+    description: Directory that receives the tarballs, SHA256SUMS and SBOM
+    required: false
+    default: artifacts/npm
+  artifact-name:
+    description: Name of the uploaded artifact bundle
+    required: false
+    default: npm-package-candidates
+  upload-artifact:
+    description: Upload tarballs, checksums and SBOM with actions/upload-artifact
+    required: false
+    default: "true"
+  retention-days:
+    description: Artifact retention in days
+    required: false
+    default: "14"
+
+outputs:
+  pack-directory:
+    description: Directory containing the packed tarballs
+    value: ${{ inputs.pack-destination }}
+
+runs:
+  using: composite
+  steps:
+    - name: Set up Node.js
+      uses: actions/setup-node@v7
+      with:
+        node-version: ${{ inputs.node-version }}
+        cache: npm
+        cache-dependency-path: package-lock.json
+
+    - name: Pin npm for trusted publishing
+      shell: bash
+      run: |
+        set -euo pipefail
+        npm install -g "npm@${{ inputs.npm-version }}"
+        installed="$(npm --version)"
+        if [[ "$installed" != "${{ inputs.npm-version }}" ]]; then
+          echo "expected npm ${{ inputs.npm-version }}, got $installed" >&2
+          exit 1
+        fi
+
+    - name: Install locked workspace dependencies
+      shell: bash
+      run: npm ci --workspaces --include-workspace-root
+
+    - name: Build Foundry SDK
+      shell: bash
+      run: npm run build:sdk
+
+    - name: Verify the CLI
+      if: inputs.run-verify == 'true'
+      shell: bash
+      run: |
+        set -euo pipefail
+        npm run typecheck --workspace @arcanedesk/fvtt-cli
+        npm test --workspace @arcanedesk/fvtt-cli
+
+    - name: Pack the SDK and CLI
+      shell: bash
+      run: |
+        set -euo pipefail
+        rm -rf "${{ inputs.pack-destination }}"
+        mkdir -p "${{ inputs.pack-destination }}"
+        npm pack --workspace @arcanedesk/foundry-sdk --pack-destination "${{ inputs.pack-destination }}"
+        npm pack --workspace @arcanedesk/fvtt-cli --pack-destination "${{ inputs.pack-destination }}"
+
+    - name: Assert package contents
+      shell: bash
+      run: |
+        set -euo pipefail
+        dest="${{ inputs.pack-destination }}"
+        cli_tgz="$(find "$dest" -maxdepth 1 -name 'arcanedesk-fvtt-cli-*.tgz' -print -quit)"
+        sdk_tgz="$(find "$dest" -maxdepth 1 -name 'arcanedesk-foundry-sdk-*.tgz' -print -quit)"
+        if [[ -z "$cli_tgz" || -z "$sdk_tgz" ]]; then
+          echo "missing SDK or CLI tarball in $dest" >&2
+          exit 1
+        fi
+        listing="$(mktemp)"
+        tar -tzf "$cli_tgz" > "$listing"
+        for entry in package/package.json package/dist/cli.js package/skills/bundle.json package/LICENSE package/NOTICE; do
+          if ! grep -qx "$entry" "$listing"; then
+            echo "CLI tarball is missing $entry" >&2
+            exit 1
+          fi
+        done
+        if ! grep -q '^package/skill-hub/' "$listing"; then
+          echo "CLI tarball is missing skill-hub/" >&2
+          exit 1
+        fi
+        if ! grep -q '^package/dist/skills-baseline/' "$listing"; then
+          echo "CLI tarball is missing dist/skills-baseline/" >&2
+          exit 1
+        fi
+        tar -tzf "$sdk_tgz" > "$listing"
+        for entry in package/package.json package/dist/index.js package/LICENSE; do
+          if ! grep -qx "$entry" "$listing"; then
+            echo "SDK tarball is missing $entry" >&2
+            exit 1
+          fi
+        done
+        rm -f "$listing"
+
+    - name: Generate package checksums
+      shell: bash
+      working-directory: ${{ inputs.pack-destination }}
+      run: |
+        set -euo pipefail
+        sha256sum ./*.tgz > SHA256SUMS
+        cat SHA256SUMS
+
+    - name: Generate a CycloneDX SBOM
+      shell: bash
+      run: |
+        set -euo pipefail
+        npm sbom --package-lock-only --omit=dev --sbom-format=cyclonedx \
+          > "${{ inputs.pack-destination }}/sbom.cdx.json"
+
+    - name: Upload SDK, CLI, checksums, and SBOM
+      if: inputs.upload-artifact == 'true'
+      uses: actions/upload-artifact@v7
+      with:
+        name: ${{ inputs.artifact-name }}
+        path: ${{ inputs.pack-destination }}
+        if-no-files-found: error
+        retention-days: ${{ inputs.retention-days }}

@@ -60,6 +60,8 @@ test("JS tar.gz extraction preserves ordinary Node-style directory trees", async
   await writeFile(path.join(source, "node-v24", "bin", "node"), "binary-placeholder");
   const archive = path.join(root, "node.tar.gz");
   await tar.c({ cwd: source, file: archive, gzip: true }, ["node-v24"]);
+  const archiveBytes = await readFile(archive);
+  assert.deepEqual([...archiveBytes.subarray(0, 2)], [0x1f, 0x8b]);
   const destination = path.join(root, "out");
   await extractArchiveFile(archive, destination);
   assert.equal(await readFile(path.join(destination, "node-v24", "bin", "node"), "utf8"), "binary-placeholder");

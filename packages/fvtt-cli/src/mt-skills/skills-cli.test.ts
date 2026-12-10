@@ -124,27 +124,36 @@ describe("setup and skill list", () => {
   });
 
   it("marks a compatible remote bundle as pullable", async () => {
+    const skillHome = await temporaryDirectory();
     const { routes } = await baselineRoutes();
     const server = await startServer(routes);
 
     const result = await runCli(["setup", "--json"], {
       port: 1,
-      env: { ARCANE_CLI_SKILLS_BASE_URL: server.url, ARCANE_REGION: "cn" },
+      env: {
+        ARCANE_CLI_SKILLS_BASE_URL: server.url,
+        ARCANE_REGION: "cn",
+        ARCANE_FVTT_SKILL_HOME: skillHome,
+      },
     });
 
     expect(result.code).toBe(0);
     expect(result.json.data.skills).toEqual({
+      directory: skillHome,
+      installedRevision: 0,
+      installedValid: true,
       source: server.url,
       latestRevision: 2,
       bundledRevision: 2,
       minCliVersion: "0.1.0",
+      updateAvailable: true,
       pullAllowed: true,
     });
   });
 });
 
 describe("skill pull", () => {
-  it("installs the offline baseline with verified hashes and strict modes", async () => {
+  it("installs the offline baseline with verified hashes and platform-appropriate modes", async () => {
     const cwd = await temporaryDirectory();
     const result = await runCli(["skill", "pull", "--out", "installed", "--offline"], {
       port: 1,
@@ -162,11 +171,15 @@ describe("skill pull", () => {
     expect(result.json.data.files).toHaveLength(7);
 
     const output = join(cwd, "installed");
-    expect((await stat(output)).mode & 0o777).toBe(0o700);
-    expect((await stat(join(output, "arcane-cli-shared"))).mode & 0o777).toBe(0o700);
+    // Windows has no POSIX permission bits: Node reports 0666 for entries created with 0700/0600.
+    const windows = process.platform === "win32";
+    const expectedDirectoryMode = windows ? 0o666 : 0o700;
+    const expectedFileMode = windows ? 0o666 : 0o600;
+    expect((await stat(output)).mode & 0o777).toBe(expectedDirectoryMode);
+    expect((await stat(join(output, "arcane-cli-shared"))).mode & 0o777).toBe(expectedDirectoryMode);
     const shared = join(output, "arcane-cli-shared", "SKILL.md");
-    expect((await stat(shared)).mode & 0o777).toBe(0o600);
-    expect((await stat(join(output, ".arcane-skill-manifest.json"))).mode & 0o777).toBe(0o600);
+    expect((await stat(shared)).mode & 0o777).toBe(expectedFileMode);
+    expect((await stat(join(output, ".arcane-skill-manifest.json"))).mode & 0o777).toBe(expectedFileMode);
 
     const installedManifest = JSON.parse(
       await readFile(join(output, ".arcane-skill-manifest.json"), "utf8")

@@ -20,11 +20,13 @@ import {
 const packageDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
 export function parsePublishArgs(argv) {
-  const args = { region: "cn", dryRun: false };
+  const args = { region: "cn", dryRun: false, skipLatest: false };
   for (let index = 0; index < argv.length; index += 1) {
     const value = argv[index];
     if (value === "--dry-run") {
       args.dryRun = true;
+    } else if (value === "--skip-latest") {
+      args.skipLatest = true;
     } else if (value === "--region") {
       const region = argv[index + 1];
       if (!region || region.startsWith("--")) throw new Error("--region requires a value");
@@ -65,6 +67,56 @@ async function readRemoteRevision(baseUrl, latestKey, tolerateFailure) {
       + "dry-run continues without the monotonic check",
     );
     return null;
+  }
+}
+
+export async function uploadAndVerify({
+  client,
+  plan,
+  bundle,
+  manifestBytes,
+  baseUrl,
+  skipLatest,
+  verify = verifyUrl,
+}) {
+  const workDir = await fsp.mkdtemp(path.join(os.tmpdir(), "arcane-cli-skills-publish-"));
+  try {
+    const bundleFile = path.join(workDir, "bundle.tar.gz");
+    await fsp.writeFile(bundleFile, bundle);
+    const uploadObjects = [
+      { ...plan.immutable[0], file: bundleFile },
+      { ...plan.immutable[1], body: manifestBytes.toString("utf8") },
+    ];
+
+    for (const object of uploadObjects) {
+      let exists = false;
+      try {
+        await client.head(object.key);
+        exists = true;
+      } catch (error) {
+        if (Number(error?.status) !== 404) throw error;
+      }
+      if (exists) throw new Error(`immutable object already exists: ${object.key} (bump skills/bundle.json)`);
+    }
+    for (const object of uploadObjects) await uploadObject(client, object);
+
+    for (const object of uploadObjects) {
+      if (!(await verify(`${baseUrl}/${object.key}`, object.bytes, object.key))) {
+        throw new Error(`${object.key} failed verification; latest remains unchanged`);
+      }
+    }
+    const uploaded = uploadObjects.map((object) => object.key);
+    if (skipLatest === true) {
+      return { latestUpdated: false, uploaded };
+    }
+
+    await uploadObject(client, plan.latest);
+    if (!(await verify(`${baseUrl}/${plan.latest.key}`, plan.latest.bytes, plan.latest.key))) {
+      throw new Error("CLI skills latest.json failed verification; do NOT announce this publish");
+    }
+    return { latestUpdated: true, uploaded: [...uploaded, plan.latest.key] };
+  } finally {
+    await fsp.rm(workDir, { recursive: true, force: true }).catch(() => {});
   }
 }
 
@@ -113,48 +165,32 @@ async function main() {
   );
   console.log(`root: ${plan.root} (remote latest: ${remoteRevision === null ? "unknown" : `r${remoteRevision}`})`);
   for (const object of plan.immutable) console.log(`immutable: ${object.key} (${object.bytes} bytes)`);
-  console.log(`latest: ${plan.latest.key}`);
+  console.log(
+    args.skipLatest
+      ? `latest: ${plan.latest.key} (unchanged: --skip-latest)`
+      : `latest: ${plan.latest.key}`,
+  );
 
   if (args.dryRun) {
     console.log("dry-run: skip upload & verify");
     return;
   }
 
-  const workDir = await fsp.mkdtemp(path.join(os.tmpdir(), "arcane-cli-skills-publish-"));
-  try {
-    const bundleFile = path.join(workDir, "bundle.tar.gz");
-    await fsp.writeFile(bundleFile, bundle);
-    const uploadObjects = [
-      { ...plan.immutable[0], file: bundleFile },
-      { ...plan.immutable[1], body: manifestBytes.toString("utf8") },
-    ];
-    const latestObject = { ...plan.latest };
-
-    const client = await createStorageClient(result.target);
-    for (const object of uploadObjects) {
-      let exists = false;
-      try {
-        await client.head(object.key);
-        exists = true;
-      } catch (error) {
-        if (Number(error?.status) !== 404) throw error;
-      }
-      if (exists) throw new Error(`immutable object already exists: ${object.key} (bump skills/bundle.json)`);
-    }
-    for (const object of uploadObjects) await uploadObject(client, object);
-
-    for (const object of uploadObjects) {
-      if (!(await verifyUrl(`${result.baseUrl}/${object.key}`, object.bytes, object.key))) {
-        throw new Error(`${object.key} failed verification; latest remains unchanged`);
-      }
-    }
-    await uploadObject(client, latestObject);
-    if (!(await verifyUrl(`${result.baseUrl}/${latestObject.key}`, latestObject.bytes, latestObject.key))) {
-      throw new Error("CLI skills latest.json failed verification; do NOT announce this publish");
-    }
+  const client = await createStorageClient(result.target);
+  const outcome = await uploadAndVerify({
+    client,
+    plan,
+    bundle,
+    manifestBytes,
+    baseUrl: result.baseUrl,
+    skipLatest: args.skipLatest,
+  });
+  if (outcome.latestUpdated) {
     console.log(`CLI skills latest now points to verified bundle r${revision} (${args.region})`);
-  } finally {
-    await fsp.rm(workDir, { recursive: true, force: true }).catch(() => {});
+  } else {
+    console.log(
+      `CLI skills immutable objects for r${revision} verified (${args.region}); latest left unchanged`,
+    );
   }
 }
 

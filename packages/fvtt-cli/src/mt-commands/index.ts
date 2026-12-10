@@ -1,11 +1,13 @@
-import type { Command } from "commander";
+import { CommanderError, type Command } from "commander";
 import { CliError } from "../errors.js";
+import { readCliVersion } from "../mt-skills/baseline.js";
 import { parseProfileFlag, type PageKind } from "../page-profile.js";
 import { listPageTargets, selectPageTarget, type PageTarget } from "../page-target.js";
 import type { MtHandler } from "../mt-play/types.js";
 import { registerLobbyCommands } from "./lobby.js";
 import { registerPlayCommands } from "./play.js";
 import { registerSkillCommands } from "./skills.js";
+import { registerUpdateCommands } from "./update.js";
 
 export type MtProfileFlag = "auto" | "foundry" | "mtcompat";
 
@@ -171,9 +173,22 @@ export async function routeMtmOrFoundry(
   );
 }
 
+function handleRootVersionFlag(program: Command): void {
+  const args = process.argv.slice(2);
+  const index = args.findIndex(arg => arg === "--version" || arg === "-V");
+  if (index === -1) return;
+  const commandNames = new Set(program.commands.map(command => command.name()));
+  if (args.slice(0, index).some(arg => commandNames.has(arg))) return;
+  const version = readCliVersion();
+  process.stdout.write(`${version}\n`);
+  throw new CommanderError(0, "commander.version", version);
+}
+
 export function registerMtCommands(program: Command, ctx: MtCommandContext): void {
   activeContext = ctx;
   registerLobbyCommands(program, ctx);
   registerSkillCommands(program, ctx);
+  registerUpdateCommands(program, ctx);
   registerPlayCommands(program, ctx, MT_COMPAT_HANDLERS, routeMtmOrFoundry);
+  handleRootVersionFlag(program);
 }

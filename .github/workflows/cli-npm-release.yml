@@ -1,0 +1,665 @@
+name: Release arcane-fvtt to npm
+
+# Publishes @arcanedesk/foundry-sdk and @arcanedesk/fvtt-cli from a single
+# workflow_dispatch run. Verification, packing and cross-platform install
+# acceptance always run; publishing/verification only runs when dry_run is false.
+#
+# release_mode=stage bootstraps the first release with `npm stage publish`
+# and the NPM_BOOTSTRAP_TOKEN environment secret (revoke it afterwards).
+# release_mode=publish uses npm trusted publishing (OIDC) with provenance and
+# refuses to republish an existing immutable version.
+# release_mode=verify accepts a version that was already staged/approved with
+# a registry install and can move latest; it never publishes.
+#
+# CLI versions use the dedicated tag `cli-v<version>` (for example cli-v0.2.0).
+# `next` releases may come from main/release or a matching cli-v tag; moving
+# the `latest` dist-tag (CLI and SDK) requires refs/tags/cli-v<version>.
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Exact CLI version to release (must match packages/fvtt-cli/package.json)"
+        required: true
+        type: string
+      dry_run:
+        description: "Build, pack and install-check only; never publish or move tags"
+        required: true
+        default: true
+        type: boolean
+      dist_tag:
+        description: "npm dist-tag for the published version (next never moves latest)"
+        required: true
+        default: next
+        type: choice
+        options:
+          - next
+          - latest
+      release_mode:
+        description: "stage = staged publish; publish = direct OIDC publish; verify = accept an already-published version"
+        required: true
+        default: stage
+        type: choice
+        options:
+          - stage
+          - publish
+          - verify
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cli-npm-release-${{ inputs.version }}-${{ inputs.release_mode }}
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    name: Verify the workspace
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v7
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24.12.0
+          cache: npm
+          cache-dependency-path: package-lock.json
+
+      - name: Pin npm for trusted publishing
+        run: |
+          set -euo pipefail
+          npm install -g npm@11.21.0
+          installed="$(npm --version)"
+          if [[ "$installed" != "11.21.0" ]]; then
+            echo "expected npm 11.21.0, got $installed" >&2
+            exit 1
+          fi
+
+      - name: Install locked workspace dependencies
+        run: npm ci --workspaces --include-workspace-root
+
+      - name: Verify all workspaces
+        run: npm run verify
+
+      - name: Audit production dependencies
+        run: node scripts/audit-production.mjs
+
+  packages:
+    name: Pack SDK and CLI with checksums and SBOM
+    needs: verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+      artifact-metadata: write
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v7
+
+      - name: Validate release inputs
+        env:
+          VERSION: ${{ inputs.version }}
+          DIST_TAG: ${{ inputs.dist_tag }}
+          RELEASE_MODE: ${{ inputs.release_mode }}
+          REF_NAME: ${{ github.ref }}
+        run: |
+          set -euo pipefail
+          node -e 'const v=process.env.VERSION; if(!/^\d+\.\d+\.\d+$/.test(v)){console.error(`version must be an exact three-part version; got ${v}`);process.exit(1)}'
+          package_version="$(node -p "require('./packages/fvtt-cli/package.json').version")"
+          if [[ "$package_version" != "$VERSION" ]]; then
+            echo "packages/fvtt-cli/package.json is $package_version, not $VERSION" >&2
+            exit 1
+          fi
+          if [[ "$DIST_TAG" == "latest" && "$VERSION" == *-* ]]; then
+            echo "prerelease $VERSION cannot be tagged latest" >&2
+            exit 1
+          fi
+          if [[ "$RELEASE_MODE" == "stage" && "$DIST_TAG" == "latest" ]]; then
+            echo "release_mode=stage cannot move the latest dist-tag; use release_mode=publish or verify" >&2
+            exit 1
+          fi
+          case "$REF_NAME" in
+            refs/tags/cli-v*)
+              if [[ "$REF_NAME" != "refs/tags/cli-v$VERSION" ]]; then
+                echo "$REF_NAME does not match cli-v$VERSION" >&2
+                exit 1
+              fi
+              ;;
+            refs/tags/v*)
+              echo "CLI releases use the dedicated tag refs/tags/cli-v$VERSION, not $REF_NAME" >&2
+              exit 1
+              ;;
+          esac
+          if [[ "$DIST_TAG" == "latest" && "$REF_NAME" != "refs/tags/cli-v$VERSION" ]]; then
+            echo "dist_tag=latest requires refs/tags/cli-v$VERSION; got $REF_NAME" >&2
+            exit 1
+          fi
+
+      - name: Build, verify, and pack CLI packages
+        uses: ./.github/actions/build-cli-packages
+        with:
+          run-verify: "false"
+          pack-destination: artifacts/npm
+
+      - name: Assert the packed CLI version
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          cli_tgz="$(find artifacts/npm -maxdepth 1 -name 'arcanedesk-fvtt-cli-*.tgz' -print -quit)"
+          packed_version="$(tar -xOf "$cli_tgz" package/package.json | node -e 'let s="";process.stdin.on("data",c=>s+=c).on("end",()=>process.stdout.write(JSON.parse(s).version))')"
+          if [[ "$packed_version" != "$VERSION" ]]; then
+            echo "packed CLI version $packed_version does not match $VERSION" >&2
+            exit 1
+          fi
+
+      - name: Attest package provenance and SBOM
+        uses: actions/attest@v4
+        with:
+          subject-checksums: artifacts/npm/SHA256SUMS
+          sbom-path: artifacts/npm/sbom.cdx.json
+
+  install-smoke:
+    name: Install packed tarballs on ${{ matrix.os }}
+    needs: packages
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        os:
+          - ubuntu-latest
+          - macos-latest
+          - windows-latest
+    runs-on: ${{ matrix.os }}
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - name: Download packed packages
+        uses: actions/download-artifact@v8
+        with:
+          name: npm-package-candidates
+          path: pkg
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24.12.0
+
+      - name: Pin npm for trusted publishing
+        shell: bash
+        run: |
+          set -euo pipefail
+          npm install -g npm@11.21.0
+          installed="$(npm --version)"
+          if [[ "$installed" != "11.21.0" ]]; then
+            echo "expected npm 11.21.0, got $installed" >&2
+            exit 1
+          fi
+
+      - name: Verify tarball checksums
+        shell: bash
+        working-directory: pkg
+        run: |
+          set -euo pipefail
+          node -e '
+            const fs = require("node:fs");
+            const crypto = require("node:crypto");
+            for (const line of fs.readFileSync("SHA256SUMS", "utf8").trim().split(/\r?\n/)) {
+              const match = /^([0-9a-f]{64})\s+(.+)$/.exec(line);
+              if (!match) throw new Error(`bad checksum line: ${line}`);
+              const file = match[2].replace(/^\*/, "");
+              const actual = crypto.createHash("sha256").update(fs.readFileSync(file)).digest("hex");
+              if (actual !== match[1]) throw new Error(`${file} checksum mismatch`);
+            }
+            console.log("checksums ok");
+          '
+
+      - name: Install SDK and CLI tarballs globally
+        shell: bash
+        run: |
+          set -euo pipefail
+          npm install -g ./pkg/arcanedesk-foundry-sdk-*.tgz ./pkg/arcanedesk-fvtt-cli-*.tgz
+
+      - name: Verify arcane-fvtt --version (unix)
+        if: runner.os != 'Windows'
+        shell: bash
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          installed="$(arcane-fvtt --version)"
+          if [[ "$installed" != "$VERSION" ]]; then
+            echo "arcane-fvtt --version reported $installed, not $VERSION" >&2
+            exit 1
+          fi
+
+      - name: Verify arcane-fvtt --version (windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          $installed = (arcane-fvtt --version).Trim()
+          if ($installed -ne $env:VERSION) {
+            Write-Error "arcane-fvtt --version reported $installed, not $env:VERSION"
+            exit 1
+          }
+
+  stage:
+    name: Stage SDK and CLI publish
+    needs: install-smoke
+    if: ${{ inputs.dry_run == false && inputs.release_mode == 'stage' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: npm-production
+    permissions:
+      contents: read
+      actions: read
+    env:
+      VERSION: ${{ inputs.version }}
+      DIST_TAG: ${{ inputs.dist_tag }}
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v7
+
+      - name: Set up Node.js with npm registry auth
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24.12.0
+          registry-url: https://registry.npmjs.org
+          cache: npm
+          cache-dependency-path: package-lock.json
+
+      - name: Pin npm for staged publishing
+        run: |
+          set -euo pipefail
+          npm install -g npm@11.21.0
+          installed="$(npm --version)"
+          if [[ "$installed" != "11.21.0" ]]; then
+            echo "expected npm 11.21.0, got $installed" >&2
+            exit 1
+          fi
+
+      - name: Download packed packages
+        uses: actions/download-artifact@v8
+        with:
+          name: npm-package-candidates
+          path: pkg
+
+      - name: Verify tarball checksums
+        working-directory: pkg
+        run: |
+          set -euo pipefail
+          node -e '
+            const fs = require("node:fs");
+            const crypto = require("node:crypto");
+            for (const line of fs.readFileSync("SHA256SUMS", "utf8").trim().split(/\r?\n/)) {
+              const match = /^([0-9a-f]{64})\s+(.+)$/.exec(line);
+              if (!match) throw new Error(`bad checksum line: ${line}`);
+              const file = match[2].replace(/^\*/, "");
+              const actual = crypto.createHash("sha256").update(fs.readFileSync(file)).digest("hex");
+              if (actual !== match[1]) throw new Error(`${file} checksum mismatch`);
+            }
+            console.log("checksums ok");
+          '
+
+      - name: Resolve tarballs
+        run: |
+          set -euo pipefail
+          sdk_tgz="$(find pkg -maxdepth 1 -name 'arcanedesk-foundry-sdk-*.tgz' -print -quit)"
+          cli_tgz="$(find pkg -maxdepth 1 -name 'arcanedesk-fvtt-cli-*.tgz' -print -quit)"
+          if [[ -z "$sdk_tgz" || -z "$cli_tgz" ]]; then
+            echo "missing SDK or CLI tarball" >&2
+            exit 1
+          fi
+          echo "SDK_TGZ=$sdk_tgz" >> "$GITHUB_ENV"
+          echo "CLI_TGZ=$cli_tgz" >> "$GITHUB_ENV"
+
+      - name: Require a permitted ref
+        run: |
+          set -euo pipefail
+          case "$GITHUB_REF" in
+            refs/heads/main|refs/heads/release|"refs/tags/cli-v$VERSION") ;;
+            *)
+              echo "release_mode=stage with dist_tag=next requires refs/heads/main, refs/heads/release or refs/tags/cli-v$VERSION; got $GITHUB_REF" >&2
+              exit 1
+              ;;
+          esac
+
+      - name: Publish SDK (staged, bootstrap token)
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_BOOTSTRAP_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [[ -z "${NODE_AUTH_TOKEN:-}" ]]; then
+            echo "NPM_BOOTSTRAP_TOKEN is required for release_mode=stage" >&2
+            exit 1
+          fi
+          npm stage publish "$SDK_TGZ" --access public --tag "$DIST_TAG"
+
+      - name: Publish CLI (staged, bootstrap token)
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_BOOTSTRAP_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [[ -z "${NODE_AUTH_TOKEN:-}" ]]; then
+            echo "NPM_BOOTSTRAP_TOKEN is required for release_mode=stage" >&2
+            exit 1
+          fi
+          npm stage publish "$CLI_TGZ" --access public --tag "$DIST_TAG"
+
+      - name: Registry acceptance (skipped while staged)
+        run: |
+          echo "release_mode=stage stops at npm staging; after approval run release_mode=verify to install the exact version from the registry"
+
+      - name: Remind to revoke the bootstrap token
+        if: always()
+        run: |
+          echo "::warning::release_mode=stage used NPM_BOOTSTRAP_TOKEN. Revoke it in the npm organisation once the staged release is approved."
+
+  publish:
+    name: Publish SDK and CLI directly
+    needs: install-smoke
+    if: ${{ inputs.dry_run == false && inputs.release_mode == 'publish' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: npm-production
+    permissions:
+      contents: read
+      actions: read
+      id-token: write
+    env:
+      VERSION: ${{ inputs.version }}
+      DIST_TAG: ${{ inputs.dist_tag }}
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v7
+
+      - name: Set up Node.js with npm registry auth
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24.12.0
+          registry-url: https://registry.npmjs.org
+          cache: npm
+          cache-dependency-path: package-lock.json
+
+      - name: Pin npm for trusted publishing
+        run: |
+          set -euo pipefail
+          npm install -g npm@11.21.0
+          installed="$(npm --version)"
+          if [[ "$installed" != "11.21.0" ]]; then
+            echo "expected npm 11.21.0, got $installed" >&2
+            exit 1
+          fi
+
+      - name: Download packed packages
+        uses: actions/download-artifact@v8
+        with:
+          name: npm-package-candidates
+          path: pkg
+
+      - name: Verify tarball checksums
+        working-directory: pkg
+        run: |
+          set -euo pipefail
+          node -e '
+            const fs = require("node:fs");
+            const crypto = require("node:crypto");
+            for (const line of fs.readFileSync("SHA256SUMS", "utf8").trim().split(/\r?\n/)) {
+              const match = /^([0-9a-f]{64})\s+(.+)$/.exec(line);
+              if (!match) throw new Error(`bad checksum line: ${line}`);
+              const file = match[2].replace(/^\*/, "");
+              const actual = crypto.createHash("sha256").update(fs.readFileSync(file)).digest("hex");
+              if (actual !== match[1]) throw new Error(`${file} checksum mismatch`);
+            }
+            console.log("checksums ok");
+          '
+
+      - name: Resolve tarballs
+        run: |
+          set -euo pipefail
+          sdk_tgz="$(find pkg -maxdepth 1 -name 'arcanedesk-foundry-sdk-*.tgz' -print -quit)"
+          cli_tgz="$(find pkg -maxdepth 1 -name 'arcanedesk-fvtt-cli-*.tgz' -print -quit)"
+          if [[ -z "$sdk_tgz" || -z "$cli_tgz" ]]; then
+            echo "missing SDK or CLI tarball" >&2
+            exit 1
+          fi
+          sdk_version="$(tar -xOf "$sdk_tgz" package/package.json | node -e 'let s="";process.stdin.on("data",c=>s+=c).on("end",()=>process.stdout.write(JSON.parse(s).version))')"
+          echo "SDK_TGZ=$sdk_tgz" >> "$GITHUB_ENV"
+          echo "CLI_TGZ=$cli_tgz" >> "$GITHUB_ENV"
+          echo "SDK_VERSION=$sdk_version" >> "$GITHUB_ENV"
+
+      - name: Require a permitted ref
+        run: |
+          set -euo pipefail
+          if [[ "$DIST_TAG" == "latest" ]]; then
+            if [[ "$GITHUB_REF" != "refs/tags/cli-v$VERSION" ]]; then
+              echo "dist_tag=latest requires refs/tags/cli-v$VERSION; got $GITHUB_REF" >&2
+              exit 1
+            fi
+          else
+            case "$GITHUB_REF" in
+              refs/heads/main|refs/heads/release|"refs/tags/cli-v$VERSION") ;;
+              *)
+                echo "release_mode=publish with dist_tag=next requires refs/heads/main, refs/heads/release or refs/tags/cli-v$VERSION; got $GITHUB_REF" >&2
+                exit 1
+                ;;
+            esac
+          fi
+
+      - name: Refuse to republish existing immutable versions
+        run: |
+          set -euo pipefail
+          for spec in \
+            "@arcanedesk/foundry-sdk@${SDK_VERSION}" \
+            "@arcanedesk/fvtt-cli@${VERSION}";
+          do
+            existing="$(npm view "$spec" version 2>/dev/null || true)"
+            if [[ -n "$existing" ]]; then
+              echo "$spec already exists on npm; versions are immutable and will not be overwritten." >&2
+              echo "Use release_mode=verify to install and verify the already-published version." >&2
+              exit 1
+            fi
+          done
+
+      - name: Publish SDK (OIDC trusted publishing with provenance)
+        run: |
+          set -euo pipefail
+          npm publish "$SDK_TGZ" --access public --provenance --tag "$DIST_TAG"
+
+      - name: Publish CLI (OIDC trusted publishing with provenance)
+        run: |
+          set -euo pipefail
+          npm publish "$CLI_TGZ" --access public --provenance --tag "$DIST_TAG"
+
+      - name: Registry acceptance (exact version install)
+        run: |
+          set -euo pipefail
+          found=0
+          for attempt in $(seq 1 12); do
+            registered="$(npm view "@arcanedesk/fvtt-cli@${VERSION}" version 2>/dev/null || true)"
+            if [[ "$registered" == "$VERSION" ]]; then
+              found=1
+              break
+            fi
+            echo "waiting for @arcanedesk/fvtt-cli@${VERSION} in the registry (attempt ${attempt}/12)"
+            sleep 10
+          done
+          if [[ "$found" != "1" ]]; then
+            echo "@arcanedesk/fvtt-cli@${VERSION} did not appear in the registry" >&2
+            exit 1
+          fi
+          npm install -g "@arcanedesk/fvtt-cli@${VERSION}"
+          installed="$(arcane-fvtt --version)"
+          if [[ "$installed" != "$VERSION" ]]; then
+            echo "registry install reported $installed, not $VERSION" >&2
+            exit 1
+          fi
+          cli_root="$(npm root -g)/@arcanedesk/fvtt-cli"
+          installed_sdk="$(node -e '
+            const { createRequire } = require("node:module");
+            const requireFromCli = createRequire(process.argv[1] + "/dist/cli.js");
+            process.stdout.write(requireFromCli("@arcanedesk/foundry-sdk/package.json").version);
+          ' "$cli_root")"
+          if [[ "$installed_sdk" != "$SDK_VERSION" ]]; then
+            echo "installed CLI resolves SDK $installed_sdk, expected $SDK_VERSION" >&2
+            exit 1
+          fi
+
+      # Requires "Allow npm dist-tag" on the trusted publisher. next never
+      # touches any latest tag.
+      - name: Move the latest dist-tag (CLI and SDK)
+        if: inputs.dist_tag == 'latest' && !contains(inputs.version, '-')
+        run: |
+          set -euo pipefail
+          npm dist-tag add "@arcanedesk/fvtt-cli@${VERSION}" latest
+          npm dist-tag add "@arcanedesk/foundry-sdk@${SDK_VERSION}" latest
+          cli_latest="$(npm view "@arcanedesk/fvtt-cli" dist-tags.latest)"
+          sdk_latest="$(npm view "@arcanedesk/foundry-sdk" dist-tags.latest)"
+          if [[ "$cli_latest" != "$VERSION" || "$sdk_latest" != "$SDK_VERSION" ]]; then
+            echo "latest dist-tags are CLI=$cli_latest SDK=$sdk_latest; expected CLI=$VERSION SDK=$SDK_VERSION" >&2
+            exit 1
+          fi
+
+  verify-release:
+    name: Verify an already-published version
+    needs: install-smoke
+    if: ${{ inputs.dry_run == false && inputs.release_mode == 'verify' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: npm-production
+    permissions:
+      contents: read
+      actions: read
+      id-token: write
+    env:
+      VERSION: ${{ inputs.version }}
+      DIST_TAG: ${{ inputs.dist_tag }}
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v7
+
+      - name: Set up Node.js with npm registry auth
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24.12.0
+          registry-url: https://registry.npmjs.org
+          cache: npm
+          cache-dependency-path: package-lock.json
+
+      - name: Pin npm for trusted publishing
+        run: |
+          set -euo pipefail
+          npm install -g npm@11.21.0
+          installed="$(npm --version)"
+          if [[ "$installed" != "11.21.0" ]]; then
+            echo "expected npm 11.21.0, got $installed" >&2
+            exit 1
+          fi
+
+      - name: Download packed packages
+        uses: actions/download-artifact@v8
+        with:
+          name: npm-package-candidates
+          path: pkg
+
+      - name: Verify tarball checksums
+        working-directory: pkg
+        run: |
+          set -euo pipefail
+          node -e '
+            const fs = require("node:fs");
+            const crypto = require("node:crypto");
+            for (const line of fs.readFileSync("SHA256SUMS", "utf8").trim().split(/\r?\n/)) {
+              const match = /^([0-9a-f]{64})\s+(.+)$/.exec(line);
+              if (!match) throw new Error(`bad checksum line: ${line}`);
+              const file = match[2].replace(/^\*/, "");
+              const actual = crypto.createHash("sha256").update(fs.readFileSync(file)).digest("hex");
+              if (actual !== match[1]) throw new Error(`${file} checksum mismatch`);
+            }
+            console.log("checksums ok");
+          '
+
+      - name: Resolve expected versions from the packed tarballs
+        run: |
+          set -euo pipefail
+          sdk_tgz="$(find pkg -maxdepth 1 -name 'arcanedesk-foundry-sdk-*.tgz' -print -quit)"
+          cli_tgz="$(find pkg -maxdepth 1 -name 'arcanedesk-fvtt-cli-*.tgz' -print -quit)"
+          if [[ -z "$sdk_tgz" || -z "$cli_tgz" ]]; then
+            echo "missing SDK or CLI tarball" >&2
+            exit 1
+          fi
+          sdk_version="$(tar -xOf "$sdk_tgz" package/package.json | node -e 'let s="";process.stdin.on("data",c=>s+=c).on("end",()=>process.stdout.write(JSON.parse(s).version))')"
+          cli_version="$(tar -xOf "$cli_tgz" package/package.json | node -e 'let s="";process.stdin.on("data",c=>s+=c).on("end",()=>process.stdout.write(JSON.parse(s).version))')"
+          if [[ "$cli_version" != "$VERSION" ]]; then
+            echo "packed CLI version $cli_version does not match $VERSION" >&2
+            exit 1
+          fi
+          echo "SDK_VERSION=$sdk_version" >> "$GITHUB_ENV"
+
+      - name: Require the cli-v tag when moving latest
+        if: inputs.dist_tag == 'latest'
+        run: |
+          set -euo pipefail
+          if [[ "$GITHUB_REF" != "refs/tags/cli-v$VERSION" ]]; then
+            echo "dist_tag=latest requires refs/tags/cli-v$VERSION; got $GITHUB_REF" >&2
+            exit 1
+          fi
+
+      - name: Confirm the version is published
+        run: |
+          set -euo pipefail
+          registered="$(npm view "@arcanedesk/fvtt-cli@${VERSION}" version 2>/dev/null || true)"
+          if [[ "$registered" != "$VERSION" ]]; then
+            echo "@arcanedesk/fvtt-cli@${VERSION} is not in the registry (got ${registered:-nothing}); run release_mode=stage or publish first" >&2
+            exit 1
+          fi
+          sdk_registered="$(npm view "@arcanedesk/foundry-sdk@${SDK_VERSION}" version 2>/dev/null || true)"
+          if [[ "$sdk_registered" != "$SDK_VERSION" ]]; then
+            echo "@arcanedesk/foundry-sdk@${SDK_VERSION} is not in the registry (got ${sdk_registered:-nothing})" >&2
+            exit 1
+          fi
+
+      - name: Registry acceptance (exact version install)
+        run: |
+          set -euo pipefail
+          npm install -g "@arcanedesk/fvtt-cli@${VERSION}"
+          installed="$(arcane-fvtt --version)"
+          if [[ "$installed" != "$VERSION" ]]; then
+            echo "registry install reported $installed, not $VERSION" >&2
+            exit 1
+          fi
+          cli_root="$(npm root -g)/@arcanedesk/fvtt-cli"
+          installed_sdk="$(node -e '
+            const { createRequire } = require("node:module");
+            const requireFromCli = createRequire(process.argv[1] + "/dist/cli.js");
+            process.stdout.write(requireFromCli("@arcanedesk/foundry-sdk/package.json").version);
+          ' "$cli_root")"
+          if [[ "$installed_sdk" != "$SDK_VERSION" ]]; then
+            echo "installed CLI resolves SDK $installed_sdk, expected $SDK_VERSION" >&2
+            exit 1
+          fi
+
+      # Requires "Allow npm dist-tag" on the trusted publisher. next never
+      # touches any latest tag.
+      - name: Move the latest dist-tag (CLI and SDK)
+        if: inputs.dist_tag == 'latest' && !contains(inputs.version, '-')
+        run: |
+          set -euo pipefail
+          npm dist-tag add "@arcanedesk/fvtt-cli@${VERSION}" latest
+          npm dist-tag add "@arcanedesk/foundry-sdk@${SDK_VERSION}" latest
+          cli_latest="$(npm view "@arcanedesk/fvtt-cli" dist-tags.latest)"
+          sdk_latest="$(npm view "@arcanedesk/foundry-sdk" dist-tags.latest)"
+          if [[ "$cli_latest" != "$VERSION" || "$sdk_latest" != "$SDK_VERSION" ]]; then
+            echo "latest dist-tags are CLI=$cli_latest SDK=$sdk_latest; expected CLI=$VERSION SDK=$SDK_VERSION" >&2
+            exit 1
+          fi

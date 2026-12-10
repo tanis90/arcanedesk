@@ -115,7 +115,7 @@ describe("emitSuccess", () => {
 });
 
 describe("writeArtifact", () => {
-  it("writes exact content with mode 0600 and returns the passed path", async () => {
+  it("writes exact content with owner-only mode and returns the passed path", async () => {
     const directory = await temporaryDirectory();
     const filePath = join(directory, "artifact.json");
     const value = { b: 2, a: [1, "x"] };
@@ -129,7 +129,9 @@ describe("writeArtifact", () => {
       sha256: sha256Hex(content),
     });
     expect(await readFile(filePath, "utf8")).toBe(content);
-    expect((await stat(filePath)).mode & 0o777).toBe(0o600);
+    // Windows has no POSIX permission bits: Node reports 0666 for a file opened with 0600.
+    const expectedMode = process.platform === "win32" ? 0o666 : 0o600;
+    expect((await stat(filePath)).mode & 0o777).toBe(expectedMode);
     expect(await readdir(directory)).toEqual(["artifact.json"]);
   });
 
