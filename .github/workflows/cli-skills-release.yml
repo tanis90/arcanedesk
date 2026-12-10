@@ -94,7 +94,7 @@ jobs:
         run: |
           set -euo pipefail
           npm run build:sdk
-          npm run build --workspace @arcanedesk/fvtt-cli
+          npm run build --workspace @arcanedesk-cli/cli
 
       - name: Show the publish plan (dry-run)
         run: |
@@ -134,7 +134,7 @@ jobs:
         run: |
           set -euo pipefail
           npm run build:sdk
-          npm run build --workspace @arcanedesk/fvtt-cli
+          npm run build --workspace @arcanedesk-cli/cli
 
       - name: Publish immutable objects and verify (cn)
         if: inputs.region == 'cn'

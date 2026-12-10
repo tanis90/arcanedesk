@@ -46,10 +46,12 @@ arcane-fvtt update cli --json
 - 尚未安装：取得用户同意后从 npm 安装：
 
 ```bash
-npm install -g @arcanedesk/fvtt-cli@latest
+npm install -g @arcanedesk-cli/cli@latest
 ```
 
 安装或升级后重新执行 `arcane-fvtt --version`，以实际输出为准，不凭计划中的版本号报告成功。`update cli` 只是 npm 安装与版本核验的薄封装；不要改用 OSS 下载器或手工替换全局文件。
+
+CLI 构建时已内嵌内部 SDK；用户只需安装 `@arcanedesk-cli/cli`，不要要求或建议单独安装 `@arcanedesk/foundry-sdk`。
 
 ## 3. 读取 Skill 状态
 

@@ -1,6 +1,6 @@
 # Arcane CLI 与 Skill 分发设计
 
-状态：方案收敛，尚未实现完整发布链。本文记录 Setup、Skill 内容更新和 CLI 分发的边界；实现时以本文为设计基线，以现有代码契约为准。
+状态：发布链已实现，首次发布待执行。本文记录 Setup、Skill 内容更新和 CLI 分发的边界；实现以现有代码契约为准。
 
 ## 1. 目标与结论
 
@@ -9,6 +9,7 @@
 - 不做 `skill search`，不把远端 Skill 文本直接注入模型，不要求每次改内容都更新各个 Hub。
 - Skill 沿用 Desk 的 `latest.json + revision + manifest` 更新模型。
 - CLI 推荐通过 npm 分发，OSS 只负责 Skill 内容，不维护第二套 CLI 活跃发布真源。
+- 首次公开 npm 只发布 `@arcanedesk-cli/cli`；内部 `@arcanedesk/foundry-sdk` 在构建时内嵌进 CLI，不作为公开包发布。
 - Setup 默认只做纯 CLI 安装/更新，不把“更新 CLI”和“更新全量 Skill”隐式绑定。
 
 ## 2. 两个稳定 Skill
@@ -132,62 +133,62 @@ desktop/arcane-desk/cli-skills/<revision>/bundle.tar.gz
 
 ### 5.1 发布包
 
-```text
-@arcanedesk/fvtt-cli
-@arcanedesk/foundry-sdk
-```
-
-CLI 对用户暴露一个 bin：
+首次公开的 npm 包只有一个：
 
 ```text
-arcane-fvtt
+@arcanedesk-cli/cli     (bin: arcane-fvtt, version 0.1.0, Node >=24 <25)
 ```
+
+`@arcanedesk/foundry-sdk` 保持仓库内现有包名，继续供 Desktop、WebMCP 和 CLI 构建依赖使用；首个 npm 版本不公开发布，用户不需要也不应该单独安装它。
 
 安装与更新：
 
 ```bash
-npm install -g @arcanedesk/fvtt-cli@latest
+npm install -g @arcanedesk-cli/cli@latest
 ```
 
-CLI 对 SDK 的依赖必须钉精确版本，不能用 `latest` 或宽松 range 拼接不可复现的组合。两个包可以独立 semver，但发布验收必须覆盖实际组合。
+CLI 对 SDK 的依赖放在 `devDependencies` 并钉精确版本，运行时 `dependencies` 只保留 `commander`。构建时用 esbuild 把 `src/cli.ts` 和 SDK 打进 `dist/cli.js`，`commander` 保持 external；发布后的 CLI 包若仍声明 SDK 运行时依赖，npm 安装会因 SDK 未公开发布而 404。esbuild 与仓库现有 `@arcanedesk/foundry-webmcp` 使用同一精确版本 `0.28.1`，不引入第二个版本或宽松 range。
 
 ### 5.2 包内容与体积
 
 2026-12-10 对当前工作树执行 `npm pack --dry-run --ignore-scripts --json` 的实测：
 
-| 包 | 压缩包 | 解包 |
-| --- | ---: | ---: |
-| `@arcanedesk/fvtt-cli` | 193,136 bytes（约 189 KiB） | 872,259 bytes（约 852 KiB） |
-| `@arcanedesk/foundry-sdk` | 146,981 bytes（约 144 KiB） | 668,222 bytes（约 653 KiB） |
-| 合计 | 340,117 bytes（约 332 KiB） | 1,540,481 bytes（约 1.47 MiB） |
+| 包 | 压缩包 | 解包 | 说明 |
+| --- | ---: | ---: | --- |
+| `@arcanedesk-cli/cli` | 363,976 bytes（约 356 KiB） | 1,643,951 bytes（约 1.57 MiB） | 唯一公开发布包，已内嵌 SDK |
+| `@arcanedesk/foundry-sdk` | 146,981 bytes（约 144 KiB） | 668,222 bytes（约 653 KiB） | 仅内部打包验收，不发布 |
 
-因此 CLI 本身是小型 JavaScript 包，不需要做成原生二进制，也不应内置 Node、Chromium、Foundry、战役数据或游戏内容包。Node `>=24 <25` 是显式外部环境要求。
+CLI 仍是小型纯 JavaScript 包，不需要原生二进制，也不应内置 Node、Chromium、Foundry、战役数据或游戏内容包。Node `>=24 <25` 是显式外部环境要求。
 
-发布包只包含编译后的 `dist/`、必要的离线 Skill baseline、README、LICENSE 和 NOTICE。不得包含测试、源码工作区、`node_modules`、浏览器、用户配置或生产数据。
+发布包只包含编译后的 `dist/`、必要的离线 Skill baseline、README、LICENSE 和 NOTICE。`dist/cli.js` 是内嵌 SDK 的 esbuild bundle；其余 `dist/` 编译产物用于保持编译模块路径可用。包内不得出现测试、`src/`、`testing/`、`node_modules`、SDK tarball、浏览器、用户配置或生产数据。
 
 保持纯 JavaScript、跨平台 npm shim：
 
 - 无 `node-gyp`、原生扩展或平台二进制；
 - 无消费者侧 `install`/`postinstall` 脚本；
 - `prepack` 的构建与测试只在发布端执行；
-- 不使用 `curl | bash`、自解压脚本或安装后自动写全局 Skill。
+- 不使用 `curl | bash`、自解压脚本或安装后自动写全局 Skill；
+- CLI 仍只导出 `./package.json`，不成为 SDK 公共库。
 
 ### 5.3 npm 发布纪律
 
-- 稳定通道使用 dist-tag `latest`，预发布可用 `next`，正式版本使用独立 semver。
-- 通过 GitHub Actions 显式发布：版本检查 → 全量验证 → `npm pack` 内容检查 → Linux/macOS/Windows 安装与 `arcane-fvtt --version` 冒烟 → `npm publish --provenance`。
-- 发布 runner 使用 Node 24，并显式安装/核对 npm CLI `11.21.0`（或 `12.2.0+`），覆盖 OIDC 与 dist-tag；不能只依赖 Node 自带的 npm 版本。
-- 优先使用 npm trusted publishing/OIDC 和 provenance，避免长期 npm Token；不得把 Token 写入仓库或日志。
-- 发布前处理现有生产依赖审计和 Windows 测试问题，不以跳过检查换取发布。
-- `latest` 面向普通安装，CI/隔离验收同时支持精确版本，防止新发布立即影响所有用户。
+- 稳定通道使用 dist-tag `latest`；候选版本使用 `next`；正式版本使用独立 exact semver。
+- 首次 `stage` 只用于创建包设置页和配置 npm Trusted Publisher，不能移动 `latest`；配置完成后立即撤销 bootstrap token。
+- 后续正式版本从匹配的 `cli-v<version>` tag 出发：版本检查 → 全量验证 → `npm pack` 内容检查 → Linux/macOS/Windows tarball 安装与 `arcane-fvtt --version`、`--help`、`skill pull --offline` 冒烟 → OIDC direct `npm publish --provenance`。正常发版不要求 npm 2FA、长期 Token 或逐次 staged publishing，与 Desktop App 自动发版同级。
+- 正式 tag 的 `publish` 在三平台 tarball 验收后以 `--tag latest` 发布，并立即做 registry 安装验收；`verify` 也可在已发布版本验收后通过 OIDC `dist-tag` 提升 `latest`。`next` 只用于候选验证，不得改动 `latest`。
+- 发布 workflow 固定为 `cli-npm-release.yml`，不新增第二套发布流水线或文档。
+- 发布 job 使用 `npm-production` Environment，Skill 发布使用 `oss-production`；两者均已创建，用于权限和渠道隔离，不要求每次人工审批。
+- 发布 runner 使用 Node 24，并显式安装/核对支持 OIDC trusted publishing 与 dist-tag 的 npm CLI；不能只依赖 Node 自带的 npm 版本。
+- npm 发布 scope 为 `arcanedesk-cli`，公开包名 `@arcanedesk-cli/cli`；不得把 Token 写入仓库或日志。
+- OSS 只上传 Skill bundle（`latest.json`、manifest、`bundle.tar.gz`），不上传 CLI tarball；npm 是 CLI 的唯一活跃发布真源。
 
-`cli-npm-release.yml` 的三种发布/验收模式固定为：
+`cli-npm-release.yml` 的发布/验收模式为：
 
-- `stage`：仅首次 bootstrap，CI 创建 staging 和包设置页；不能移动 latest。配置 trust、审批后撤销 bootstrap token。
-- `publish`：后续版本的 OIDC direct publish；发布前检查版本不存在，验收后才可移动 latest。
-- `verify`：对已 staged/approved 的版本只做 registry 安装验收，可在匹配的 `cli-v<version>` tag 上切 latest，**不重复发布同一版本**。
+- `stage`：仅首次 bootstrap，创建 staging 和包设置页；不能移动 latest，配置 trusted publisher 后撤销 bootstrap token。
+- `publish`：正常版本的 OIDC direct publish；从匹配 `cli-v<version>` tag 的提交执行全量验证和三平台 tarball 安装冒烟，发布前检查版本不存在。不要求每次 staged publishing。
+- `verify`：对已发布版本只做 registry 安装验收，可在匹配的 `cli-v<version>` tag 上通过 OIDC dist-tag 切 latest，**不重复发布同一版本**。
 
-`arcane-fvtt update cli` 若保留，应只是 npm 安装/版本核验的薄封装，不再自建 OSS CLI 下载器。Setup 也可以直接教授上述 npm 命令。
+`arcane-fvtt update cli` 应只是 npm 安装/版本核验的薄封装，不再自建 OSS CLI 下载器。Setup 也可以直接教授上述 npm 命令。
 
 ## 6. OSS 与 npm 的职责边界
 
@@ -200,7 +201,7 @@ CLI 对 SDK 的依赖必须钉精确版本，不能用 `latest` 或宽松 range 
 
 ## 7. 最小验收链
 
-1. 首次 `npm install -g @arcanedesk/fvtt-cli@<精确版本>`，核对 bin、Node 版本和实际安装版本。
+1. 首次 `npm install -g @arcanedesk-cli/cli@<精确版本>`，核对 bin、Node 版本和实际安装版本；不要要求安装 `@arcanedesk/foundry-sdk`。
 2. `setup --json` 显示 CLI、installed/bundled/latest revision 与 `updateAvailable`。
 3. `skill pull` 一次性下载，核对 revision、manifest、fileCount 和内容目录。
 4. Agent 将目录放入自己的 Skill 仓库，原生发现并渐进式加载一个领域 Skill。
@@ -238,7 +239,7 @@ npm --version
 
 ### 需要你提供或决策的事项
 
-1. **npm 权限**：确认 `@arcanedesk` scope 的归属和可用发布账号；配置 trusted publishing/OIDC，或明确另一种安全发布方式。
+1. **npm 权限**：确认 `@arcanedesk-cli` scope 的归属和可用发布账号；配置 trusted publishing/OIDC，或明确另一种安全发布方式。
 2. **OSS 发布面**：确认 Skill bucket、路径、region 和发布凭证的归属；生产凭证只通过安全渠道提供，不写进文档或聊天。
 3. **发布决策**：确认首个 npm 版本、是否进入 `latest`、生产 OSS 指针切换和正式发布时间。
 4. **Hub 账号与审核**：完成需要的实名/组织认证，决定是否提交 Setup + Router，并处理只有账号持有人能完成的确认。
@@ -254,23 +255,26 @@ npm --version
 
 ## 10. 首次后的自动发布与卡点
 
-首次 staging 只用于创建包设置页、配置 trusted publisher 和完成首版审核，不要求后续每次人工批准。后续采用受保护版本 tag + OIDC `npm publish`：
+首次 `stage` 只用于创建包设置页、配置 Trusted Publisher 和完成首版审核，不要求后续每次人工批准。后续正式版本从匹配 `cli-v<version>` 的受保护 tag 出发，经全量验证和三平台 tarball 安装后 OIDC direct publish：
 
 ```text
-cli-v* tag → CI 验证与构建 → 跨平台安装冒烟 → OIDC 发布
-→ 从 npm 安装验收 → 切换 latest → 更新 OSS Skill
+cli-v<version> tag → CI 验证与构建 → Linux/macOS/Windows tarball 安装冒烟
+→ OIDC npm publish --tag latest → 从 registry 安装验收
+（已发布版本提升通道：verify → registry 安装验收 → OIDC dist-tag latest）
+→ 上传 OSS Skill bundle
 ```
 
-- 普通版本不再需要 npm Token、逐次 2FA 或网页审批；需要人工审核的大版本可单独使用 staged publishing。
+- 普通版本不再需要 npm Token、逐次 2FA 或逐次 staged publishing；需要额外人工审核的大版本可单独处理，但不作为默认流程。
 - npm trusted publishing 的发布 job 必须使用 GitHub-hosted runner，不能使用 self-hosted runner。
-- 首次 bootstrap token 仅用于创建两个包的 staging，配置 trusted publisher 后立即撤销并删除对应 Secret。
+- 首次 bootstrap token 仅用于创建 `@arcanedesk-cli/cli` 的 staging 和包设置页，配置 trusted publisher 后立即撤销并删除对应 Secret；不要用它发布内部 SDK。使用短期、最小读写权限的 granular token；`npm stage publish` 不需要 Bypass 2FA。
 - 新建的 `workflow_dispatch` 必须先进入默认分支 `main`，GitHub 才允许从 Actions 手动触发；仅合并 release 不足以执行 dry-run。首次执行前需要一次 main 合并（合入代码不等于发布包），该合并单独授权，不能用提前合并来绕过。
-- 发布 job 使用 `npm-production`，Skill 发布使用 `oss-production`；这些 Environment 用于权限和渠道隔离，不要求每次人工审批。
-- 稳定 `latest` 只从受保护 ref/版本 tag 发布，未通过真实安装验收不得切换 dist-tag。
+- 发布 job 使用 `npm-production`，Skill 发布使用 `oss-production`；两个 Environment 均已创建，用于权限和渠道隔离，不要求每次人工审批。
+- OSS 只上传 Skill bundle，不上传 CLI tarball；npm 是 CLI 的唯一发布真源。
+- `next` 用于候选版本验证，不改动 `latest`。`latest` 只能从匹配的 `cli-v<version>` tag 发布或提升；发布前必须通过三平台 tarball 验收，发布后必须做 registry 安装验收。
 
 ### 首发前现状核查（2026-12-10）
 
 - `cli-skills/latest.json` 与 r2 manifest 目前均为 404，表示 Skill 尚未正式发布；首次发布前应以缺失处理，不能伪造已安装/最新 revision。
-- npm 上尚未发布 `@arcanedesk/fvtt-cli`，首发需要账号、scope 和 trusted publisher 配置。
+- npm 上尚未发布 `@arcanedesk-cli/cli`，首发需要 `arcanedesk-cli` scope、发布账号和 trusted publisher 配置。首个公开版本只包含 CLI，不发布 `@arcanedesk/foundry-sdk`。
 - GitHub 仓库已有 `OSS_RELEASE_KEY_ID` / `OSS_RELEASE_KEY_SECRET`，可评审后复用，不默认新办 OSS 密钥。
-- GitHub 当前只有 `desktop-release` Environment，`npm-production` 与 `oss-production` 尚待创建。
+- `npm-production` 与 `oss-production` Environment 已创建；首次 stage 只用于 bootstrap 和 Trusted Publisher 配置。

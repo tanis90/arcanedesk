@@ -56,7 +56,7 @@ async function startRegistry(version: string | null): Promise<TestServer> {
       response.end("not found");
       return;
     }
-    const body = Buffer.from(JSON.stringify({ name: "@arcanedesk/fvtt-cli", version }));
+    const body = Buffer.from(JSON.stringify({ name: "@arcanedesk-cli/cli", version }));
     response.setHeader("content-type", "application/json");
     response.setHeader("content-length", String(body.length));
     response.end(body);
@@ -275,7 +275,7 @@ describe("arcane-fvtt update cli", () => {
     expect(JSON.parse(await readFile(fakeBin.npmLog, "utf8"))).toEqual([
       "install",
       "-g",
-      "@arcanedesk/fvtt-cli@0.2.0",
+      "@arcanedesk-cli/cli@0.2.0",
     ]);
     expect((await readFile(fakeBin.installState, "utf8")).trim()).toBe("0.2.0");
   });
@@ -297,7 +297,7 @@ describe("arcane-fvtt update cli", () => {
       to: "0.3.0",
       updateAvailable: true,
       updated: false,
-      install: "npm install -g @arcanedesk/fvtt-cli@0.3.0",
+      install: "npm install -g @arcanedesk-cli/cli@0.3.0",
     });
     expect(existsSync(fakeBin.npmLog)).toBe(false);
   });

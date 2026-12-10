@@ -2,7 +2,7 @@ import { CliError } from "../errors.js";
 import { compareSemver } from "../mt-skills/bundle.js";
 import { runCaptured, truncateOutput } from "./process.js";
 
-export const CLI_PACKAGE_NAME = "@arcanedesk/fvtt-cli";
+export const CLI_PACKAGE_NAME = "@arcanedesk-cli/cli";
 export const DEFAULT_NPM_REGISTRY = "https://registry.npmjs.org";
 export const NPM_REGISTRY_ENV = "ARCANE_FVTT_NPM_REGISTRY";
 export const EXACT_VERSION_PATTERN = /^\d+\.\d+\.\d+$/;
