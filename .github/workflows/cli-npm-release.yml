@@ -1,0 +1,727 @@
+name: Release the CLI to npm
+
+# Publishes the single public npm package @arcanedesk-cli/cli (bin arcane-fvtt).
+# The internal @arcanedesk/foundry-sdk is compiled into dist/cli.js and is
+# never packed, published or installed as a separate npm dependency.
+#
+# release_mode=stage is the one-time bootstrap: it stages @arcanedesk-cli/cli
+# with NPM_BOOTSTRAP_TOKEN from the npm-production environment, lets a
+# maintainer approve the staged version with 2FA (which creates the package
+# settings page), and stops. It never direct publishes or moves a dist-tag.
+# Configure the trusted publisher and revoke the bootstrap token afterwards.
+# release_mode=publish is the normal release: protected cli-v<version> tag +
+# OIDC trusted publishing (npm publish --provenance). No token, staged release
+# or per-release 2FA is involved.
+# release_mode=verify installs an already-published exact version from the real
+# registry; it never publishes. It may move latest with OIDC dist-tag only from
+# the matching cli-v<version> tag.
+#
+# dist_tag=latest is only allowed from refs/tags/cli-v$VERSION. next may come
+# from main/release or the matching tag. Trusted publisher configuration for
+# this repository: workflow cli-npm-release.yml, environment npm-production,
+# allowed actions "npm publish" and "npm dist-tag". The npm-production
+# environment currently has no protection rules; it isolates the bootstrap
+# secret and supplies the OIDC context. Protect cli-v* tags in GitHub settings;
+# this workflow cannot enforce tag protection by itself.
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Exact CLI version to release (must match packages/fvtt-cli/package.json)"
+        required: true
+        type: string
+      dry_run:
+        description: "Build, pack and install-check only; never publish or move tags"
+        required: true
+        default: true
+        type: boolean
+      dist_tag:
+        description: "npm dist-tag for the published version (next never moves latest)"
+        required: true
+        default: next
+        type: choice
+        options:
+          - next
+          - latest
+      release_mode:
+        description: "stage = one-time token bootstrap; publish = OIDC direct publish; verify = accept an already-published version"
+        required: true
+        default: stage
+        type: choice
+        options:
+          - stage
+          - publish
+          - verify
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cli-npm-release-${{ inputs.version }}-${{ inputs.release_mode }}-${{ inputs.dist_tag }}
+  cancel-in-progress: false
+
+env:
+  CLI_PACKAGE_NAME: "@arcanedesk-cli/cli"
+  CLI_PACKAGE_PATH: packages/fvtt-cli
+
+jobs:
+  verify:
+    name: Verify the workspace
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v7
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24.12.0
+          cache: npm
+          cache-dependency-path: package-lock.json
+
+      - name: Pin npm for trusted publishing
+        run: |
+          set -euo pipefail
+          npm install -g npm@11.21.0
+          installed="$(npm --version)"
+          if [[ "$installed" != "11.21.0" ]]; then
+            echo "expected npm 11.21.0, got $installed" >&2
+            exit 1
+          fi
+
+      - name: Install locked workspace dependencies
+        run: npm ci --workspaces --include-workspace-root
+
+      - name: Verify all workspaces
+        run: npm run verify
+
+      - name: Audit production dependencies
+        run: node scripts/audit-production.mjs
+
+  packages:
+    name: Pack the CLI tarball
+    needs: verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+      artifact-metadata: write
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v7
+
+      - name: Validate release inputs
+        env:
+          VERSION: ${{ inputs.version }}
+          DIST_TAG: ${{ inputs.dist_tag }}
+          RELEASE_MODE: ${{ inputs.release_mode }}
+          DRY_RUN: ${{ inputs.dry_run }}
+          RELEASE_REF: ${{ github.ref }}
+        run: |
+          set -euo pipefail
+          node -e 'const v=process.env.VERSION; if(!/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(v)){console.error(`version must be an exact semver; got ${v}`);process.exit(1)}'
+          package_name="$(node -p "require('./${CLI_PACKAGE_PATH}/package.json').name")"
+          package_version="$(node -p "require('./${CLI_PACKAGE_PATH}/package.json').version")"
+          if [[ "$package_name" != "$CLI_PACKAGE_NAME" ]]; then
+            echo "packages/fvtt-cli/package.json is $package_name, not $CLI_PACKAGE_NAME" >&2
+            exit 1
+          fi
+          if [[ "$package_version" != "$VERSION" ]]; then
+            echo "packages/fvtt-cli/package.json is $package_version, not $VERSION" >&2
+            exit 1
+          fi
+          if [[ "$DIST_TAG" == "latest" && "$VERSION" == *-* ]]; then
+            echo "prerelease $VERSION cannot be tagged latest" >&2
+            exit 1
+          fi
+          if [[ "$RELEASE_MODE" == "stage" && "$DIST_TAG" != "next" ]]; then
+            echo "release_mode=stage is a bootstrap-only step and must use dist_tag=next" >&2
+            exit 1
+          fi
+          if [[ "$DIST_TAG" == "latest" && "$RELEASE_REF" != "refs/tags/cli-v$VERSION" ]]; then
+            echo "dist_tag=latest requires refs/tags/cli-v$VERSION; got $RELEASE_REF" >&2
+            exit 1
+          fi
+          if [[ "$DRY_RUN" != "true" ]]; then
+            case "$RELEASE_REF" in
+              refs/tags/cli-v*)
+                if [[ "$RELEASE_REF" != "refs/tags/cli-v$VERSION" ]]; then
+                  echo "$RELEASE_REF does not match cli-v$VERSION" >&2
+                  exit 1
+                fi
+                ;;
+              refs/tags/v*)
+                echo "CLI releases use the dedicated tag refs/tags/cli-v$VERSION, not $RELEASE_REF" >&2
+                exit 1
+                ;;
+            esac
+            if [[ "$DIST_TAG" == "next" ]]; then
+              case "$RELEASE_REF" in
+                refs/heads/main|refs/heads/release|"refs/tags/cli-v$VERSION") ;;
+                *)
+                  echo "dist_tag=next requires refs/heads/main, refs/heads/release or refs/tags/cli-v$VERSION; got $RELEASE_REF" >&2
+                  exit 1
+                  ;;
+              esac
+            fi
+          fi
+
+      - name: Build, verify, and pack the CLI
+        uses: ./.github/actions/build-cli-packages
+        with:
+          run-verify: "false"
+          pack-destination: artifacts/npm
+
+      - name: Assert the packed CLI version
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          mapfile -t tarballs < <(find artifacts/npm -maxdepth 1 -name '*.tgz' -print | sort)
+          if [[ "${#tarballs[@]}" -ne 1 ]]; then
+            echo "expected exactly one CLI tarball, found ${#tarballs[@]}" >&2
+            exit 1
+          fi
+          packed_name="$(tar -xOf "${tarballs[0]}" package/package.json | node -e 'let s="";process.stdin.on("data",c=>s+=c).on("end",()=>process.stdout.write(JSON.parse(s).name))')"
+          packed_version="$(tar -xOf "${tarballs[0]}" package/package.json | node -e 'let s="";process.stdin.on("data",c=>s+=c).on("end",()=>process.stdout.write(JSON.parse(s).version))')"
+          if [[ "$packed_name" != "$CLI_PACKAGE_NAME" ]]; then
+            echo "packed CLI is $packed_name, not $CLI_PACKAGE_NAME" >&2
+            exit 1
+          fi
+          if [[ "$packed_version" != "$VERSION" ]]; then
+            echo "packed CLI version $packed_version does not match $VERSION" >&2
+            exit 1
+          fi
+
+      - name: Attest the CLI tarball provenance
+        uses: actions/attest@v4
+        with:
+          subject-checksums: artifacts/npm/SHA256SUMS
+
+  install-smoke:
+    name: Install the CLI tarball on ${{ matrix.os }}
+    needs: packages
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        os:
+          - ubuntu-latest
+          - macos-latest
+          - windows-latest
+    runs-on: ${{ matrix.os }}
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - name: Download the CLI tarball
+        uses: actions/download-artifact@v8
+        with:
+          name: npm-package-candidates
+          path: pkg
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24.12.0
+
+      - name: Pin npm for trusted publishing
+        shell: bash
+        run: |
+          set -euo pipefail
+          npm install -g npm@11.21.0
+          installed="$(npm --version)"
+          if [[ "$installed" != "11.21.0" ]]; then
+            echo "expected npm 11.21.0, got $installed" >&2
+            exit 1
+          fi
+
+      - name: Verify tarball checksums
+        shell: bash
+        working-directory: pkg
+        run: |
+          set -euo pipefail
+          node -e '
+            const fs = require("node:fs");
+            const crypto = require("node:crypto");
+            for (const line of fs.readFileSync("SHA256SUMS", "utf8").trim().split(/\r?\n/)) {
+              const match = /^([0-9a-f]{64})\s+(.+)$/.exec(line);
+              if (!match) throw new Error(`bad checksum line: ${line}`);
+              const file = match[2].replace(/^\*/, "");
+              const actual = crypto.createHash("sha256").update(fs.readFileSync(file)).digest("hex");
+              if (actual !== match[1]) throw new Error(`${file} checksum mismatch`);
+            }
+            console.log("checksums ok");
+          '
+
+      - name: Resolve the single CLI tarball
+        shell: bash
+        run: |
+          set -euo pipefail
+          mapfile -t tarballs < <(find pkg -maxdepth 1 -name '*.tgz' -print | sort)
+          if [[ "${#tarballs[@]}" -ne 1 ]]; then
+            echo "expected exactly one CLI tarball, found ${#tarballs[@]}" >&2
+            exit 1
+          fi
+          cli_tgz="${tarballs[0]}"
+          packed_name="$(tar -xOf "$cli_tgz" package/package.json | node -e 'let s="";process.stdin.on("data",c=>s+=c).on("end",()=>process.stdout.write(JSON.parse(s).name))')"
+          if [[ "$packed_name" != "$CLI_PACKAGE_NAME" ]]; then
+            echo "tarball is $packed_name, not $CLI_PACKAGE_NAME" >&2
+            exit 1
+          fi
+          echo "CLI_TGZ=$cli_tgz" >> "$GITHUB_ENV"
+
+      - name: Install only the CLI tarball globally
+        shell: bash
+        run: |
+          set -euo pipefail
+          npm install -g "$CLI_TGZ"
+          if npm ls -g --depth=0 "@arcanedesk/foundry-sdk" 2>/dev/null | grep -q "@arcanedesk/foundry-sdk"; then
+            echo "installing the CLI tarball must not install @arcanedesk/foundry-sdk" >&2
+            exit 1
+          fi
+
+      - name: Verify arcane-fvtt --version and --help
+        shell: bash
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          installed="$(arcane-fvtt --version | tr -d '\r')"
+          if [[ "$installed" != "$VERSION" ]]; then
+            echo "arcane-fvtt --version reported $installed, not $VERSION" >&2
+            exit 1
+          fi
+          help="$(arcane-fvtt --help)"
+          if [[ "$help" != *"Usage:"* || "$help" != *"skill"* ]]; then
+            echo "arcane-fvtt --help did not expose the expected CLI surface" >&2
+            exit 1
+          fi
+
+      - name: Verify the bundled skills baseline offline
+        shell: bash
+        run: |
+          set -euo pipefail
+          out="$(mktemp -d "$RUNNER_TEMP/arcane-cli-skills.XXXXXX")"
+          arcane-fvtt skill pull --offline --revision 2 --out "$out" > "$RUNNER_TEMP/skill-pull.json"
+          PULL_RESULT="$RUNNER_TEMP/skill-pull.json" node -e '
+            const fs = require("node:fs");
+            const envelope = JSON.parse(fs.readFileSync(process.env.PULL_RESULT, "utf8"));
+            if (!envelope.ok) throw new Error(JSON.stringify(envelope.error));
+            if (envelope.data.revision !== 2) {
+              throw new Error(`offline skill pull got r${envelope.data.revision}, expected r2`);
+            }
+            console.log(`offline skill pull verified r${envelope.data.revision}`);
+          '
+
+  stage:
+    name: Bootstrap the CLI package with a staged publish
+    needs: install-smoke
+    if: ${{ inputs.dry_run == false && inputs.release_mode == 'stage' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: npm-production
+    permissions:
+      contents: read
+      actions: read
+    env:
+      VERSION: ${{ inputs.version }}
+      DIST_TAG: ${{ inputs.dist_tag }}
+    steps:
+      - name: Require the bootstrap token
+        env:
+          BOOTSTRAP_TOKEN: ${{ secrets.NPM_BOOTSTRAP_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [[ -z "$BOOTSTRAP_TOKEN" ]]; then
+            echo "::error::release_mode=stage requires NPM_BOOTSTRAP_TOKEN in the npm-production environment; add the environment secret before the first bootstrap run" >&2
+            exit 1
+          fi
+
+      - name: Check out source
+        uses: actions/checkout@v7
+
+      - name: Set up Node.js with npm registry auth
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24.12.0
+          registry-url: https://registry.npmjs.org
+          cache: npm
+          cache-dependency-path: package-lock.json
+
+      - name: Pin npm for staged publishing
+        run: |
+          set -euo pipefail
+          npm install -g npm@11.21.0
+          installed="$(npm --version)"
+          if [[ "$installed" != "11.21.0" ]]; then
+            echo "expected npm 11.21.0, got $installed" >&2
+            exit 1
+          fi
+
+      - name: Download the CLI tarball
+        uses: actions/download-artifact@v8
+        with:
+          name: npm-package-candidates
+          path: pkg
+
+      - name: Verify tarball checksums
+        working-directory: pkg
+        run: |
+          set -euo pipefail
+          node -e '
+            const fs = require("node:fs");
+            const crypto = require("node:crypto");
+            for (const line of fs.readFileSync("SHA256SUMS", "utf8").trim().split(/\r?\n/)) {
+              const match = /^([0-9a-f]{64})\s+(.+)$/.exec(line);
+              if (!match) throw new Error(`bad checksum line: ${line}`);
+              const file = match[2].replace(/^\*/, "");
+              const actual = crypto.createHash("sha256").update(fs.readFileSync(file)).digest("hex");
+              if (actual !== match[1]) throw new Error(`${file} checksum mismatch`);
+            }
+            console.log("checksums ok");
+          '
+
+      - name: Resolve the single CLI tarball
+        run: |
+          set -euo pipefail
+          mapfile -t tarballs < <(find pkg -maxdepth 1 -name '*.tgz' -print | sort)
+          if [[ "${#tarballs[@]}" -ne 1 ]]; then
+            echo "expected exactly one CLI tarball, found ${#tarballs[@]}" >&2
+            exit 1
+          fi
+          cli_tgz="${tarballs[0]}"
+          packed_name="$(tar -xOf "$cli_tgz" package/package.json | node -e 'let s="";process.stdin.on("data",c=>s+=c).on("end",()=>process.stdout.write(JSON.parse(s).name))')"
+          if [[ "$packed_name" != "$CLI_PACKAGE_NAME" ]]; then
+            echo "tarball is $packed_name, not $CLI_PACKAGE_NAME" >&2
+            exit 1
+          fi
+          echo "CLI_TGZ=$cli_tgz" >> "$GITHUB_ENV"
+
+      - name: Require a permitted ref
+        run: |
+          set -euo pipefail
+          case "$GITHUB_REF" in
+            refs/heads/main|refs/heads/release|"refs/tags/cli-v$VERSION") ;;
+            *)
+              echo "release_mode=stage requires refs/heads/main, refs/heads/release or refs/tags/cli-v$VERSION; got $GITHUB_REF" >&2
+              exit 1
+              ;;
+          esac
+
+      - name: Refuse to stage an existing exact version
+        run: |
+          set -euo pipefail
+          existing="$(npm view "$CLI_PACKAGE_NAME@$VERSION" version 2>/dev/null || true)"
+          if [[ -n "$existing" ]]; then
+            echo "$CLI_PACKAGE_NAME@$VERSION already exists on npm; staged bootstrap is only for a new first version." >&2
+            exit 1
+          fi
+
+      # No --provenance here: the bootstrap must not request id-token, because
+      # a trusted publisher does not exist yet.
+      - name: Stage the CLI with the bootstrap token
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_BOOTSTRAP_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [[ -z "${NODE_AUTH_TOKEN:-}" ]]; then
+            echo "NPM_BOOTSTRAP_TOKEN is required for release_mode=stage" >&2
+            exit 1
+          fi
+          npm stage publish "$CLI_TGZ" --access public --tag "$DIST_TAG"
+
+      - name: Stop at npm staging
+        run: |
+          set -euo pipefail
+          echo "release_mode=stage stopped at npm staging; approve $CLI_PACKAGE_NAME@$VERSION with 2FA, then configure the trusted publisher and revoke NPM_BOOTSTRAP_TOKEN."
+
+      - name: Remind to revoke the bootstrap token
+        if: always()
+        run: |
+          echo "::warning::release_mode=stage used NPM_BOOTSTRAP_TOKEN. Revoke it in the npm organisation once the staged release is approved and the trusted publisher is configured."
+
+  publish:
+    name: Publish the CLI directly with OIDC
+    needs: install-smoke
+    if: ${{ inputs.dry_run == false && inputs.release_mode == 'publish' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: npm-production
+    permissions:
+      contents: read
+      actions: read
+      id-token: write
+    env:
+      VERSION: ${{ inputs.version }}
+      DIST_TAG: ${{ inputs.dist_tag }}
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v7
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24.12.0
+          cache: npm
+          cache-dependency-path: package-lock.json
+
+      - name: Pin npm for trusted publishing
+        run: |
+          set -euo pipefail
+          npm install -g npm@11.21.0
+          installed="$(npm --version)"
+          if [[ "$installed" != "11.21.0" ]]; then
+            echo "expected npm 11.21.0, got $installed" >&2
+            exit 1
+          fi
+
+      - name: Download the CLI tarball
+        uses: actions/download-artifact@v8
+        with:
+          name: npm-package-candidates
+          path: pkg
+
+      - name: Verify tarball checksums
+        working-directory: pkg
+        run: |
+          set -euo pipefail
+          node -e '
+            const fs = require("node:fs");
+            const crypto = require("node:crypto");
+            for (const line of fs.readFileSync("SHA256SUMS", "utf8").trim().split(/\r?\n/)) {
+              const match = /^([0-9a-f]{64})\s+(.+)$/.exec(line);
+              if (!match) throw new Error(`bad checksum line: ${line}`);
+              const file = match[2].replace(/^\*/, "");
+              const actual = crypto.createHash("sha256").update(fs.readFileSync(file)).digest("hex");
+              if (actual !== match[1]) throw new Error(`${file} checksum mismatch`);
+            }
+            console.log("checksums ok");
+          '
+
+      - name: Resolve the single CLI tarball
+        run: |
+          set -euo pipefail
+          mapfile -t tarballs < <(find pkg -maxdepth 1 -name '*.tgz' -print | sort)
+          if [[ "${#tarballs[@]}" -ne 1 ]]; then
+            echo "expected exactly one CLI tarball, found ${#tarballs[@]}" >&2
+            exit 1
+          fi
+          cli_tgz="${tarballs[0]}"
+          packed_name="$(tar -xOf "$cli_tgz" package/package.json | node -e 'let s="";process.stdin.on("data",c=>s+=c).on("end",()=>process.stdout.write(JSON.parse(s).name))')"
+          packed_version="$(tar -xOf "$cli_tgz" package/package.json | node -e 'let s="";process.stdin.on("data",c=>s+=c).on("end",()=>process.stdout.write(JSON.parse(s).version))')"
+          if [[ "$packed_name" != "$CLI_PACKAGE_NAME" ]]; then
+            echo "tarball is $packed_name, not $CLI_PACKAGE_NAME" >&2
+            exit 1
+          fi
+          if [[ "$packed_version" != "$VERSION" ]]; then
+            echo "packed CLI version $packed_version does not match $VERSION" >&2
+            exit 1
+          fi
+          echo "CLI_TGZ=$cli_tgz" >> "$GITHUB_ENV"
+
+      - name: Require a permitted ref
+        run: |
+          set -euo pipefail
+          if [[ "$DIST_TAG" == "latest" ]]; then
+            if [[ "$GITHUB_REF" != "refs/tags/cli-v$VERSION" ]]; then
+              echo "dist_tag=latest requires refs/tags/cli-v$VERSION; got $GITHUB_REF" >&2
+              exit 1
+            fi
+          else
+            case "$GITHUB_REF" in
+              refs/heads/main|refs/heads/release|"refs/tags/cli-v$VERSION") ;;
+              *)
+                echo "release_mode=publish with dist_tag=next requires refs/heads/main, refs/heads/release or refs/tags/cli-v$VERSION; got $GITHUB_REF" >&2
+                exit 1
+                ;;
+            esac
+          fi
+
+      - name: Refuse to republish an existing immutable version
+        run: |
+          set -euo pipefail
+          existing="$(npm view "$CLI_PACKAGE_NAME@$VERSION" version 2>/dev/null || true)"
+          if [[ -n "$existing" ]]; then
+            echo "$CLI_PACKAGE_NAME@$VERSION already exists on npm; versions are immutable and will not be overwritten." >&2
+            echo "Use release_mode=verify to install and verify the already-published version." >&2
+            exit 1
+          fi
+
+      # OIDC is detected automatically; no NPM token is configured for this job.
+      # latest is set atomically by --tag latest, and next never touches latest.
+      - name: Publish the CLI with OIDC trusted publishing
+        run: |
+          set -euo pipefail
+          npm publish "$CLI_TGZ" --access public --provenance --tag "$DIST_TAG"
+
+      - name: Registry acceptance (exact version from npm)
+        run: |
+          set -euo pipefail
+          found=0
+          for attempt in $(seq 1 12); do
+            registered="$(npm view "$CLI_PACKAGE_NAME@$VERSION" version 2>/dev/null || true)"
+            if [[ "$registered" == "$VERSION" ]]; then
+              found=1
+              break
+            fi
+            echo "waiting for $CLI_PACKAGE_NAME@$VERSION in the registry (attempt ${attempt}/12)"
+            sleep 10
+          done
+          if [[ "$found" != "1" ]]; then
+            echo "$CLI_PACKAGE_NAME@$VERSION did not appear in the registry" >&2
+            exit 1
+          fi
+          npm install -g "$CLI_PACKAGE_NAME@$VERSION"
+          installed="$(arcane-fvtt --version | tr -d '\r')"
+          if [[ "$installed" != "$VERSION" ]]; then
+            echo "registry install reported $installed, not $VERSION" >&2
+            exit 1
+          fi
+          help="$(arcane-fvtt --help)"
+          if [[ "$help" != *"Usage:"* || "$help" != *"skill"* ]]; then
+            echo "registry install --help did not expose the expected CLI surface" >&2
+            exit 1
+          fi
+          if npm ls -g --depth=0 "@arcanedesk/foundry-sdk" 2>/dev/null | grep -q "@arcanedesk/foundry-sdk"; then
+            echo "the published CLI must not install @arcanedesk/foundry-sdk" >&2
+            exit 1
+          fi
+
+      - name: Registry acceptance (bundled skills baseline)
+        run: |
+          set -euo pipefail
+          out="$(mktemp -d "$RUNNER_TEMP/arcane-cli-skills.XXXXXX")"
+          arcane-fvtt skill pull --offline --revision 2 --out "$out" > "$RUNNER_TEMP/skill-pull.json"
+          PULL_RESULT="$RUNNER_TEMP/skill-pull.json" node -e '
+            const fs = require("node:fs");
+            const envelope = JSON.parse(fs.readFileSync(process.env.PULL_RESULT, "utf8"));
+            if (!envelope.ok) throw new Error(JSON.stringify(envelope.error));
+            if (envelope.data.revision !== 2) {
+              throw new Error(`offline skill pull got r${envelope.data.revision}, expected r2`);
+            }
+            console.log(`offline skill pull verified r${envelope.data.revision}`);
+          '
+
+  verify-release:
+    name: Verify an already-published version
+    needs: install-smoke
+    if: ${{ inputs.dry_run == false && inputs.release_mode == 'verify' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: npm-production
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      VERSION: ${{ inputs.version }}
+      DIST_TAG: ${{ inputs.dist_tag }}
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v7
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24.12.0
+          cache: npm
+          cache-dependency-path: package-lock.json
+
+      - name: Pin npm for trusted publishing
+        run: |
+          set -euo pipefail
+          npm install -g npm@11.21.0
+          installed="$(npm --version)"
+          if [[ "$installed" != "11.21.0" ]]; then
+            echo "expected npm 11.21.0, got $installed" >&2
+            exit 1
+          fi
+
+      - name: Validate the version and package name
+        run: |
+          set -euo pipefail
+          package_name="$(node -p "require('./${CLI_PACKAGE_PATH}/package.json').name")"
+          package_version="$(node -p "require('./${CLI_PACKAGE_PATH}/package.json').version")"
+          if [[ "$package_name" != "$CLI_PACKAGE_NAME" ]]; then
+            echo "packages/fvtt-cli/package.json is $package_name, not $CLI_PACKAGE_NAME" >&2
+            exit 1
+          fi
+          if [[ "$package_version" != "$VERSION" ]]; then
+            echo "packages/fvtt-cli/package.json is $package_version, not $VERSION" >&2
+            exit 1
+          fi
+
+      - name: Require the cli-v tag when moving latest
+        if: inputs.dist_tag == 'latest'
+        run: |
+          set -euo pipefail
+          if [[ "$GITHUB_REF" != "refs/tags/cli-v$VERSION" ]]; then
+            echo "dist_tag=latest requires refs/tags/cli-v$VERSION; got $GITHUB_REF" >&2
+            exit 1
+          fi
+
+      - name: Confirm the version is published
+        run: |
+          set -euo pipefail
+          registered="$(npm view "$CLI_PACKAGE_NAME@$VERSION" version 2>/dev/null || true)"
+          if [[ "$registered" != "$VERSION" ]]; then
+            echo "$CLI_PACKAGE_NAME@$VERSION is not in the registry (got ${registered:-nothing}); run release_mode=publish first" >&2
+            exit 1
+          fi
+
+      - name: Registry acceptance (exact version install)
+        run: |
+          set -euo pipefail
+          npm install -g "$CLI_PACKAGE_NAME@$VERSION"
+          installed="$(arcane-fvtt --version | tr -d '\r')"
+          if [[ "$installed" != "$VERSION" ]]; then
+            echo "registry install reported $installed, not $VERSION" >&2
+            exit 1
+          fi
+          help="$(arcane-fvtt --help)"
+          if [[ "$help" != *"Usage:"* || "$help" != *"skill"* ]]; then
+            echo "registry install --help did not expose the expected CLI surface" >&2
+            exit 1
+          fi
+          if npm ls -g --depth=0 "@arcanedesk/foundry-sdk" 2>/dev/null | grep -q "@arcanedesk/foundry-sdk"; then
+            echo "the published CLI must not install @arcanedesk/foundry-sdk" >&2
+            exit 1
+          fi
+
+      - name: Registry acceptance (bundled skills baseline)
+        run: |
+          set -euo pipefail
+          out="$(mktemp -d "$RUNNER_TEMP/arcane-cli-skills.XXXXXX")"
+          arcane-fvtt skill pull --offline --revision 2 --out "$out" > "$RUNNER_TEMP/skill-pull.json"
+          PULL_RESULT="$RUNNER_TEMP/skill-pull.json" node -e '
+            const fs = require("node:fs");
+            const envelope = JSON.parse(fs.readFileSync(process.env.PULL_RESULT, "utf8"));
+            if (!envelope.ok) throw new Error(JSON.stringify(envelope.error));
+            if (envelope.data.revision !== 2) {
+              throw new Error(`offline skill pull got r${envelope.data.revision}, expected r2`);
+            }
+            console.log(`offline skill pull verified r${envelope.data.revision}`);
+          '
+
+      # Requires "Allow npm dist-tag" on the trusted publisher. next never
+      # touches latest.
+      - name: Move the latest dist-tag with OIDC
+        if: inputs.dist_tag == 'latest' && !contains(inputs.version, '-')
+        run: |
+          set -euo pipefail
+          if [[ "$GITHUB_REF" != "refs/tags/cli-v$VERSION" ]]; then
+            echo "dist_tag=latest requires refs/tags/cli-v$VERSION; got $GITHUB_REF" >&2
+            exit 1
+          fi
+          npm dist-tag add "$CLI_PACKAGE_NAME@$VERSION" latest
+          latest="$(npm view "$CLI_PACKAGE_NAME" dist-tags.latest)"
+          if [[ "$latest" != "$VERSION" ]]; then
+            echo "latest dist-tag is $latest; expected $VERSION" >&2
+            exit 1
+          fi

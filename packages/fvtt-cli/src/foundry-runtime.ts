@@ -1588,7 +1588,7 @@ export class FoundryRuntimeClient {
     const timeoutMs = options.timeoutMs ?? 30000;
     let dispatched = false;
     try {
-      return (await this.callFunction(
+      return (await this.callRuntime(
         runtimeFunction,
         [
           { value: action },
@@ -1898,7 +1898,7 @@ export class FoundryRuntimeClient {
     };
   }
 
-  private async callFunction(
+  async callRuntime(
     functionDeclaration: string,
     args: Array<{ value: unknown }>,
     timeoutMs: number,
@@ -1931,6 +1931,25 @@ export class FoundryRuntimeClient {
     }
 
     return response.result?.value;
+  }
+
+  async callSession<T = unknown>(
+    method: string,
+    params: Record<string, unknown> = {},
+    timeoutMs = 30000,
+  ): Promise<T> {
+    const deadline = Date.now() + Math.max(1, timeoutMs);
+    await this.waitForMainExecutionContext(deadline);
+    return this.session.call<T>(method, params, Math.max(1, deadline - Date.now()));
+  }
+
+  private async callFunction(
+    functionDeclaration: string,
+    args: Array<{ value: unknown }>,
+    timeoutMs: number,
+    onDispatch?: () => void,
+  ): Promise<unknown> {
+    return this.callRuntime(functionDeclaration, args, timeoutMs, onDispatch);
   }
 
   private async waitForMainExecutionContext(deadline: number): Promise<number> {

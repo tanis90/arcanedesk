@@ -29,7 +29,7 @@ description: 在 Foundry 或奥法地图（mtcompat play）中新建、复制或
 - “NPC”“敌人”“守卫”“首领”“怪物”时，使用 `type: "npc"`。优先导入完整 stat block。
   怪物加职业等级同样走 plan/advance 工具链：新增等级用怪物体型骰的固定均值
   （medium 是 d8→5），没有玩家角色的首级满骰，也不会在收尾自动满血——HP 终值
-  以 advance 回执为准。
+  以 advance 回执为准（当前运行时；持久化需新文档读取）。
 - 添加职业能力不会改变 Actor 类型；类型由用户意图决定。
 
 Character 路径中，模型只负责选择来源、等级和明确选项。不要自己计算 HP、AC、技能映射、法术位或资源；让 dnd5e 计算并通过一次 read-back 验证。
@@ -105,7 +105,7 @@ foundry_actor_create({
    法术位余量——都不需要额外补写操作。
 5. 补充授予：advance 之外的零散授予走 `foundry_actor_grant_items`（1~50 条/批，按来源
    去重不叠加）。能走 `additionalItems` 的优先随 advance 一次写入。
-6. 回执即对账：advance 回执的 verification 就是 actor 终态报告——abilities（每属性
+6. 当前运行时对账：advance 回执的 verification 是**当前页面 runtime 内**的 actor 终态报告——abilities（每属性
    before/after + race/asi 分解）、subclass、race（含 size）、movement、languages、
    traits（豁免/技能/护甲/武器/工具熟练 + expertise 专精级技能/工具清单）、proficiency.bonus、spellcasting（ability/
    slots/戏法与法术计数 + byLevel 按环计数）、ac、init、scale（职业 scale 值，如
@@ -114,11 +114,14 @@ foundry_actor_create({
    （仅 NPC：怪物固有特性族——伤害抗免/状态免疫/感官/体型/语言/生物类型/移动——的
    before/after diff，`changed` 为空即原卡分毫未动，不需要再翻 traits 原文核对）、
    hpFill/slotFill/spellFill
-   全在其中，收到 `completed` 即对账完成，不需要任何回读补查；你要核对的字段不在回执里时，
-   视为工具缺口，在报告里注明。回执 warnings 的 `TRAIT_GRANT_NOT_LANDED` 是 dnd5e 原生
+   全在其中；回执顶层 `durability` 标为 `not-verified / current-runtime`，即 `completed` 只证明
+   当前页面执行完成，不是刷新或新会话后的持久化证明；字段对不上或不在回执里时视为工具缺口，
+   在报告里注明。回执 warnings 的 `TRAIT_GRANT_NOT_LANDED` 是 dnd5e 原生
    静默丢弃的显性化：该 actor 类型在当前系统版本没有对应字段（典型：NPC 卡没有护甲/武器
    熟练字段，怪物挂职业等级后这两族熟练天然落空）——收到即在报告里披露，不要回读数据
-   模型求证，也不要手工修补。`partial`/`indeterminate` 按回执指引处理，不重放整批。
+   模型求证，也不要手工修补。`partial`/`indeterminate` 按回执指引处理，不重放整批。需要证明
+   持久化（交付、刷新或新会话验收）时，在导航/刷新后的新文档用 `foundry_actor_get` 重新读取
+   该 actor，对照回执逐项核对；普通每次写入不需要刷新页面。
 
 ## 车卡 / 升级施法职业：法术数量契约
 
@@ -150,8 +153,9 @@ foundry_actor_create({
    `actorAdvanceArgs` 也会带上它传给 advance。
 5. 落地与对账：法术书法术、装备随 `additionalItems` 交给 advance 一次写入；用户明确只
    点名少数几个法术而不要全列表时，才省略 `fullSpellList` 改用 `additionalItems` 按名
-   授予。advance 回执带 verification（含 `fullSpellList` 时的 `spellFill` 授予计数）——
-   收到回执即对账完成，不需要回读数数。
+   授予。advance 回执带 verification（含 `fullSpellList` 时的 `spellFill` 授予计数），先做
+   当前运行时对账；要证明刷新或新会话后仍在，刷新后用 `foundry_actor_get` 在新文档读取一次，
+   不要求每次写入都刷新。
 
 授予文档直接用 browse 返回的 UUID：它的去重已按模块包优先呈现。
 
@@ -159,7 +163,7 @@ foundry_actor_create({
 
 零散"给某人加指定法术/特性"（非整体车卡升级）优先工具路径：用
 `foundry_compendium_browse`/`foundry_content_search` 定位来源 UUID，再用
-`foundry_actor_grant_items` 授予（回执即对账）。下面的裸 JS 路径仅在需要
+`foundry_actor_grant_items` 授予（回执作当前运行时对账；最终持久化以新文档读取为准）。下面的裸 JS 路径仅在需要
 自定义字段或写工具不可用时使用。
 
 禁止凭记忆手写条目数据——一律从 compendium 文档拷贝，避免字段版本漂移。
@@ -230,7 +234,7 @@ Actor 应用会同时更新 `actor.img` 与原型 Token，启用 ring 时同步 
 
 ## 验收
 
-1. 创建、升级和授予以 typed 工具的 verification 回执为准；只有裸 JS 路径才回读对应文档。
+1. 创建、升级和授予先以 typed 工具的 verification 回执做当前运行时对账；要证明刷新或新会话后仍在，在新文档用 `foundry_actor_get` 读取目标一次。裸 JS 路径仍需自行回读对应文档。
 2. 图像任务核对实际资源、`actor.img`、原型 Token 和请求范围内的存量 Token；不为验收额外创建场景 Token。
 3. 普通修改不调用 `foundry_image`，也不把图像字段塞进更新补丁；明确只改一个图像字段时，回读确认其它图像字段未变。
 4. 未完成的头像或其它步骤明确列出，不把部分完成说成全部完成。

@@ -1,8 +1,7 @@
 #!/usr/bin/env node
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { basename, dirname, extname, join, resolve } from "node:path";
-import { Command } from "commander";
-import { listTargets } from "./cdp-client.js";
+import { Command, CommanderError, Option } from "commander";
 import { CliError, errorToJson } from "./errors.js";
 import {
   FoundryRuntimeClient,
@@ -17,6 +16,14 @@ import {
   type FoundryTargetOptions,
 } from "./foundry-runtime.js";
 import { parseJsonInput, redactJsonSecrets, writeJson } from "./json.js";
+import {
+  MT_COMPAT_UNSUPPORTED_ALTERNATIVES,
+  registerMtCommands,
+  routeMtmOrFoundry,
+} from "./mt-commands/index.js";
+import { redactLocalPaths } from "./output.js";
+import { listPageTargets, selectPageTarget } from "./page-target.js";
+import { parseProfileFlag, type ProfileId } from "./page-profile.js";
 
 interface GlobalOptions {
   host: string;
@@ -24,12 +31,24 @@ interface GlobalOptions {
   targetId?: string;
   targetUrl?: string;
   foreground?: boolean;
+  profile?: "auto" | ProfileId;
 }
 
 const sensitiveOutputValues = new Set<string>();
 
 function writeSafeJson(value: unknown): void {
   writeJson(redactJsonSecrets(value, sensitiveOutputValues));
+}
+
+function redactJsonPaths(value: unknown): unknown {
+  if (typeof value === "string") return redactLocalPaths(value);
+  if (Array.isArray(value)) return value.map(redactJsonPaths);
+  if (value && typeof value === "object") {
+    return Object.fromEntries(
+      Object.entries(value).map(([key, nested]) => [key, redactJsonPaths(nested)])
+    );
+  }
+  return value;
 }
 
 function cdpOptions(command: Command): FoundryTargetOptions {
@@ -42,15 +61,67 @@ function cdpOptions(command: Command): FoundryTargetOptions {
   };
 }
 
+const MTCOMPAT_FALLBACK_CODES = new Set([
+  "TARGET_UNAVAILABLE",
+  "ERR_CDP_UNREACHABLE",
+  "ERR_CDP_HTTP",
+  "ERR_CDP_BAD_TARGET_LIST",
+]);
+
+async function assertMtCompatRouting(
+  command: Command,
+  opts: GlobalOptions
+): Promise<void> {
+  let selection: Awaited<ReturnType<typeof selectPageTarget>>;
+  try {
+    selection = await selectPageTarget({
+      endpoint: {
+        host: opts.host,
+        port: Number.parseInt(opts.port, 10),
+      },
+      ...(opts.targetId ? { targetId: opts.targetId } : {}),
+      ...(opts.targetUrl ? { targetUrl: opts.targetUrl } : {}),
+      profile: parseProfileFlag(opts.profile ?? process.env.ARCANE_FVTT_PROFILE),
+      pageKinds: ["game", "join", "play", "lobby", "auth"],
+    });
+  } catch (error) {
+    if (error instanceof CliError && MTCOMPAT_FALLBACK_CODES.has(error.code)) return;
+    throw error;
+  }
+
+  if (selection.profile !== "mtcompat") return;
+
+  const name = command.name();
+  const alternatives = MT_COMPAT_UNSUPPORTED_ALTERNATIVES[name] ?? [];
+  const message = alternatives.length
+    ? `${name} is not supported on mtcompat pages; use ${alternatives.join(" or ")}`
+    : `${name} is not supported on mtcompat pages`;
+  throw new CliError(
+    "UNSUPPORTED_ON_MTCOMPAT",
+    message,
+    {
+      command: name,
+      page: selection.page,
+      target: {
+        id: selection.target.id,
+        title: selection.target.title,
+        url: selection.target.url,
+      },
+    },
+    { alternatives }
+  );
+}
+
 async function withRuntime<T>(
   command: Command,
   fn: (runtime: FoundryRuntimeClient, target: Awaited<ReturnType<typeof findFoundryTarget>>) => Promise<T>,
   foreground = false,
 ): Promise<T> {
+  const opts = command.optsWithGlobals<GlobalOptions>();
+  await assertMtCompatRouting(command, opts);
   const target = await findFoundryTarget(cdpOptions(command));
   const runtime = new FoundryRuntimeClient(target);
   return withRuntimeConnection(runtime, async () => {
-    const opts = command.optsWithGlobals<GlobalOptions>();
     if (opts.foreground || foreground) {
       await runtime.bringToFront();
     }
@@ -129,6 +200,13 @@ function parseTimeout(value: string | undefined, fallback: number): number {
   return parsed;
 }
 
+function profileOption(): Option {
+  return new Option(
+    "--profile <profile>",
+    "Expected page profile: auto, foundry or mtcompat (defaults to ARCANE_FVTT_PROFILE or auto)"
+  ).choices(["auto", "foundry", "mtcompat"]);
+}
+
 function parseFiniteNumber(value: string, name: string): number {
   const parsed = Number(value);
   if (!Number.isFinite(parsed)) throw new Error(`${name} must be a finite number`);
@@ -196,30 +274,33 @@ function directCommand(
     .option("--no-gm", "Do not require the current Foundry user to be GM")
     .allowUnknownOption(false)
     .action(async function (this: Command, ...values: unknown[]) {
-      const opts = this.opts<{ timeout?: string; gm?: boolean }>();
-      const commandArgCount = values.length - 1;
-      const positional = values.slice(0, commandArgCount).map(value => String(value));
-      const args = await argsFromCommand(this, positional);
-      const data = await withRuntime(this, runtime =>
-        runtime.direct(action, args, {
-          timeoutMs: parseTimeout(opts.timeout, 30000),
-          requireGM: opts.gm !== false,
-        })
-      );
-      writeJson({
-        ok: true,
-        data,
-        meta: {
-          action,
-          directCdp: true,
-          ...(metadata.write ? { write: true } : {}),
-        },
+      await routeMtmOrFoundry(this, async () => {
+        const opts = this.opts<{ timeout?: string; gm?: boolean }>();
+        const commandArgCount = values.length - 1;
+        const positional = values.slice(0, commandArgCount).map(value => String(value));
+        const args = await argsFromCommand(this, positional);
+        const data = await withRuntime(this, runtime =>
+          runtime.direct(action, args, {
+            timeoutMs: parseTimeout(opts.timeout, 30000),
+            requireGM: opts.gm !== false,
+          })
+        );
+        writeJson({
+          ok: true,
+          data,
+          meta: {
+            action,
+            directCdp: true,
+            ...(metadata.write ? { write: true } : {}),
+          },
+        });
       });
     });
 }
 
 async function main(): Promise<void> {
   const program = new Command();
+  program.exitOverride();
   program
     .name("arcane-fvtt")
     .description("Direct Chrome DevTools Protocol CLI for Arcane Foundry VTT")
@@ -235,6 +316,7 @@ async function main(): Promise<void> {
       "Exact Foundry tab URL or origin (absolute http(s) URL)",
       process.env.ARCANE_FVTT_TARGET_URL
     )
+    .addOption(profileOption())
     .option(
       "--foreground",
       "Focus/activate Foundry before a command (execute-turn does this automatically)",
@@ -247,7 +329,7 @@ async function main(): Promise<void> {
     .description("List debuggable Chrome tabs and mark Foundry /game and login candidates")
     .action(async function (this: Command) {
       const options = cdpOptions(this);
-      const targets = await listTargets(options);
+      const targets = await listPageTargets(options);
       writeJson({
         ok: true,
         data: targets.map(target => ({
@@ -258,6 +340,9 @@ async function main(): Promise<void> {
           foundryCandidate: isFoundryGameTarget(target, options.targetUrl),
           foundryLoginCandidate: isFoundryLoginTarget(target, options.targetUrl),
           debuggable: !!target.webSocketDebuggerUrl,
+          profile: target.classified.profile,
+          page: target.classified.page,
+          trusted: target.classified.trusted,
         })),
       });
     });
@@ -269,52 +354,54 @@ async function main(): Promise<void> {
     .requiredOption("--expected-world <id>", "Exact expected Foundry world id")
     .option("--timeout <ms>", "Reload gate and acknowledgement timeout in milliseconds", "10000")
     .action(async function (this: Command) {
-      const opts = this.opts<{
-        expectedOrigin: string;
-        expectedWorld: string;
-        timeout?: string;
-      }>();
-      const endpoint = cdpOptions(this);
-      if (!endpoint.targetUrl) {
-        throw new CliError(
-          "ERR_PAGE_RELOAD_TARGET_URL_REQUIRED",
-          "Provide the exact Foundry origin or /game URL through --target-url",
-        );
-      }
-      const expectedOrigin = normalizeFoundryLoginOrigin(opts.expectedOrigin);
-      const expectedWorldId = String(opts.expectedWorld ?? "").trim();
-      if (!expectedWorldId) {
-        throw new CliError(
-          "ERR_PAGE_RELOAD_WORLD_REQUIRED",
-          "Provide a non-empty exact Foundry world id through --expected-world",
-        );
-      }
-      const timeoutMs = parseTimeout(opts.timeout, 10000);
-      const target = await findFoundryPageReloadTarget(
-        endpoint,
-        expectedOrigin,
-        timeoutMs,
-      );
-      const runtime = new FoundryRuntimeClient(target);
-      const data = await withRuntimeConnection(
-        runtime,
-        () => runtime.pageReload({
-          targetUrl: endpoint.targetUrl!,
+      await routeMtmOrFoundry(this, async () => {
+        const opts = this.opts<{
+          expectedOrigin: string;
+          expectedWorld: string;
+          timeout?: string;
+        }>();
+        const endpoint = cdpOptions(this);
+        if (!endpoint.targetUrl) {
+          throw new CliError(
+            "ERR_PAGE_RELOAD_TARGET_URL_REQUIRED",
+            "Provide the exact Foundry origin or /game URL through --target-url",
+          );
+        }
+        const expectedOrigin = normalizeFoundryLoginOrigin(opts.expectedOrigin);
+        const expectedWorldId = String(opts.expectedWorld ?? "").trim();
+        if (!expectedWorldId) {
+          throw new CliError(
+            "ERR_PAGE_RELOAD_WORLD_REQUIRED",
+            "Provide a non-empty exact Foundry world id through --expected-world",
+          );
+        }
+        const timeoutMs = parseTimeout(opts.timeout, 10000);
+        const target = await findFoundryPageReloadTarget(
+          endpoint,
           expectedOrigin,
-          expectedWorldId,
           timeoutMs,
-        }),
-        timeoutMs,
-      );
-      writeJson({
-        ok: true,
-        data,
-        meta: {
-          action: "pageReload",
-          directCdp: true,
-          write: true,
-          retry: false,
-        },
+        );
+        const runtime = new FoundryRuntimeClient(target);
+        const data = await withRuntimeConnection(
+          runtime,
+          () => runtime.pageReload({
+            targetUrl: endpoint.targetUrl!,
+            expectedOrigin,
+            expectedWorldId,
+            timeoutMs,
+          }),
+          timeoutMs,
+        );
+        writeJson({
+          ok: true,
+          data,
+          meta: {
+            action: "pageReload",
+            directCdp: true,
+            write: true,
+            retry: false,
+          },
+        });
       });
     });
 
@@ -334,54 +421,56 @@ async function main(): Promise<void> {
     .option("--no-gm", "Allow login as a non-Gamemaster user")
     .option("--refresh", "Reload the join page before resolving its user list")
     .action(async function (this: Command) {
-      const opts = this.opts<{
-        user: string;
-        origin?: string;
-        passwordFile?: string;
-        timeout?: string;
-        gm?: boolean;
-        refresh?: boolean;
-      }>();
-      const configuredOrigin = opts.origin ?? process.env.ARCANE_FVTT_ORIGIN;
-      if (!configuredOrigin) {
-        throw new CliError(
-          "ERR_LOGIN_ORIGIN_REQUIRED",
-          "Provide --origin or ARCANE_FVTT_ORIGIN for credential-safe target selection"
-        );
-      }
-      const expectedOrigin = normalizeFoundryLoginOrigin(configuredOrigin);
-      const timeoutMs = parseTimeout(opts.timeout, 60000);
-      const password = await readFoundryPassword(opts.passwordFile);
-      if (password) sensitiveOutputValues.add(password);
+      await routeMtmOrFoundry(this, async () => {
+        const opts = this.opts<{
+          user: string;
+          origin?: string;
+          passwordFile?: string;
+          timeout?: string;
+          gm?: boolean;
+          refresh?: boolean;
+        }>();
+        const configuredOrigin = opts.origin ?? process.env.ARCANE_FVTT_ORIGIN;
+        if (!configuredOrigin) {
+          throw new CliError(
+            "ERR_LOGIN_ORIGIN_REQUIRED",
+            "Provide --origin or ARCANE_FVTT_ORIGIN for credential-safe target selection"
+          );
+        }
+        const expectedOrigin = normalizeFoundryLoginOrigin(configuredOrigin);
+        const timeoutMs = parseTimeout(opts.timeout, 60000);
+        const password = await readFoundryPassword(opts.passwordFile);
+        if (password) sensitiveOutputValues.add(password);
 
-      const result = await withLoginRuntime(
-        this,
-        expectedOrigin,
-        timeoutMs,
-        async (runtime, target, remainingTimeoutMs) => {
-          const login = await runtime.login({
-            userName: opts.user,
-            password,
-            expectedOrigin,
-            timeoutMs: remainingTimeoutMs,
-            requireGM: opts.gm !== false,
-            refreshJoinPage: opts.refresh === true,
-          });
-          return { target, login };
-        },
-      );
-
-      writeJson({
-        ok: true,
-        data: {
-          target: {
-            id: result.target.id,
-            title: result.target.title,
-            url: result.login.href,
+        const result = await withLoginRuntime(
+          this,
+          expectedOrigin,
+          timeoutMs,
+          async (runtime, target, remainingTimeoutMs) => {
+            const login = await runtime.login({
+              userName: opts.user,
+              password,
+              expectedOrigin,
+              timeoutMs: remainingTimeoutMs,
+              requireGM: opts.gm !== false,
+              refreshJoinPage: opts.refresh === true,
+            });
+            return { target, login };
           },
-          ...result.login,
-        },
-        meta: { action: "login", directCdp: true },
+        );
+
+        writeJson({
+          ok: true,
+          data: {
+            target: {
+              id: result.target.id,
+              title: result.target.title,
+              url: result.login.href,
+            },
+            ...result.login,
+          },
+          meta: { action: "login", directCdp: true },
+        });
       });
     });
 
@@ -390,37 +479,39 @@ async function main(): Promise<void> {
     .description("Check CDP, Foundry tab, GM user, system, and direct runtime prerequisites")
     .option("--timeout <ms>", "Runtime diagnostic timeout in milliseconds", "10000")
     .action(async function (this: Command) {
-      const opts = this.opts<{ timeout?: string }>();
-      const result = await withRuntime(this, async (runtime, target) => {
-        const diagnostics = await runtime.direct("doctor", {}, { timeoutMs: parseTimeout(opts.timeout, 10000) });
-        return { target, diagnostics };
-      });
-      const diagnostics = result.diagnostics as any;
-      const healthy =
-        diagnostics?.ready === true &&
-        diagnostics?.user?.isGM === true &&
-        diagnostics?.modules?.dnd5e === true &&
-        diagnostics?.modules?.midiQol === true;
-      writeJson({
-        ok: healthy,
-        data: {
-          target: {
-            id: result.target.id,
-            title: result.target.title,
-            url: result.target.url,
+      await routeMtmOrFoundry(this, async () => {
+        const opts = this.opts<{ timeout?: string }>();
+        const result = await withRuntime(this, async (runtime, target) => {
+          const diagnostics = await runtime.direct("doctor", {}, { timeoutMs: parseTimeout(opts.timeout, 10000) });
+          return { target, diagnostics };
+        });
+        const diagnostics = result.diagnostics as any;
+        const healthy =
+          diagnostics?.ready === true &&
+          diagnostics?.user?.isGM === true &&
+          diagnostics?.modules?.dnd5e === true &&
+          diagnostics?.modules?.midiQol === true;
+        writeJson({
+          ok: healthy,
+          data: {
+            target: {
+              id: result.target.id,
+              title: result.target.title,
+              url: result.target.url,
+            },
+            diagnostics,
           },
-          diagnostics,
-        },
-        ...(!healthy
-          ? {
-              error: {
-                code: "ERR_FOUNDRY_NOT_READY",
-                message: "Foundry tab is reachable but not ready for direct combat runtime",
-              },
-            }
-          : {}),
+          ...(!healthy
+            ? {
+                error: {
+                  code: "ERR_FOUNDRY_NOT_READY",
+                  message: "Foundry tab is reachable but not ready for direct combat runtime",
+                },
+              }
+            : {}),
+        });
+        if (!healthy) process.exitCode = 1;
       });
-      if (!healthy) process.exitCode = 1;
     });
 
   program
@@ -430,43 +521,45 @@ async function main(): Promise<void> {
     .option("--interval <ms>", "Polling interval in milliseconds", "1000")
     .option("--no-gm", "Do not require the current Foundry user to be GM")
     .action(async function (this: Command) {
-      const opts = this.opts<{ timeout?: string; interval?: string; gm?: boolean }>();
-      const requireGM = opts.gm !== false;
-      const deadline = Date.now() + parseTimeout(opts.timeout, 30) * 1000;
-      const intervalMs = parseTimeout(opts.interval, 1000);
-      let lastError: unknown;
+      await routeMtmOrFoundry(this, async () => {
+        const opts = this.opts<{ timeout?: string; interval?: string; gm?: boolean }>();
+        const requireGM = opts.gm !== false;
+        const deadline = Date.now() + parseTimeout(opts.timeout, 30) * 1000;
+        const intervalMs = parseTimeout(opts.interval, 1000);
+        let lastError: unknown;
 
-      while (Date.now() < deadline) {
-        try {
-          const diagnostics = await withRuntime(this, runtime =>
-            runtime.direct("doctor", {}, { timeoutMs: intervalMs, requireGM })
-          );
-          const record = diagnostics as any;
-          if (
-            record?.ready === true &&
-            (!requireGM || record?.user?.isGM === true) &&
-            record?.modules?.dnd5e === true &&
-            record?.modules?.midiQol === true
-          ) {
-            writeJson({ ok: true, data: diagnostics });
-            return;
+        while (Date.now() < deadline) {
+          try {
+            const diagnostics = await withRuntime(this, runtime =>
+              runtime.direct("doctor", {}, { timeoutMs: intervalMs, requireGM })
+            );
+            const record = diagnostics as any;
+            if (
+              record?.ready === true &&
+              (!requireGM || record?.user?.isGM === true) &&
+              record?.modules?.dnd5e === true &&
+              record?.modules?.midiQol === true
+            ) {
+              writeJson({ ok: true, data: diagnostics });
+              return;
+            }
+            lastError = diagnostics;
+          } catch (error) {
+            lastError = errorToJson(error);
           }
-          lastError = diagnostics;
-        } catch (error) {
-          lastError = errorToJson(error);
+          await new Promise(resolve => setTimeout(resolve, intervalMs));
         }
-        await new Promise(resolve => setTimeout(resolve, intervalMs));
-      }
 
-      writeJson({
-        ok: false,
-        error: {
-          code: "ERR_WAIT_READY_TIMEOUT",
-          message: `Timed out waiting for Foundry${requireGM ? " GM" : ""} direct runtime readiness`,
-          details: lastError,
-        },
+        writeJson({
+          ok: false,
+          error: {
+            code: "ERR_WAIT_READY_TIMEOUT",
+            message: `Timed out waiting for Foundry${requireGM ? " GM" : ""} direct runtime readiness`,
+            details: lastError,
+          },
+        });
+        process.exitCode = 1;
       });
-      process.exitCode = 1;
     });
 
   program
@@ -595,24 +688,26 @@ async function main(): Promise<void> {
     .option("--expr", "Treat --script as an expression and return it")
     .option("--timeout <ms>", "Runtime eval timeout in milliseconds", "30000")
     .action(async function (this: Command) {
-      if (process.env.ARCANE_FVTT_DEBUG_EVAL !== "1") {
-        throw new CliError(
-          "ERR_DEBUG_EVAL_DISABLED",
-          "debug-eval is disabled; set ARCANE_FVTT_DEBUG_EVAL=1 for local human debugging"
-        );
-      }
+      await routeMtmOrFoundry(this, async () => {
+        if (process.env.ARCANE_FVTT_DEBUG_EVAL !== "1") {
+          throw new CliError(
+            "ERR_DEBUG_EVAL_DISABLED",
+            "debug-eval is disabled; set ARCANE_FVTT_DEBUG_EVAL=1 for local human debugging"
+          );
+        }
 
-      const opts = this.opts<{ script: string; arg?: string; expr?: boolean; timeout?: string }>();
-      const rawScript = await readTextInput(opts.script);
-      const script = opts.expr ? `return (${rawScript});` : rawScript;
-      const arg = await parseJsonInput(opts.arg);
-      const data = await withRuntime(this, runtime =>
-        runtime.debugEval(script, arg, { timeoutMs: parseTimeout(opts.timeout, 30000) })
-      );
-      writeJson({
-        ok: true,
-        data,
-        meta: { action: "debugEval", directCdp: true, unsafe: true },
+        const opts = this.opts<{ script: string; arg?: string; expr?: boolean; timeout?: string }>();
+        const rawScript = await readTextInput(opts.script);
+        const script = opts.expr ? `return (${rawScript});` : rawScript;
+        const arg = await parseJsonInput(opts.arg);
+        const data = await withRuntime(this, runtime =>
+          runtime.debugEval(script, arg, { timeoutMs: parseTimeout(opts.timeout, 30000) })
+        );
+        writeJson({
+          ok: true,
+          data,
+          meta: { action: "debugEval", directCdp: true, unsafe: true },
+        });
       });
     });
 
@@ -766,12 +861,14 @@ async function main(): Promise<void> {
     .requiredOption("--json <json>", "JSON object args or @file path")
     .option("--timeout <ms>", "Runtime call timeout in milliseconds", "60000")
     .action(async function (this: Command) {
-      const opts = this.opts<{ timeout?: string }>();
-      const args = await readJsonOption(this);
-      const data = await withRuntime(this, runtime =>
-        runtime.direct("actorCreate", args, { timeoutMs: parseTimeout(opts.timeout, 60000) })
-      );
-      writeJson({ ok: true, data, meta: { action: "actorCreate", directCdp: true, write: true } });
+      await routeMtmOrFoundry(this, async () => {
+        const opts = this.opts<{ timeout?: string }>();
+        const args = await readJsonOption(this);
+        const data = await withRuntime(this, runtime =>
+          runtime.direct("actorCreate", args, { timeoutMs: parseTimeout(opts.timeout, 60000) })
+        );
+        writeJson({ ok: true, data, meta: { action: "actorCreate", directCdp: true, write: true } });
+      });
     });
 
   program
@@ -808,12 +905,14 @@ async function main(): Promise<void> {
     .requiredOption("--json <json>", "JSON object args or @file path")
     .option("--timeout <ms>", "Runtime call timeout in milliseconds", "30000")
     .action(async function (this: Command) {
-      const opts = this.opts<{ timeout?: string }>();
-      const args = await readJsonOption(this);
-      const data = await withRuntime(this, runtime =>
-        runtime.direct("actorEdit", args, { timeoutMs: parseTimeout(opts.timeout, 30000) })
-      );
-      writeJson({ ok: true, data, meta: { action: "actorEdit", directCdp: true, write: true } });
+      await routeMtmOrFoundry(this, async () => {
+        const opts = this.opts<{ timeout?: string }>();
+        const args = await readJsonOption(this);
+        const data = await withRuntime(this, runtime =>
+          runtime.direct("actorEdit", args, { timeoutMs: parseTimeout(opts.timeout, 30000) })
+        );
+        writeJson({ ok: true, data, meta: { action: "actorEdit", directCdp: true, write: true } });
+      });
     });
 
   program
@@ -822,12 +921,14 @@ async function main(): Promise<void> {
     .requiredOption("--json <json>", "JSON object args or @file path")
     .option("--timeout <ms>", "Runtime call timeout in milliseconds", "60000")
     .action(async function (this: Command) {
-      const opts = this.opts<{ timeout?: string }>();
-      const args = await readJsonOption(this);
-      const data = await withRuntime(this, runtime =>
-        runtime.direct("actorGrantItems", args, { timeoutMs: parseTimeout(opts.timeout, 60000) })
-      );
-      writeJson({ ok: true, data, meta: { action: "actorGrantItems", directCdp: true, write: true } });
+      await routeMtmOrFoundry(this, async () => {
+        const opts = this.opts<{ timeout?: string }>();
+        const args = await readJsonOption(this);
+        const data = await withRuntime(this, runtime =>
+          runtime.direct("actorGrantItems", args, { timeoutMs: parseTimeout(opts.timeout, 60000) })
+        );
+        writeJson({ ok: true, data, meta: { action: "actorGrantItems", directCdp: true, write: true } });
+      });
     });
 
   program
@@ -992,12 +1093,14 @@ async function main(): Promise<void> {
     .requiredOption("--json <json>", "JSON object args or @file path")
     .option("--timeout <ms>", "Runtime call timeout in milliseconds", "30000")
     .action(async function (this: Command) {
-      const opts = this.opts<{ timeout?: string }>();
-      const args = await readJsonOption(this);
-      const data = await withRuntime(this, runtime =>
-        runtime.direct("advancementPlan", args, { timeoutMs: parseTimeout(opts.timeout, 30000) })
-      );
-      writeJson({ ok: true, data, meta: { action: "advancementPlan", directCdp: true } });
+      await routeMtmOrFoundry(this, async () => {
+        const opts = this.opts<{ timeout?: string }>();
+        const args = await readJsonOption(this);
+        const data = await withRuntime(this, runtime =>
+          runtime.direct("advancementPlan", args, { timeoutMs: parseTimeout(opts.timeout, 30000) })
+        );
+        writeJson({ ok: true, data, meta: { action: "advancementPlan", directCdp: true } });
+      });
     });
 
   program
@@ -1006,12 +1109,14 @@ async function main(): Promise<void> {
     .requiredOption("--json <json>", "JSON object args or @file path")
     .option("--timeout <ms>", "Runtime call timeout in milliseconds", "30000")
     .action(async function (this: Command) {
-      const opts = this.opts<{ timeout?: string }>();
-      const args = await readJsonOption(this);
-      const data = await withRuntime(this, runtime =>
-        runtime.direct("compendiumBrowse", args, { timeoutMs: parseTimeout(opts.timeout, 30000) })
-      );
-      writeJson({ ok: true, data, meta: { action: "compendiumBrowse", directCdp: true } });
+      await routeMtmOrFoundry(this, async () => {
+        const opts = this.opts<{ timeout?: string }>();
+        const args = await readJsonOption(this);
+        const data = await withRuntime(this, runtime =>
+          runtime.direct("compendiumBrowse", args, { timeoutMs: parseTimeout(opts.timeout, 30000) })
+        );
+        writeJson({ ok: true, data, meta: { action: "compendiumBrowse", directCdp: true } });
+      });
     });
 
   program
@@ -1020,12 +1125,14 @@ async function main(): Promise<void> {
     .requiredOption("--json <json>", "JSON object args or @file path")
     .option("--timeout <ms>", "Runtime call timeout in milliseconds", "30000")
     .action(async function (this: Command) {
-      const opts = this.opts<{ timeout?: string }>();
-      const args = await readJsonOption(this);
-      const data = await withRuntime(this, runtime =>
-        runtime.direct("actorRead", args, { timeoutMs: parseTimeout(opts.timeout, 30000) })
-      );
-      writeJson({ ok: true, data, meta: { action: "actorRead", directCdp: true } });
+      await routeMtmOrFoundry(this, async () => {
+        const opts = this.opts<{ timeout?: string }>();
+        const args = await readJsonOption(this);
+        const data = await withRuntime(this, runtime =>
+          runtime.direct("actorRead", args, { timeoutMs: parseTimeout(opts.timeout, 30000) })
+        );
+        writeJson({ ok: true, data, meta: { action: "actorRead", directCdp: true } });
+      });
     });
 
   program
@@ -1034,12 +1141,14 @@ async function main(): Promise<void> {
     .requiredOption("--json <json>", "JSON object args or @file path")
     .option("--timeout <ms>", "Runtime call timeout in milliseconds", "60000")
     .action(async function (this: Command) {
-      const opts = this.opts<{ timeout?: string }>();
-      const args = await readJsonOption(this);
-      const data = await withRuntime(this, runtime =>
-        runtime.direct("actorAdvance", args, { timeoutMs: parseTimeout(opts.timeout, 60000) })
-      );
-      writeJson({ ok: true, data, meta: { action: "actorAdvance", directCdp: true, write: true } });
+      await routeMtmOrFoundry(this, async () => {
+        const opts = this.opts<{ timeout?: string }>();
+        const args = await readJsonOption(this);
+        const data = await withRuntime(this, runtime =>
+          runtime.direct("actorAdvance", args, { timeoutMs: parseTimeout(opts.timeout, 60000) })
+        );
+        writeJson({ ok: true, data, meta: { action: "actorAdvance", directCdp: true, write: true } });
+      });
     });
 
   program
@@ -1164,23 +1273,25 @@ async function main(): Promise<void> {
     .option("--timeout <ms>", "Runtime call timeout in milliseconds", "30000")
     .option("--no-gm", "Do not require the current Foundry user to be GM")
     .action(async function (this: Command) {
-      const opts = this.opts<{ stdout?: boolean; timeout?: string; gm?: boolean }>();
-      const data: any = await withRuntime(this, runtime =>
-        runtime.direct("battleContext", {}, {
-          timeoutMs: parseTimeout(opts.timeout, 30000),
-          requireGM: opts.gm !== false,
-        })
-      );
-      if (opts.stdout) {
-        writeJson(data);
-        return;
-      }
-      const battleId = typeof data?.battleId === "string" && data.battleId ? data.battleId : "unknown";
-      const dir = join(process.cwd(), ".tmp");
-      await mkdir(dir, { recursive: true });
-      const filePath = join(dir, `battle-context-${battleId}.json`);
-      await writeFile(filePath, JSON.stringify(data, null, 2));
-      writeJson(battleContextIndex(data, filePath));
+      await routeMtmOrFoundry(this, async () => {
+        const opts = this.opts<{ stdout?: boolean; timeout?: string; gm?: boolean }>();
+        const data: any = await withRuntime(this, runtime =>
+          runtime.direct("battleContext", {}, {
+            timeoutMs: parseTimeout(opts.timeout, 30000),
+            requireGM: opts.gm !== false,
+          })
+        );
+        if (opts.stdout) {
+          writeJson(data);
+          return;
+        }
+        const battleId = typeof data?.battleId === "string" && data.battleId ? data.battleId : "unknown";
+        const dir = join(process.cwd(), ".tmp");
+        await mkdir(dir, { recursive: true });
+        const filePath = join(dir, `battle-context-${battleId}.json`);
+        await writeFile(filePath, JSON.stringify(data, null, 2));
+        writeJson(battleContextIndex(data, filePath));
+      });
     });
 
   program
@@ -1189,14 +1300,16 @@ async function main(): Promise<void> {
     .option("--timeout <ms>", "Runtime call timeout in milliseconds", "30000")
     .option("--no-gm", "Do not require the current Foundry user to be GM")
     .action(async function (this: Command) {
-      const opts = this.opts<{ timeout?: string; gm?: boolean }>();
-      const data = await withRuntime(this, runtime =>
-        runtime.direct("turnContext", {}, {
-          timeoutMs: parseTimeout(opts.timeout, 30000),
-          requireGM: opts.gm !== false,
-        })
-      );
-      writeJson(data);
+      await routeMtmOrFoundry(this, async () => {
+        const opts = this.opts<{ timeout?: string; gm?: boolean }>();
+        const data = await withRuntime(this, runtime =>
+          runtime.direct("turnContext", {}, {
+            timeoutMs: parseTimeout(opts.timeout, 30000),
+            requireGM: opts.gm !== false,
+          })
+        );
+        writeJson(data);
+      });
     });
 
   program
@@ -1207,20 +1320,22 @@ async function main(): Promise<void> {
     .option("--timeout <ms>", "Runtime call timeout in milliseconds", "120000")
     .option("--no-gm", "Do not require the current Foundry user to be GM")
     .action(async function (this: Command) {
-      const opts = this.opts<{ advance?: boolean; timeout?: string; gm?: boolean }>();
-      const args = await readJsonOption(this);
-      if (opts.advance) args.advance = true;
-      // execute-turn may enter a human measured-template preview. Always
-      // foreground Foundry in this same CDP session before submitting it.
-      const data = await withRuntime(
-        this,
-        runtime => runtime.direct("executeTurn", args, {
-          timeoutMs: parseTimeout(opts.timeout, 120000),
-          requireGM: opts.gm !== false,
-        }),
-        true,
-      );
-      writeJson(data);
+      await routeMtmOrFoundry(this, async () => {
+        const opts = this.opts<{ advance?: boolean; timeout?: string; gm?: boolean }>();
+        const args = await readJsonOption(this);
+        if (opts.advance) args.advance = true;
+        // execute-turn may enter a human measured-template preview. Always
+        // foreground Foundry in this same CDP session before submitting it.
+        const data = await withRuntime(
+          this,
+          runtime => runtime.direct("executeTurn", args, {
+            timeoutMs: parseTimeout(opts.timeout, 120000),
+            requireGM: opts.gm !== false,
+          }),
+          true,
+        );
+        writeJson(data);
+      });
     });
 
   program
@@ -1320,10 +1435,31 @@ async function main(): Promise<void> {
     { write: true },
   );
 
+  const mtCommandContext = {
+    profileFlag: parseProfileFlag(process.env.ARCANE_FVTT_PROFILE),
+  };
+  registerMtCommands(program, mtCommandContext);
+  program.hook("preAction", (_thisCommand, actionCommand) => {
+    const opts = actionCommand.optsWithGlobals<GlobalOptions>();
+    mtCommandContext.profileFlag = parseProfileFlag(
+      opts.profile ?? process.env.ARCANE_FVTT_PROFILE
+    );
+  });
+
+  for (const command of program.commands) {
+    command.addOption(profileOption());
+  }
+
   await program.parseAsync(process.argv);
 }
 
 main().catch(error => {
-  writeSafeJson({ ok: false, error: errorToJson(error) });
+  if (error instanceof CommanderError) {
+    process.exitCode = error.exitCode === 0 ? 0 : 2;
+    return;
+  }
+  const json = redactJsonPaths(errorToJson(error)) as ReturnType<typeof errorToJson>;
+  json.message = redactLocalPaths(json.message);
+  writeSafeJson({ ok: false, error: json });
   process.exitCode = 1;
 });

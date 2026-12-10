@@ -25,6 +25,7 @@ not a substitute for the complete license texts shipped by each dependency.
 | Package | License | Project |
 | --- | --- | --- |
 | `@types/node` | MIT | <https://github.com/DefinitelyTyped/DefinitelyTyped> |
+| `@types/ws` | MIT | <https://github.com/DefinitelyTyped/DefinitelyTyped> |
 | `@types/yauzl` | MIT | <https://github.com/DefinitelyTyped/DefinitelyTyped> |
 | `ali-oss` | MIT | <https://github.com/ali-sdk/ali-oss> |
 | `electron` | MIT | <https://github.com/electron/electron> |
@@ -33,6 +34,7 @@ not a substitute for the complete license texts shipped by each dependency.
 | `esbuild` | MIT | <https://github.com/evanw/esbuild> |
 | `typescript` | Apache-2.0 | <https://www.typescriptlang.org/> |
 | `vitest` | MIT | <https://vitest.dev/> |
+| `ws` | MIT | <https://github.com/websockets/ws> |
 
 Exact versions are authoritative in `package-lock.json`. Package manifests may
 change during the SDK-first migration, so this baseline must be updated with

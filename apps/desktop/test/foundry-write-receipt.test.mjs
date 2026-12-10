@@ -15,6 +15,39 @@ test("Desktop maps legacy native completion without inventing damage or changing
   assert.equal(uncertain.retry,false);
 });
 
+test("completed receipts are current-runtime only until a new document proves persistence", () => {
+  const verification = { level: 1, hp: { value: 10, max: 10 } };
+  const original = { status: "completed", steps: [{ step: "advance", state: "completed" }], verification };
+  const result = normalizeFoundryWriteReceipt(original, { action: "actorAdvance", args: {} });
+  assert.deepEqual(result.durability, { status: "not-verified", verificationScope: "current-runtime" });
+  assert.deepEqual(result.verification, verification);
+  assert.equal(result.steps[0].step, "advance");
+  assert.equal(result.steps[0].state, "completed");
+  assert.equal(Object.hasOwn(original, "durability"), false);
+});
+
+test("partial and indeterminate receipts keep the compatibility field; rejected keeps its existing shape", () => {
+  for (const status of ["partial", "indeterminate"]) {
+    const result = normalizeFoundryWriteReceipt({ status }, { action: "actorGrantItems", args: {} });
+    assert.deepEqual(result.durability, { status: "not-verified", verificationScope: "current-runtime" });
+    assert.equal(result.retry, false);
+  }
+  const rejected = normalizeFoundryWriteReceipt({ status: "rejected", code: "SOURCE_MISMATCH" },
+    { action: "actorGrantItems", args: {} });
+  assert.equal(Object.hasOwn(rejected, "durability"), false);
+  assert.equal(rejected.message, "SOURCE_MISMATCH");
+});
+
+test("an explicit durability verdict is never overwritten", () => {
+  for (const durability of [
+    { status: "persisted", verificationScope: "new-session" },
+    { status: "not-verified", verificationScope: "current-runtime", checkedAt: "2026-12-08" },
+  ]) {
+    const result = normalizeFoundryWriteReceipt({ status: "completed", durability }, { action: "actorEdit", args: {} });
+    assert.deepEqual(result.durability, durability);
+  }
+});
+
 test("step spelling and summaries follow the Desktop contract; uploaded files are not UUID targets", () => {
   const result = normalizeFoundryWriteReceipt({ status: "partial", steps: [
     { step: "upload-image", state: "completed", targets: ["arcanedesk/assets/hash.png"] },

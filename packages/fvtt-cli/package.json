@@ -1,5 +1,5 @@
 {
-  "name": "@arcanedesk/fvtt-cli",
+  "name": "@arcanedesk-cli/cli",
   "version": "0.1.0",
   "description": "Typed direct-CDP CLI for Foundry Virtual Tabletop integrations",
   "license": "Apache-2.0",
@@ -12,24 +12,32 @@
   },
   "files": [
     "dist",
+    "skills",
+    "skill-hub",
     "README.md",
     "LICENSE",
     "NOTICE"
   ],
   "scripts": {
-    "build": "node -e \"require('node:fs').rmSync('dist',{recursive:true,force:true})\" && tsc -p tsconfig.build.json",
+    "build": "node -e \"require('node:fs').rmSync('dist',{recursive:true,force:true})\" && tsc -p tsconfig.build.json && node scripts/build-cli-skills-baseline.mjs && node scripts/build-cli-bundle.mjs",
+    "bundle": "node scripts/build-cli-bundle.mjs",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "test": "vitest run src/foundry-runtime.test.ts",
+    "test": "npm run build && vitest run",
+    "skills:baseline": "node scripts/build-cli-skills-baseline.mjs",
+    "skills:publish": "node scripts/publish-cli-skills.mjs",
     "prepack": "npm run typecheck && npm test && npm run build"
   },
   "dependencies": {
-    "@arcanedesk/foundry-sdk": "0.1.0",
     "commander": "14.0.2"
   },
   "devDependencies": {
+    "@arcanedesk/foundry-sdk": "0.1.0",
     "@types/node": "24.13.3",
+    "@types/ws": "^8.18.2",
+    "esbuild": "0.28.1",
     "typescript": "7.0.2",
-    "vitest": "4.1.11"
+    "vitest": "4.1.11",
+    "ws": "^8.23.1"
   },
   "engines": {
     "node": ">=24 <25"
