@@ -10,6 +10,8 @@ import {
   type SkillBundleManifest,
 } from "./bundle.js";
 import { fetchBytes } from "./fetch.js";
+import { readInstalledSkills } from "./installed.js";
+import { resolveSkillsDirectory } from "./paths.js";
 import { resolveSkillsBaseUrl } from "./region.js";
 
 export interface SetupOptions {
@@ -30,15 +32,23 @@ export interface SetupData {
     mtcompat: number;
   };
   skills: {
+    directory: string;
+    installedRevision: number;
+    installedValid: boolean;
+    installedReason?: string;
     source: string;
     latestRevision: number | null;
     bundledRevision: number;
     minCliVersion: string;
+    updateAvailable: boolean;
     pullAllowed: boolean;
     reason?: string;
   };
   next: {
     pull: string;
+    update: string;
+    updateCli: string;
+    updateSkills: string;
     doctor: string;
   };
 }
@@ -117,10 +127,56 @@ async function inspectRemoteSkills(
   };
 }
 
+interface SkillsUpdateDecision {
+  updateAvailable: boolean;
+  reason?: string;
+}
+
+function decideSkillsUpdate(
+  installed: Awaited<ReturnType<typeof readInstalledSkills>>,
+  remote: RemoteSkillsStatus
+): SkillsUpdateDecision {
+  const reasons: string[] = [];
+  if (!installed.installedValid) {
+    reasons.push(
+      `Installed skills are not usable: ${installed.installedReason ?? "manifest is invalid"}`
+    );
+  }
+  if (remote.latestRevision === null) {
+    reasons.push(remote.reason ?? "Skills update check failed");
+    return { updateAvailable: false, reason: reasons.join("; ") };
+  }
+  if (!remote.pullAllowed) {
+    reasons.push(remote.reason ?? "Remote skills bundle is not pullable");
+    return { updateAvailable: false, reason: reasons.join("; ") };
+  }
+
+  const reason = reasons.length > 0 ? reasons.join("; ") : undefined;
+  const latestRevision = remote.latestRevision;
+  if (latestRevision > installed.installedRevision) {
+    return reason === undefined
+      ? { updateAvailable: true }
+      : { updateAvailable: true, reason };
+  }
+  if (latestRevision === installed.installedRevision) {
+    return {
+      updateAvailable: false,
+      reason: reason ?? `Skills are up to date at revision ${installed.installedRevision}`,
+    };
+  }
+  return {
+    updateAvailable: false,
+    reason:
+      `Refusing to downgrade skills from revision ${installed.installedRevision} ` +
+      `to ${latestRevision}`,
+  };
+}
+
 export async function buildSetupData(options: SetupOptions): Promise<SetupData> {
   const cliVersion = options.cliVersion ?? readCliVersion();
   const env = options.env ?? process.env;
   const { baseUrl } = resolveSkillsBaseUrl({ env });
+  const directory = resolveSkillsDirectory(env);
 
   let bundled: SkillBundleManifest | null = null;
   try {
@@ -131,10 +187,12 @@ export async function buildSetupData(options: SetupOptions): Promise<SetupData> 
   const bundledRevision = bundled?.revision ?? 0;
   const bundledMinCliVersion = bundled?.minCliVersion ?? cliVersion;
 
-  const [cdp, remote] = await Promise.all([
+  const [cdp, remote, installed] = await Promise.all([
     inspectCdp(options.endpoint),
     inspectRemoteSkills(baseUrl, cliVersion, bundled),
+    readInstalledSkills(directory),
   ]);
+  const decision = decideSkillsUpdate(installed, remote);
 
   return {
     cli: {
@@ -143,15 +201,25 @@ export async function buildSetupData(options: SetupOptions): Promise<SetupData> 
     },
     cdp,
     skills: {
+      directory,
+      installedRevision: installed.installedRevision,
+      installedValid: installed.installedValid,
+      ...(installed.installedReason !== undefined
+        ? { installedReason: installed.installedReason }
+        : {}),
       source: baseUrl,
       latestRevision: remote.latestRevision,
       bundledRevision,
       minCliVersion: remote.latestRevision === null ? bundledMinCliVersion : remote.minCliVersion,
+      updateAvailable: decision.updateAvailable,
       pullAllowed: remote.pullAllowed,
-      ...(remote.reason !== undefined ? { reason: remote.reason } : {}),
+      ...(decision.reason !== undefined ? { reason: decision.reason } : {}),
     },
     next: {
       pull: "arcane-fvtt skill pull --out .arcane-cli-skills",
+      update: "arcane-fvtt update --json",
+      updateCli: "arcane-fvtt update cli --json",
+      updateSkills: "arcane-fvtt update skills --json",
       doctor: "arcane-fvtt doctor --target-url <mtcompat-url>",
     },
   };

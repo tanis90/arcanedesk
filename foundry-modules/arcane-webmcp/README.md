@@ -22,7 +22,7 @@ Codex built-in browser
 ```
 
 The module consumes the same transport-neutral SDK runtime as Arcane Desktop
-and `@arcanedesk/fvtt-cli`; it does not maintain a second Foundry protocol
+and `@arcanedesk-cli/cli`; it does not maintain a second Foundry protocol
 implementation.
 
 ## Current tools

@@ -1,0 +1,203 @@
+name: Release arcane-fvtt skills
+
+# Publishes the CLI skills bundle through packages/fvtt-cli/scripts/publish-cli-skills.mjs:
+# immutable <root>/<revision>/ objects are uploaded and verified before the
+# mutable latest.json pointer is touched. publish_latest=false keeps latest
+# unchanged (--skip-latest); a later run of this workflow can move it.
+# Revision and minCliVersion are validated against skills/bundle.json and
+# package.json before anything is uploaded.
+
+on:
+  workflow_dispatch:
+    inputs:
+      region:
+        description: "Target region: cn → OSS arcane-package; intl → R2 arcane-desk-intl"
+        required: true
+        default: cn
+        type: choice
+        options:
+          - cn
+          - intl
+      revision:
+        description: "Skills revision to publish (must equal packages/fvtt-cli/skills/bundle.json)"
+        required: true
+        type: string
+      dry_run:
+        description: "Validate and print the publish plan only"
+        required: true
+        default: true
+        type: boolean
+      publish_latest:
+        description: "Move cli-skills/latest.json after the immutable objects verify"
+        required: true
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cli-skills-release-${{ inputs.region }}
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    name: Validate revision and print the publish plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    env:
+      REGION: ${{ inputs.region }}
+      REVISION: ${{ inputs.revision }}
+      PUBLISH_LATEST: ${{ inputs.publish_latest }}
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v7
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24.12.0
+          cache: npm
+          cache-dependency-path: package-lock.json
+
+      - name: Install locked workspace dependencies
+        run: npm ci --workspaces --include-workspace-root
+
+      - name: Validate revision against the skills bundle
+        run: |
+          set -euo pipefail
+          node -e '
+            const fs = require("node:fs");
+            const raw = process.env.REVISION;
+            const revision = Number(raw);
+            if (!/^[1-9][0-9]*$/.test(raw) || !Number.isSafeInteger(revision)) {
+              throw new Error(`revision must be a positive integer; got ${raw}`);
+            }
+            const bundle = JSON.parse(fs.readFileSync("packages/fvtt-cli/skills/bundle.json", "utf8"));
+            const pkg = JSON.parse(fs.readFileSync("packages/fvtt-cli/package.json", "utf8"));
+            if (bundle.revision !== revision) {
+              throw new Error(`skills/bundle.json is r${bundle.revision}, not r${revision}`);
+            }
+            if (bundle.minCliVersion !== pkg.version) {
+              throw new Error(`skills/bundle.json minCliVersion ${bundle.minCliVersion} does not match package.json ${pkg.version}`);
+            }
+            console.log(`revision r${revision} matches skills/bundle.json (min CLI ${bundle.minCliVersion})`);
+          '
+          if [[ "$REGION" != "cn" && "$REGION" != "intl" ]]; then
+            echo "region must be cn or intl; got $REGION" >&2
+            exit 1
+          fi
+
+      - name: Build Foundry SDK and CLI
+        run: |
+          set -euo pipefail
+          npm run build:sdk
+          npm run build --workspace @arcanedesk-cli/cli
+
+      - name: Show the publish plan (dry-run)
+        run: |
+          set -euo pipefail
+          args=(--region "$REGION" --dry-run)
+          if [[ "$PUBLISH_LATEST" != "true" ]]; then args+=(--skip-latest); fi
+          node packages/fvtt-cli/scripts/publish-cli-skills.mjs "${args[@]}"
+
+  publish:
+    name: Publish skills (${{ inputs.region }})
+    needs: plan
+    if: ${{ inputs.dry_run == false }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: oss-production
+    permissions:
+      contents: read
+    env:
+      REGION: ${{ inputs.region }}
+      REVISION: ${{ inputs.revision }}
+      PUBLISH_LATEST: ${{ inputs.publish_latest }}
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v7
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24.12.0
+          cache: npm
+          cache-dependency-path: package-lock.json
+
+      - name: Install locked workspace dependencies
+        run: npm ci --workspaces --include-workspace-root
+
+      - name: Build Foundry SDK and CLI
+        run: |
+          set -euo pipefail
+          npm run build:sdk
+          npm run build --workspace @arcanedesk-cli/cli
+
+      - name: Publish immutable objects and verify (cn)
+        if: inputs.region == 'cn'
+        env:
+          OSS_RELEASE_KEY_ID: ${{ secrets.OSS_RELEASE_KEY_ID }}
+          OSS_RELEASE_KEY_SECRET: ${{ secrets.OSS_RELEASE_KEY_SECRET }}
+        run: |
+          set -euo pipefail
+          args=(--region "$REGION")
+          if [[ "$PUBLISH_LATEST" != "true" ]]; then args+=(--skip-latest); fi
+          node packages/fvtt-cli/scripts/publish-cli-skills.mjs "${args[@]}"
+
+      - name: Publish immutable objects and verify (intl)
+        if: inputs.region == 'intl'
+        env:
+          CF_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+        run: |
+          set -euo pipefail
+          args=(--region "$REGION")
+          if [[ "$PUBLISH_LATEST" != "true" ]]; then args+=(--skip-latest); fi
+          node packages/fvtt-cli/scripts/publish-cli-skills.mjs "${args[@]}"
+
+      - name: Accept the immutable bundle with skill pull
+        env:
+          ARCANE_REGION: ${{ inputs.region }}
+        run: |
+          set -euo pipefail
+          node packages/fvtt-cli/dist/cli.js skill pull \
+            --out "$RUNNER_TEMP/skills-pinned" \
+            --revision "$REVISION" > "$RUNNER_TEMP/pull-pinned.json"
+          node -e '
+            const fs = require("node:fs");
+            const envelope = JSON.parse(fs.readFileSync(process.env.RUNNER_TEMP + "/pull-pinned.json", "utf8"));
+            if (!envelope.ok) throw new Error(JSON.stringify(envelope.error));
+            const expected = Number(process.env.REVISION);
+            if (envelope.data.revision !== expected) {
+              throw new Error(`skill pull got r${envelope.data.revision}, expected r${expected}`);
+            }
+            console.log(`skill pull verified r${envelope.data.revision}`);
+          '
+
+      - name: Accept the latest pointer
+        if: inputs.publish_latest == true
+        env:
+          ARCANE_REGION: ${{ inputs.region }}
+        run: |
+          set -euo pipefail
+          node packages/fvtt-cli/dist/cli.js skill pull \
+            --out "$RUNNER_TEMP/skills-latest" > "$RUNNER_TEMP/pull-latest.json"
+          node -e '
+            const fs = require("node:fs");
+            const envelope = JSON.parse(fs.readFileSync(process.env.RUNNER_TEMP + "/pull-latest.json", "utf8"));
+            if (!envelope.ok) throw new Error(JSON.stringify(envelope.error));
+            const expected = Number(process.env.REVISION);
+            if (envelope.data.revision !== expected) {
+              throw new Error(`latest points at r${envelope.data.revision}, expected r${expected}`);
+            }
+            console.log(`latest pointer verified at r${envelope.data.revision}`);
+          '
+
+      - name: Report when latest was intentionally left unchanged
+        if: inputs.publish_latest != true
+        run: |
+          echo "publish_latest=false: immutable r${REVISION} objects verified; cli-skills/latest.json was not moved"

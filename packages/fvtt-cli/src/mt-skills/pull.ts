@@ -25,10 +25,14 @@ import {
   type VerifiedSkillsBundle,
 } from "./bundle.js";
 import { fetchBytes, fetchText } from "./fetch.js";
+import {
+  INSTALLED_MANIFEST_NAME,
+  listRelativeFiles,
+  parseInstalledManifest,
+} from "./installed.js";
 import { resolveSkillsBaseUrl } from "./region.js";
-import { assertSafeTarPath } from "./tar.js";
 
-export const INSTALLED_MANIFEST_NAME = ".arcane-skill-manifest.json";
+export { INSTALLED_MANIFEST_NAME } from "./installed.js";
 
 export interface PullSkillsOptions {
   out: string;
@@ -65,11 +69,6 @@ interface ExistingDestination {
   exists: boolean;
   empty: boolean;
   managedRevision: number;
-}
-
-interface InstalledManifest {
-  revision: number;
-  files: Set<string>;
 }
 
 function conflict(message: string, details?: unknown): CliError {
@@ -124,64 +123,6 @@ async function loadBaselineBundle(requestedRevision: number | undefined): Promis
   };
 }
 
-function parseInstalledManifest(text: string): InstalledManifest {
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(text);
-  } catch {
-    throw invalid(`${INSTALLED_MANIFEST_NAME} is not valid JSON`);
-  }
-  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
-    throw invalid(`${INSTALLED_MANIFEST_NAME} must be a JSON object`);
-  }
-  const record = parsed as Record<string, unknown>;
-  if (record.schemaVersion !== 1) {
-    throw invalid(`${INSTALLED_MANIFEST_NAME} schemaVersion must be 1`);
-  }
-  if (!Number.isSafeInteger(record.revision) || (record.revision as number) < 1) {
-    throw invalid(`${INSTALLED_MANIFEST_NAME} revision must be a positive integer`);
-  }
-  if (!Array.isArray(record.files)) {
-    throw invalid(`${INSTALLED_MANIFEST_NAME} files must be an array`);
-  }
-  const files = new Set<string>();
-  for (const entry of record.files) {
-    if (!entry || typeof entry !== "object" || Array.isArray(entry)) {
-      throw invalid(`${INSTALLED_MANIFEST_NAME} file entries must be objects`);
-    }
-    const path = (entry as Record<string, unknown>).path;
-    if (typeof path !== "string") {
-      throw invalid(`${INSTALLED_MANIFEST_NAME} file path must be a string`);
-    }
-    assertSafeTarPath(path);
-    files.add(path);
-  }
-  return { revision: record.revision as number, files };
-}
-
-async function listRelativeFiles(root: string): Promise<string[]> {
-  const files: string[] = [];
-  const walk = async (directory: string, prefix: string): Promise<void> => {
-    for (const entry of await readdir(directory, { withFileTypes: true })) {
-      const relative = prefix.length > 0 ? `${prefix}/${entry.name}` : entry.name;
-      const absolute = join(directory, entry.name);
-      if (entry.isSymbolicLink()) {
-        throw invalid("skill directory contains a symbolic link", { path: relative });
-      }
-      if (entry.isDirectory()) {
-        await walk(absolute, relative);
-      } else if (entry.isFile()) {
-        files.push(relative);
-      } else {
-        throw invalid("skill directory contains a non-regular entry", { path: relative });
-      }
-    }
-  };
-  await walk(root, "");
-  files.sort();
-  return files;
-}
-
 async function inspectDestination(outPath: string, update: boolean): Promise<ExistingDestination> {
   let info;
   try {
@@ -217,17 +158,18 @@ async function inspectDestination(outPath: string, update: boolean): Promise<Exi
     throw error;
   }
   const installed = parseInstalledManifest(manifestText);
+  const installedFiles = new Set(installed.files.map(file => file.path));
 
   const present = await listRelativeFiles(outPath);
   for (const file of present) {
     if (file === INSTALLED_MANIFEST_NAME) continue;
-    if (!installed.files.has(file)) {
+    if (!installedFiles.has(file)) {
       throw conflict("Skill output directory contains files not listed in its manifest", {
         path: file,
       });
     }
   }
-  for (const file of installed.files) {
+  for (const file of installedFiles) {
     if (!present.includes(file)) {
       throw invalid("Skill output directory is missing a file listed in its manifest", {
         path: file,

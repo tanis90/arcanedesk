@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -16,9 +17,20 @@ import { join, resolve, sep } from "node:path";
 import { tmpdir } from "node:os";
 
 const repositoryRoot = resolve(import.meta.dirname, "..");
-const canonicalRuntimeSource = readFileSync(join(repositoryRoot, "packages/foundry-sdk/src/runtime-source.ts"), "utf8");
-const canonicalRuntimeFunction = JSON.parse(canonicalRuntimeSource.match(/export const runtimeFunction: string = (.*);/)[1]);
+const canonicalRuntimeSource = readFileSync(
+  join(repositoryRoot, "packages/foundry-sdk/src/runtime-source.ts"),
+  "utf8"
+);
+const canonicalRuntimeFunction = JSON.parse(
+  canonicalRuntimeSource.match(/export const runtimeFunction: string = (.*);/)[1]
+);
 const expectedRuntimeHash = createHash("sha256").update(canonicalRuntimeFunction).digest("hex");
+const sdkPackage = JSON.parse(
+  readFileSync(join(repositoryRoot, "packages/foundry-sdk/package.json"), "utf8")
+);
+const cliPackage = JSON.parse(
+  readFileSync(join(repositoryRoot, "packages/fvtt-cli/package.json"), "utf8")
+);
 const temporaryRoot = resolve(tmpdir());
 const npmCli = process.env.npm_execpath;
 
@@ -49,52 +61,51 @@ function sha256(file) {
   return createHash("sha256").update(readFileSync(file)).digest("hex");
 }
 
-try {
-  const packageDirectory = join(scratch, "packages");
-  mkdirSync(packageDirectory);
+function packedTarball(directory, label) {
+  const tarballs = readdirSync(directory).filter((file) => file.endsWith(".tgz"));
+  assert.equal(tarballs.length, 1, `exactly one ${label} tarball must be produced`);
+  return join(directory, tarballs[0]);
+}
 
-  for (const workspace of ["@arcanedesk/foundry-sdk", "@arcanedesk/fvtt-cli"]) {
-    runNpm(
-      ["pack", "--silent", "--workspace", workspace, "--pack-destination", packageDirectory],
-      repositoryRoot,
-    );
-  }
-
-  const tarballs = readdirSync(packageDirectory)
-    .filter((file) => file.endsWith(".tgz"))
-    .sort();
-  assert.equal(tarballs.length, 2, "exactly two npm package tarballs must be produced");
-
-  const sdkTarball = tarballs.find((file) => file.includes("foundry-sdk"));
-  const cliTarball = tarballs.find((file) => file.includes("fvtt-cli"));
-  assert.ok(sdkTarball, "SDK tarball is missing");
-  assert.ok(cliTarball, "CLI tarball is missing");
-
-  const consumerDirectory = join(scratch, "consumer");
-  mkdirSync(consumerDirectory);
+function writeConsumerPackage(directory, name) {
+  mkdirSync(directory);
   writeFileSync(
-    join(consumerDirectory, "package.json"),
+    join(directory, "package.json"),
     `${JSON.stringify({
-      name: "arcane-desk-package-consumer-smoke",
+      name,
       version: "0.0.0",
       private: true,
       type: "module",
     }, null, 2)}\n`,
   );
+}
+
+try {
+  const packageDirectory = join(scratch, "packages");
+  mkdirSync(packageDirectory);
+  const sdkPackDirectory = join(packageDirectory, "sdk");
+  const cliPackDirectory = join(packageDirectory, "cli");
+  mkdirSync(sdkPackDirectory);
+  mkdirSync(cliPackDirectory);
 
   runNpm(
-    [
-      "install",
-      "--no-audit",
-      "--no-fund",
-      join(packageDirectory, sdkTarball),
-      join(packageDirectory, cliTarball),
-    ],
-    consumerDirectory,
+    ["pack", "--silent", "--ignore-scripts", "--workspace", sdkPackage.name, "--pack-destination", sdkPackDirectory],
+    repositoryRoot,
+  );
+  runNpm(
+    ["pack", "--silent", "--ignore-scripts", "--workspace", cliPackage.name, "--pack-destination", cliPackDirectory],
+    repositoryRoot,
   );
 
+  const sdkTarball = packedTarball(sdkPackDirectory, "SDK");
+  const cliTarball = packedTarball(cliPackDirectory, "CLI");
+
+  const sdkConsumer = join(scratch, "sdk-consumer");
+  writeConsumerPackage(sdkConsumer, "arcane-desk-sdk-consumer-smoke");
+  runNpm(["install", "--no-audit", "--no-fund", sdkTarball], sdkConsumer);
+
   writeFileSync(
-    join(consumerDirectory, "smoke.mjs"),
+    join(sdkConsumer, "smoke.mjs"),
     `import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 
@@ -104,7 +115,6 @@ const contracts = await import("@arcanedesk/foundry-sdk/contracts");
 const runtime = await import("@arcanedesk/foundry-sdk/runtime");
 const helpers = await import("@arcanedesk/foundry-sdk/runtime-helpers");
 const sdkPackage = await import("@arcanedesk/foundry-sdk/package.json", { with: { type: "json" } });
-const cliPackage = await import("@arcanedesk/fvtt-cli/package.json", { with: { type: "json" } });
 
 assert.equal(typeof root.FoundryRuntimeClient, "function");
 assert.equal(typeof client.FoundryRuntimeClient, "function");
@@ -116,29 +126,90 @@ assert.equal(runtime.runtimeHash, ${JSON.stringify(expectedRuntimeHash)});
 assert.equal(createHash("sha256").update(runtime.runtimeFunction).digest("hex"), runtime.runtimeHash);
 assert.equal(typeof helpers.serializeTurnResponseV2, "function");
 assert.equal(sdkPackage.default.name, "@arcanedesk/foundry-sdk");
-assert.equal(cliPackage.default.name, "@arcanedesk/fvtt-cli");
+`,
+  );
+  run(process.execPath, [join(sdkConsumer, "smoke.mjs")], sdkConsumer);
+
+  const cliConsumer = join(scratch, "cli-consumer");
+  writeConsumerPackage(cliConsumer, "arcane-desk-cli-consumer-smoke");
+  runNpm(["install", "--no-audit", "--no-fund", cliTarball], cliConsumer);
+
+  assert.ok(
+    !existsSync(join(cliConsumer, "node_modules", "@arcanedesk", "foundry-sdk")),
+    "installing only the CLI tarball must not install @arcanedesk/foundry-sdk",
+  );
+
+  writeFileSync(
+    join(cliConsumer, "smoke.mjs"),
+    `import assert from "node:assert/strict";
+import { existsSync, readFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import { dirname, join } from "node:path";
+import { pathToFileURL } from "node:url";
+
+const require = createRequire(import.meta.url);
+const packagePath = require.resolve("@arcanedesk-cli/cli/package.json");
+const packageRoot = dirname(packagePath);
+const cliPackage = JSON.parse(readFileSync(packagePath, "utf8"));
+
+assert.equal(cliPackage.name, "@arcanedesk-cli/cli");
+assert.equal(cliPackage.version, ${JSON.stringify(cliPackage.version)});
+assert.equal(cliPackage.bin["arcane-fvtt"], "dist/cli.js");
+assert.equal(cliPackage.dependencies?.["@arcanedesk/foundry-sdk"], undefined);
+assert.equal(
+  cliPackage.devDependencies?.["@arcanedesk/foundry-sdk"],
+  ${JSON.stringify(sdkPackage.version)},
+);
+assert.ok(!existsSync(join(packageRoot, "node_modules")), "CLI tarball must not contain node_modules");
+assert.ok(
+  !existsSync(join(process.cwd(), "node_modules", "@arcanedesk", "foundry-sdk")),
+  "CLI consumer must not install the internal SDK",
+);
 
 for (const specifier of [
-  "@arcanedesk/fvtt-cli",
-  "@arcanedesk/fvtt-cli/dist/foundry-runtime.js",
+  "@arcanedesk-cli/cli",
+  "@arcanedesk-cli/cli/dist/foundry-runtime.js",
 ]) {
   await assert.rejects(import(specifier), (error) => error?.code === "ERR_PACKAGE_PATH_NOT_EXPORTED");
 }
+
+const baseline = await import(
+  pathToFileURL(join(packageRoot, "dist", "mt-skills", "baseline.js")).href
+);
+assert.equal(baseline.readCliVersion(), cliPackage.version);
+assert.equal((await baseline.readBaselineManifest()).revision, 2);
 `,
   );
+  run(process.execPath, [join(cliConsumer, "smoke.mjs")], cliConsumer);
 
-  run(process.execPath, [join(consumerDirectory, "smoke.mjs")], consumerDirectory);
-  const help = runNpm(["exec", "--", "arcane-fvtt", "--help"], consumerDirectory, true);
+  const cliBin = join(cliConsumer, "node_modules", ...cliPackage.name.split("/"), cliPackage.bin["arcane-fvtt"]);
+  const version = run(process.execPath, [cliBin, "--version"], cliConsumer, true).trim();
+  assert.equal(version, cliPackage.version, "installed CLI must report the packaged version");
+
+  const help = run(process.execPath, [cliBin, "--help"], cliConsumer, true);
   assert.match(help, /--target-id <id>/, "installed CLI help must expose exact target selection");
+  assert.match(help, /skill/, "installed CLI help must expose skill commands");
 
-  const result = tarballs.map((file) => {
-    const absolute = join(packageDirectory, file);
-    return {
-      file,
-      bytes: statSync(absolute).size,
-      sha256: sha256(absolute),
-    };
-  });
+  const skillsOut = join(cliConsumer, "pulled-skills");
+  const pullOutput = run(
+    process.execPath,
+    [cliBin, "skill", "pull", "--offline", "--out", skillsOut],
+    cliConsumer,
+    true,
+  );
+  const pull = JSON.parse(pullOutput);
+  assert.equal(pull.ok, true, "offline skill pull must succeed");
+  assert.equal(pull.data.source, "baseline");
+  assert.ok(
+    existsSync(join(skillsOut, ".arcane-skill-manifest.json")),
+    "offline skill pull must write the installed manifest",
+  );
+
+  const result = [sdkTarball, cliTarball].map((absolute) => ({
+    file: absolute.slice(packageDirectory.length + 1),
+    bytes: statSync(absolute).size,
+    sha256: sha256(absolute),
+  }));
   process.stdout.write(`${JSON.stringify({ ok: true, packages: result }, null, 2)}\n`);
 } finally {
   rmSync(scratch, { recursive: true, force: true });

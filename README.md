@@ -15,7 +15,7 @@ This repository is an SDK-first npm workspace:
 
 ```text
 @arcanedesk/foundry-sdk
-├── @arcanedesk/fvtt-cli   (Chrome DevTools Protocol transport)
+├── @arcanedesk-cli/cli  (Chrome DevTools Protocol transport)
 ├── @arcanedesk/foundry-webmcp (Codex built-in browser / WebMCP transport)
 └── arcane-desktop             (Electron WebContents transport)
 ```
@@ -28,13 +28,19 @@ one protocol implementation shared by all consumers.
 ## Packages
 
 - [`@arcanedesk/foundry-sdk`](packages/foundry-sdk/README.md) — a
-  transport-neutral TypeScript SDK with no runtime dependencies.
-- [`@arcanedesk/fvtt-cli`](packages/fvtt-cli/README.md) — a typed direct-CDP
-  command-line adapter for automation, diagnostics, and authorized QA.
+  transport-neutral TypeScript SDK with no runtime dependencies, used
+  internally by the CLI, WebMCP module, and Desktop.
+- [`@arcanedesk-cli/cli`](packages/fvtt-cli/README.md) — a typed direct-CDP
+  command-line adapter for automation, diagnostics, and authorized QA. The
+  package bundles the internal `@arcanedesk/foundry-sdk` at build time; users
+  install only the CLI.
 - [`@arcanedesk/foundry-webmcp`](foundry-modules/arcane-webmcp/README.md) — a Foundry VTT
   module that exposes guarded Arcane SDK tools to Codex in the built-in browser.
 - [`arcane-desktop`](apps/desktop/README.md) — the Electron application for
   Windows and macOS.
+
+The first public npm release ships only `@arcanedesk-cli/cli`. The SDK remains
+an internal workspace package and is bundled into the CLI at build time.
 
 The project is pre-release. Public APIs and package names may change before
 `1.0.0`.
@@ -67,7 +73,7 @@ Common focused commands:
 
 ```shell
 npm test --workspace @arcanedesk/foundry-sdk
-npm test --workspace @arcanedesk/fvtt-cli
+npm test --workspace @arcanedesk-cli/cli
 npm run check --workspace @arcanedesk/foundry-webmcp
 npm test --workspace arcane-desktop
 npm run dist:dir --workspace arcane-desktop

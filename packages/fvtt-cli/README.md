@@ -1,4 +1,4 @@
-# `@arcanedesk/fvtt-cli`
+# `@arcanedesk-cli/cli`
 
 `arcane-fvtt` is the open-source Chrome DevTools Protocol adapter for the Arcane Desk Foundry SDK. It connects to a Foundry Virtual Tabletop browser page that the user already opened and authenticated, then exposes explicit, JSON-oriented commands backed by `@arcanedesk/foundry-sdk`.
 
@@ -13,24 +13,25 @@ arcane-fvtt CLI
   -> an already open Foundry browser page
 ```
 
-The CLI owns CDP connection, target selection, command parsing, and JSON output. The SDK is the sole source of the injected runtime and its protocol contracts.
+The CLI owns CDP connection, target selection, command parsing, and JSON output. The SDK is the sole source of the injected runtime and its protocol contracts. It is an internal monorepo package: the CLI build bundles it into `dist/cli.js`, so users install only `@arcanedesk-cli/cli` and never install the SDK separately.
 
 ## Install
 
 ```bash
-npm install --global @arcanedesk/fvtt-cli
+npm install --global @arcanedesk-cli/cli
 arcane-fvtt --help
 ```
 
 This is intentionally a command-line-only package and has no supported
-JavaScript library entry point. Programmatic integrations should use
-`@arcanedesk/foundry-sdk` and supply their own transport.
+JavaScript library entry point. The internal SDK is bundled at build time and
+is not a runtime npm dependency.
 
 For repository development:
 
 ```bash
 npm install
-npm run build --workspace @arcanedesk/fvtt-cli
+npm run build:sdk
+npm run build --workspace @arcanedesk-cli/cli
 node packages/fvtt-cli/dist/cli.js --help
 ```
 
@@ -102,9 +103,10 @@ Read-oriented operations include world, scene, actor, token, item, activity, com
 ## Development
 
 ```bash
-npm run typecheck --workspace @arcanedesk/fvtt-cli
-npm test --workspace @arcanedesk/fvtt-cli
-npm run build --workspace @arcanedesk/fvtt-cli
+npm run build:sdk
+npm run typecheck --workspace @arcanedesk-cli/cli
+npm test --workspace @arcanedesk-cli/cli
+npm run build --workspace @arcanedesk-cli/cli
 ```
 
 Real Foundry integration tests require a user-provided licensed installation and are not part of the default public CI. Unit and contract tests use controlled fixtures and mocked page state.

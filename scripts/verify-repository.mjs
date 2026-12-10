@@ -150,7 +150,7 @@ for (const dependency of [...directThirdPartyDependencies].sort()) {
 
 const rootPackage = packages.get("arcane-desk-monorepo")?.pkg;
 const sdkPackage = packages.get("@arcanedesk/foundry-sdk")?.pkg;
-const cliPackage = packages.get("@arcanedesk/fvtt-cli")?.pkg;
+const cliPackage = packages.get("@arcanedesk-cli/cli")?.pkg;
 const desktopPackage = packages.get("arcane-desktop")?.pkg;
 const webMcpPackage = packages.get("@arcanedesk/foundry-webmcp")?.pkg;
 
@@ -159,7 +159,7 @@ if (JSON.stringify(rootPackage?.workspaces) !== JSON.stringify(["apps/*", "packa
   errors.push("root workspaces must be exactly apps/*, packages/*, and foundry-modules/*");
 }
 if (!sdkPackage) errors.push("@arcanedesk/foundry-sdk package is missing");
-if (!cliPackage) errors.push("@arcanedesk/fvtt-cli package is missing");
+if (!cliPackage) errors.push("@arcanedesk-cli/cli package is missing");
 if (!desktopPackage) errors.push("arcane-desktop package is missing");
 if (!webMcpPackage) errors.push("@arcanedesk/foundry-webmcp package is missing");
 
@@ -175,8 +175,19 @@ if (sdkPackage) {
   }
 }
 
+if (
+  cliPackage &&
+  cliPackage.devDependencies?.["@arcanedesk/foundry-sdk"] !== sdkPackage?.version
+) {
+  errors.push("CLI must build against the current exact SDK version in devDependencies");
+}
+if (cliPackage?.dependencies?.["@arcanedesk/foundry-sdk"] !== undefined) {
+  errors.push("CLI must not ship @arcanedesk/foundry-sdk as a runtime dependency");
+}
+if (cliPackage?.devDependencies?.esbuild !== webMcpPackage?.devDependencies?.esbuild) {
+  errors.push("CLI esbuild version must match the repository's exact WebMCP esbuild version");
+}
 for (const [name, consumer] of [
-  ["@arcanedesk/fvtt-cli", cliPackage],
   ["arcane-desktop", desktopPackage],
   ["@arcanedesk/foundry-webmcp", webMcpPackage],
 ]) {

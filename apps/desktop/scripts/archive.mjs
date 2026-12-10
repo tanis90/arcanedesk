@@ -31,7 +31,6 @@ async function listTarEntries(file) {
   let total = 0;
   await tar.t({
     file,
-    gzip: true,
     strict: true,
     onReadEntry: (entry) => {
       const name = safeArchivePath(entry.path);
@@ -61,7 +60,6 @@ export async function extractTarGz(file, destination) {
   await tar.x({
     file,
     cwd: destination,
-    gzip: true,
     strict: true,
     preservePaths: false,
     noChmod: process.platform === "win32",

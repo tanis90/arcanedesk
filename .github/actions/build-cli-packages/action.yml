@@ -1,0 +1,183 @@
+name: Build the CLI npm package
+
+description: >-
+  Set up Node.js 24, install the locked workspace, build the single public
+  @arcanedesk-cli/cli package (the internal @arcanedesk/foundry-sdk is compiled
+  into dist/cli.js), verify the tarball contents, and emit one CLI tarball plus
+  SHA256SUMS. No SDK tarball, runtime SDK dependency or SBOM is produced.
+
+inputs:
+  node-version:
+    description: Node.js version used for the build
+    required: false
+    default: "24.12.0"
+  npm-version:
+    description: npm CLI version pinned before install/pack (trusted publishing needs >=11.21.0)
+    required: false
+    default: "11.21.0"
+  run-verify:
+    description: Run the CLI typecheck and test suite before packing
+    required: false
+    default: "true"
+  pack-destination:
+    description: Directory that receives the CLI tarball and SHA256SUMS
+    required: false
+    default: artifacts/npm
+  artifact-name:
+    description: Name of the uploaded artifact bundle
+    required: false
+    default: npm-package-candidates
+  upload-artifact:
+    description: Upload the CLI tarball and checksums with actions/upload-artifact
+    required: false
+    default: "true"
+  retention-days:
+    description: Artifact retention in days
+    required: false
+    default: "14"
+
+outputs:
+  pack-directory:
+    description: Directory containing the packed CLI tarball
+    value: ${{ inputs.pack-destination }}
+
+runs:
+  using: composite
+  steps:
+    - name: Set up Node.js
+      uses: actions/setup-node@v7
+      with:
+        node-version: ${{ inputs.node-version }}
+        cache: npm
+        cache-dependency-path: package-lock.json
+
+    - name: Pin npm for trusted publishing
+      shell: bash
+      run: |
+        set -euo pipefail
+        npm install -g "npm@${{ inputs.npm-version }}"
+        installed="$(npm --version)"
+        if [[ "$installed" != "${{ inputs.npm-version }}" ]]; then
+          echo "expected npm ${{ inputs.npm-version }}, got $installed" >&2
+          exit 1
+        fi
+
+    - name: Install locked workspace dependencies
+      shell: bash
+      run: npm ci --workspaces --include-workspace-root
+
+    # The SDK is a compile prerequisite only; it is bundled into the CLI and is
+    # never packed or published as its own npm package.
+    - name: Build the bundled SDK prerequisite and the CLI
+      shell: bash
+      run: |
+        set -euo pipefail
+        if node -e '
+          const fs = require("node:fs");
+          const path = "packages/foundry-sdk/package.json";
+          if (!fs.existsSync(path)) process.exit(1);
+          process.exit(JSON.parse(fs.readFileSync(path, "utf8")).scripts?.build ? 0 : 1);
+        '; then
+          npm run build --workspace packages/foundry-sdk
+        fi
+        npm run build --workspace packages/fvtt-cli
+
+    - name: Verify the CLI
+      if: inputs.run-verify == 'true'
+      shell: bash
+      run: |
+        set -euo pipefail
+        npm run typecheck --workspace packages/fvtt-cli
+        npm test --workspace packages/fvtt-cli
+
+    - name: Pack the CLI
+      shell: bash
+      run: |
+        set -euo pipefail
+        rm -rf "${{ inputs.pack-destination }}"
+        mkdir -p "${{ inputs.pack-destination }}"
+        npm pack --workspace packages/fvtt-cli --ignore-scripts \
+          --pack-destination "${{ inputs.pack-destination }}"
+
+    - name: Assert the CLI package contents
+      shell: bash
+      env:
+        CLI_PACKAGE_NAME: "@arcanedesk-cli/cli"
+      run: |
+        set -euo pipefail
+        dest="${{ inputs.pack-destination }}"
+        mapfile -t tarballs < <(find "$dest" -maxdepth 1 -name '*.tgz' -print | sort)
+        if [[ "${#tarballs[@]}" -ne 1 ]]; then
+          echo "expected exactly one CLI tarball in $dest, found ${#tarballs[@]}" >&2
+          exit 1
+        fi
+        cli_tgz="${tarballs[0]}"
+        work="$(mktemp -d)"
+        trap 'rm -rf "$work"' EXIT
+        tar -xOf "$cli_tgz" package/package.json > "$work/package.json"
+        tar -xOf "$cli_tgz" package/dist/cli.js > "$work/cli.js"
+        tar -tzf "$cli_tgz" > "$work/listing"
+        for entry in \
+          package/package.json \
+          package/dist/cli.js \
+          package/skills/bundle.json \
+          package/LICENSE \
+          package/NOTICE; do
+          if ! grep -qx "$entry" "$work/listing"; then
+            echo "CLI tarball is missing $entry" >&2
+            exit 1
+          fi
+        done
+        if ! grep -q '^package/skill-hub/' "$work/listing"; then
+          echo "CLI tarball is missing skill-hub/" >&2
+          exit 1
+        fi
+        if ! grep -q '^package/dist/skills-baseline/' "$work/listing"; then
+          echo "CLI tarball is missing dist/skills-baseline/" >&2
+          exit 1
+        fi
+        PACKED_PACKAGE_JSON="$work/package.json" \
+        CLI_JS="$work/cli.js" \
+        SOURCE_PACKAGE_JSON="packages/fvtt-cli/package.json" \
+        node -e '
+          const fs = require("node:fs");
+          const packed = JSON.parse(fs.readFileSync(process.env.PACKED_PACKAGE_JSON, "utf8"));
+          const source = JSON.parse(fs.readFileSync(process.env.SOURCE_PACKAGE_JSON, "utf8"));
+          if (packed.name !== "@arcanedesk-cli/cli") {
+            throw new Error(`packed package is ${packed.name}, not @arcanedesk-cli/cli`);
+          }
+          if (packed.name !== source.name) {
+            throw new Error(`packed package name ${packed.name} does not match ${source.name}`);
+          }
+          if (packed.version !== source.version) {
+            throw new Error(`packed version ${packed.version} does not match ${source.version}`);
+          }
+          if (packed.bin?.["arcane-fvtt"] !== "dist/cli.js") {
+            throw new Error("packed package must expose the arcane-fvtt bin at dist/cli.js");
+          }
+          if (packed.dependencies?.["@arcanedesk/foundry-sdk"]) {
+            throw new Error("@arcanedesk/foundry-sdk must be bundled into dist/cli.js, not an npm dependency");
+          }
+          const bundled = fs.readFileSync(process.env.CLI_JS, "utf8");
+          if (/(?:from|import)\s*["\x27]@arcanedesk\/foundry-sdk|require\(\s*["\x27]@arcanedesk\/foundry-sdk/.test(bundled)) {
+            throw new Error("dist/cli.js still imports @arcanedesk/foundry-sdk instead of bundling it");
+          }
+          console.log(`packed ${packed.name}@${packed.version} with the bundled SDK`);
+        '
+
+    - name: Generate tarball checksums
+      shell: bash
+      working-directory: ${{ inputs.pack-destination }}
+      run: |
+        set -euo pipefail
+        sha256sum ./*.tgz > SHA256SUMS
+        cat SHA256SUMS
+
+    - name: Upload the CLI tarball and checksums
+      if: inputs.upload-artifact == 'true'
+      uses: actions/upload-artifact@v7
+      with:
+        name: ${{ inputs.artifact-name }}
+        path: ${{ inputs.pack-destination }}
+        if-no-files-found: error
+        retention-days: ${{ inputs.retention-days }}
