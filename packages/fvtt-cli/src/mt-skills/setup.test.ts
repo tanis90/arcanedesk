@@ -9,7 +9,7 @@ import {
   writeFile,
 } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { sha256Buffer } from "./bundle.js";
 import { SKILLS_HOME_ENV, resolveSkillsDirectory } from "./paths.js";
@@ -155,7 +155,7 @@ function setupEnv(skillsDirectory: string, baseUrl: string): Record<string, stri
 describe("resolveSkillsDirectory", () => {
   it("uses the environment override and falls back to the home directory", () => {
     expect(resolveSkillsDirectory({ [SKILLS_HOME_ENV]: "/tmp/arcane-skills" })).toBe(
-      "/tmp/arcane-skills"
+      resolve("/tmp/arcane-skills")
     );
     expect(resolveSkillsDirectory({ [SKILLS_HOME_ENV]: "   " })).toBe(
       join(homedir(), ".arcane-fvtt", "skills")
