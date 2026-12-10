@@ -264,6 +264,7 @@ cli-v* tag → CI 验证与构建 → 跨平台安装冒烟 → OIDC 发布
 - 普通版本不再需要 npm Token、逐次 2FA 或网页审批；需要人工审核的大版本可单独使用 staged publishing。
 - npm trusted publishing 的发布 job 必须使用 GitHub-hosted runner，不能使用 self-hosted runner。
 - 首次 bootstrap token 仅用于创建两个包的 staging，配置 trusted publisher 后立即撤销并删除对应 Secret。
+- 新建的 `workflow_dispatch` 必须先进入默认分支 `main`，GitHub 才允许从 Actions 手动触发；仅合并 release 不足以执行 dry-run。首次执行前需要一次 main 合并（合入代码不等于发布包），该合并单独授权，不能用提前合并来绕过。
 - 发布 job 使用 `npm-production`，Skill 发布使用 `oss-production`；这些 Environment 用于权限和渠道隔离，不要求每次人工审批。
 - 稳定 `latest` 只从受保护 ref/版本 tag 发布，未通过真实安装验收不得切换 dist-tag。
 
