@@ -183,6 +183,35 @@ describe("cli-npm-release workflow", () => {
     assert.match(verifyRelease, /npm view "\$CLI_PACKAGE_NAME" dist-tags\.latest/);
   });
 
+  it("waits for the latest dist-tag to read back the exact version", () => {
+    const verifyRelease = jobBlock(npmWorkflow, "verify-release");
+    assert.equal(count(verifyRelease, /npm dist-tag add/g), 1, "the dist-tag write must happen exactly once");
+    assert.ok(
+      !/npm dist-tag add[^\n]*\|\| true/.test(verifyRelease),
+      "dist-tag add must fail loudly instead of swallowing errors"
+    );
+
+    const addIndex = verifyRelease.indexOf("npm dist-tag add");
+    const loopIndex = verifyRelease.indexOf("for attempt in $(seq 1 12)");
+    assert.ok(addIndex >= 0, "dist-tag add is missing");
+    assert.ok(loopIndex > addIndex, "the single write must run before the bounded readback loop");
+
+    assert.match(
+      verifyRelease,
+      /latest="\$\(npm view "\$CLI_PACKAGE_NAME" dist-tags\.latest 2>\/dev\/null \|\| true\)"/
+    );
+    assert.match(verifyRelease, /if \[\[ "\$latest" == "\$VERSION" \]\]/);
+    assert.match(verifyRelease, /sleep 10/);
+    assert.match(
+      verifyRelease,
+      /echo "latest dist-tag is \$\{latest:-nothing\}; expected \$VERSION \(attempt \$\{attempt\}\/12\)"/
+    );
+    assert.match(
+      verifyRelease,
+      /echo "latest dist-tag is \$\{latest:-nothing\}; expected \$VERSION" >&2[\s\S]*?exit 1/
+    );
+  });
+
   it("accepts only the CLI tarball on Linux, macOS, and Windows", () => {
     const smoke = jobBlock(npmWorkflow, "install-smoke");
     assert.match(smoke, /ubuntu-latest/);
