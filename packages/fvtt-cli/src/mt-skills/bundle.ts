@@ -268,7 +268,7 @@ export function verifySkillsBundle(
   if (options.cliVersion !== undefined && compareSemver(options.cliVersion, manifest.minCliVersion) < 0) {
     throw new CliError(
       "CAPABILITY_UNAVAILABLE",
-      `Skills bundle requires arcane-fvtt >= ${manifest.minCliVersion}; this CLI is ${options.cliVersion}`,
+      `Skills bundle requires arcanedesk-cli >= ${manifest.minCliVersion}; this CLI is ${options.cliVersion}`,
       { required: manifest.minCliVersion, actual: options.cliVersion }
     );
   }

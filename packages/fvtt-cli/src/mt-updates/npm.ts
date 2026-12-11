@@ -219,7 +219,7 @@ export async function verifyInstalledCli(
   options: InstallCliOptions = {}
 ): Promise<string> {
   const env = options.env ?? process.env;
-  const invocation = commandInvocation("arcane-fvtt", ["--version"], env);
+  const invocation = commandInvocation("arcanedesk-cli", ["--version"], env);
   const result = await runCaptured(invocation.file, invocation.args, {
     env,
     timeoutMs: 60_000,
@@ -227,7 +227,7 @@ export async function verifyInstalledCli(
   if (result.code !== 0) {
     throw new CliError(
       "CLI_VERIFY_FAILED",
-      `arcane-fvtt --version failed with ${result.code === null ? "an execution error" : `exit code ${result.code}`}`,
+      `arcanedesk-cli --version failed with ${result.code === null ? "an execution error" : `exit code ${result.code}`}`,
       {
         exitCode: result.code,
         stderr: truncateOutput(result.stderr),
@@ -241,7 +241,7 @@ export async function verifyInstalledCli(
     .find(line => line.length > 0);
   const match = firstLine === undefined ? null : /^v?(\d+\.\d+\.\d+)$/.exec(firstLine);
   if (!match) {
-    throw new CliError("CLI_VERIFY_FAILED", "arcane-fvtt --version did not print a version", {
+    throw new CliError("CLI_VERIFY_FAILED", "arcanedesk-cli --version did not print a version", {
       stdout: truncateOutput(result.stdout),
       stderr: truncateOutput(result.stderr),
     });
@@ -250,7 +250,7 @@ export async function verifyInstalledCli(
   if (installedVersion !== version) {
     throw new CliError(
       "VERSION_MISMATCH",
-      `arcane-fvtt --version reported ${installedVersion}; expected ${version}`,
+      `arcanedesk-cli --version reported ${installedVersion}; expected ${version}`,
       { expected: version, actual: installedVersion }
     );
   }

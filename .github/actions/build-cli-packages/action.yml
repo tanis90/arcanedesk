@@ -152,8 +152,11 @@ runs:
           if (packed.version !== source.version) {
             throw new Error(`packed version ${packed.version} does not match ${source.version}`);
           }
+          if (packed.bin?.["arcanedesk-cli"] !== "dist/cli.js") {
+            throw new Error("packed package must expose the primary arcanedesk-cli bin at dist/cli.js");
+          }
           if (packed.bin?.["arcane-fvtt"] !== "dist/cli.js") {
-            throw new Error("packed package must expose the arcane-fvtt bin at dist/cli.js");
+            throw new Error("packed package must keep the arcane-fvtt compatibility bin at dist/cli.js");
           }
           if (packed.dependencies?.["@arcanedesk/foundry-sdk"]) {
             throw new Error("@arcanedesk/foundry-sdk must be bundled into dist/cli.js, not an npm dependency");

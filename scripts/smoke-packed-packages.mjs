@@ -154,6 +154,7 @@ const cliPackage = JSON.parse(readFileSync(packagePath, "utf8"));
 
 assert.equal(cliPackage.name, "@arcanedesk-cli/cli");
 assert.equal(cliPackage.version, ${JSON.stringify(cliPackage.version)});
+assert.equal(cliPackage.bin["arcanedesk-cli"], "dist/cli.js");
 assert.equal(cliPackage.bin["arcane-fvtt"], "dist/cli.js");
 assert.equal(cliPackage.dependencies?.["@arcanedesk/foundry-sdk"], undefined);
 assert.equal(
@@ -182,18 +183,20 @@ assert.equal((await baseline.readBaselineManifest()).revision, 2);
   );
   run(process.execPath, [join(cliConsumer, "smoke.mjs")], cliConsumer);
 
-  const cliBin = join(cliConsumer, "node_modules", ...cliPackage.name.split("/"), cliPackage.bin["arcane-fvtt"]);
-  const version = run(process.execPath, [cliBin, "--version"], cliConsumer, true).trim();
+  const version = runNpm(["exec", "--yes", "-c", "arcanedesk-cli --version"], cliConsumer, true).trim();
   assert.equal(version, cliPackage.version, "installed CLI must report the packaged version");
 
-  const help = run(process.execPath, [cliBin, "--help"], cliConsumer, true);
+  const help = runNpm(["exec", "--yes", "-c", "arcanedesk-cli --help"], cliConsumer, true);
+  assert.match(help, /Usage: arcanedesk-cli/, "installed CLI must present arcanedesk-cli as its primary command");
   assert.match(help, /--target-id <id>/, "installed CLI help must expose exact target selection");
   assert.match(help, /skill/, "installed CLI help must expose skill commands");
 
+  const aliasVersion = runNpm(["exec", "--yes", "-c", "arcane-fvtt --version"], cliConsumer, true).trim();
+  assert.equal(aliasVersion, cliPackage.version, "the arcane-fvtt alias must still report the packaged version");
+
   const skillsOut = join(cliConsumer, "pulled-skills");
-  const pullOutput = run(
-    process.execPath,
-    [cliBin, "skill", "pull", "--offline", "--out", skillsOut],
+  const pullOutput = runNpm(
+    ["exec", "--yes", "-c", `arcanedesk-cli skill pull --offline --out "${skillsOut}"`],
     cliConsumer,
     true,
   );

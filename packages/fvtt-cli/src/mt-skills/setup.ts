@@ -115,7 +115,7 @@ async function inspectRemoteSkills(
     latestManifest?.minCliVersion ?? bundled?.minCliVersion ?? cliVersion;
   if (latestManifest !== null && reason === undefined) {
     if (compareSemver(cliVersion, latestManifest.minCliVersion) < 0) {
-      reason = `Skills bundle requires arcane-fvtt >= ${latestManifest.minCliVersion}`;
+      reason = `Skills bundle requires arcanedesk-cli >= ${latestManifest.minCliVersion}`;
     }
   }
 
@@ -216,11 +216,11 @@ export async function buildSetupData(options: SetupOptions): Promise<SetupData> 
       ...(decision.reason !== undefined ? { reason: decision.reason } : {}),
     },
     next: {
-      pull: "arcane-fvtt skill pull --out .arcane-cli-skills",
-      update: "arcane-fvtt update --json",
-      updateCli: "arcane-fvtt update cli --json",
-      updateSkills: "arcane-fvtt update skills --json",
-      doctor: "arcane-fvtt doctor --target-url <mtcompat-url>",
+      pull: "arcanedesk-cli skill pull --out .arcane-cli-skills",
+      update: "arcanedesk-cli update --json",
+      updateCli: "arcanedesk-cli update cli --json",
+      updateSkills: "arcanedesk-cli update skills --json",
+      doctor: "arcanedesk-cli doctor --target-url <mtcompat-url>",
     },
   };
 }

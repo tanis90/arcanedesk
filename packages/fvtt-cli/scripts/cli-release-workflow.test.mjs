@@ -157,7 +157,10 @@ describe("cli-npm-release workflow", () => {
       publish.indexOf("Registry acceptance (exact version from npm)") > publishIndex,
       "registry acceptance must run after the publish"
     );
-    assert.match(publish, /skill pull --offline --revision 2/);
+    assert.match(publish, /arcanedesk-cli --version/);
+    assert.match(publish, /arcanedesk-cli --help/);
+    assert.match(publish, /Usage: arcanedesk-cli/);
+    assert.match(publish, /arcanedesk-cli skill pull --offline --revision 2/);
   });
 
   it("waits up to six minutes for the published version to become visible", () => {
@@ -187,7 +190,10 @@ describe("cli-npm-release workflow", () => {
     assert.match(verifyRelease, /npm install -g "\$CLI_PACKAGE_NAME@\$VERSION"/);
     assert.match(verifyRelease, /Confirm the version is published/);
     assert.match(verifyRelease, /npm view "\$CLI_PACKAGE_NAME@\$VERSION" version/);
-    assert.match(verifyRelease, /--offline --revision 2/);
+    assert.match(verifyRelease, /arcanedesk-cli --version/);
+    assert.match(verifyRelease, /arcanedesk-cli --help/);
+    assert.match(verifyRelease, /Usage: arcanedesk-cli/);
+    assert.match(verifyRelease, /arcanedesk-cli skill pull --offline --revision 2/);
 
     assert.equal(count(verifyRelease, /npm dist-tag add/g), 1);
     assert.match(
@@ -237,9 +243,11 @@ describe("cli-npm-release workflow", () => {
     assert.match(smoke, /npm install -g "\$CLI_TGZ"/);
     assert.ok(!/npm install -g[^\n]*foundry-sdk/.test(smoke), "smoke must install only the CLI tarball");
     assert.match(smoke, /npm ls -g --depth=0 "@arcanedesk\/foundry-sdk"/);
-    assert.match(smoke, /arcane-fvtt --version/);
-    assert.match(smoke, /arcane-fvtt --help/);
-    assert.match(smoke, /skill pull --offline --revision 2/);
+    assert.match(smoke, /arcanedesk-cli --version/);
+    assert.match(smoke, /arcanedesk-cli --help/);
+    assert.match(smoke, /Usage: arcanedesk-cli/);
+    assert.match(smoke, /arcane-fvtt --version/, "the install smoke must keep checking the old alias");
+    assert.match(smoke, /arcanedesk-cli skill pull --offline --revision 2/);
     assert.match(smoke, /mktemp -d "\$RUNNER_TEMP\/arcane-cli-skills\.XXXXXX"/);
     assert.match(smoke, /envelope\.data\.revision !== 2/);
     assert.match(smoke, /VERSION: \$\{\{ inputs\.version \}\}/);
@@ -303,6 +311,8 @@ describe("cli-npm-release workflow", () => {
     assert.match(buildAction, /package\/dist\/cli\.js/);
     assert.match(buildAction, /package\/skills\/bundle\.json/);
     assert.match(buildAction, /package\/dist\/skills-baseline\//);
+    assert.match(buildAction, /packed\.bin\?\.\["arcanedesk-cli"\]/);
+    assert.match(buildAction, /packed\.bin\?\.\["arcane-fvtt"\]/);
   });
 });
 

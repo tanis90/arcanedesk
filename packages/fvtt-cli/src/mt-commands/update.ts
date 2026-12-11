@@ -115,7 +115,7 @@ async function planCliUpdate(
     if (target !== current && !isNewerVersion(target, current)) {
       throw new CliError(
         "INPUT_INVALID",
-        `Refusing to downgrade arcane-fvtt from ${current} to ${target}`,
+        `Refusing to downgrade arcanedesk-cli from ${current} to ${target}`,
         { current, requested: target }
       );
     }
@@ -174,8 +174,8 @@ async function runCliUpdate(
   if (!plan.updateAvailable) {
     write(
       plan.source === "npm"
-        ? `npm latest is ${plan.to}; arcane-fvtt ${plan.from} is not older`
-        : `arcane-fvtt ${plan.from} is already at the requested version ${plan.to}`
+        ? `npm latest is ${plan.to}; arcanedesk-cli ${plan.from} is not older`
+        : `arcanedesk-cli ${plan.from} is already at the requested version ${plan.to}`
     );
     return { ...base, skippedReason: "up-to-date" };
   }
@@ -186,7 +186,7 @@ async function runCliUpdate(
 
   write(`running: ${base.install}`);
   await executeCliUpdate(plan, env);
-  write(`verified: arcane-fvtt --version = ${plan.to}`);
+  write(`verified: arcanedesk-cli --version = ${plan.to}`);
   return { ...base, updated: true, verifiedVersion: plan.to };
 }
 
@@ -269,7 +269,7 @@ async function runSkillsInNewProcess(options: {
   if (!script) {
     throw new CliError(
       "UPDATE_FAILED",
-      "Cannot locate the running CLI entrypoint in process.argv[1]; run `arcane-fvtt update skills` directly"
+      "Cannot locate the running CLI entrypoint in process.argv[1]; run `arcanedesk-cli update skills` directly"
     );
   }
   const args = [script, "update", "skills", "--json"];
@@ -281,7 +281,7 @@ async function runSkillsInNewProcess(options: {
     const childError = parseEnvelopeError(result.stdout);
     throw new CliError(
       childError?.code ?? "UPDATE_FAILED",
-      childError?.message ?? `arcane-fvtt update skills failed with exit code ${result.code}`,
+      childError?.message ?? `arcanedesk-cli update skills failed with exit code ${result.code}`,
       {
         exitCode: result.code,
         stderr: truncateOutput(result.stderr),
@@ -351,7 +351,7 @@ async function runFullUpdate(options: UpdateCommandOptions): Promise<void> {
     if (plan.updateAvailable && !dryRun) {
       write(`running: ${describeNpmInstall(plan.to)}`);
       await executeCliUpdate(plan, env);
-      write(`verified: arcane-fvtt --version = ${plan.to}`);
+      write(`verified: arcanedesk-cli --version = ${plan.to}`);
       stages.cli = {
         status: "updated",
         from: plan.from,
@@ -367,7 +367,7 @@ async function runFullUpdate(options: UpdateCommandOptions): Promise<void> {
       write(
         plan.updateAvailable
           ? "dry-run: CLI install skipped"
-          : `arcane-fvtt ${plan.from} is already current (npm latest ${plan.to})`
+          : `arcanedesk-cli ${plan.from} is already current (npm latest ${plan.to})`
       );
     }
   } catch (error) {
@@ -382,7 +382,7 @@ async function runFullUpdate(options: UpdateCommandOptions): Promise<void> {
 
   try {
     if (plan.updateAvailable && !dryRun) {
-      write("CLI upgraded; running `arcane-fvtt update skills` in a fresh process");
+      write("CLI upgraded; running `arcanedesk-cli update skills` in a fresh process");
       const child = await runSkillsInNewProcess({
         env,
         ...(options.out !== undefined ? { out: options.out } : {}),
@@ -441,7 +441,7 @@ export function registerUpdateCommands(program: Command, _ctx: MtCommandContext)
 
   update
     .command("cli")
-    .description("Install an exact arcane-fvtt version from npm")
+    .description("Install an exact arcanedesk-cli version from npm")
     .option("--version <version>", "exact version to install (defaults to npm latest)")
     .option("--dry-run", "show the source, current and target version without installing")
     .option("--json", "emit a JSON envelope")

@@ -302,8 +302,8 @@ async function main(): Promise<void> {
   const program = new Command();
   program.exitOverride();
   program
-    .name("arcane-fvtt")
-    .description("Direct Chrome DevTools Protocol CLI for Arcane Foundry VTT")
+    .name("arcanedesk-cli")
+    .description("ArcaneDesk CLI")
     .option("--host <host>", "Chrome DevTools host", process.env.ARCANE_FVTT_CDP_HOST ?? "127.0.0.1")
     .option("--port <port>", "Chrome DevTools port", process.env.ARCANE_FVTT_CDP_PORT ?? "9222")
     .option(

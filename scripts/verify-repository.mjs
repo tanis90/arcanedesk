@@ -163,9 +163,12 @@ if (!cliPackage) errors.push("@arcanedesk-cli/cli package is missing");
 if (!desktopPackage) errors.push("arcane-desktop package is missing");
 if (!webMcpPackage) errors.push("@arcanedesk/foundry-webmcp package is missing");
 
-for (const slug of ["arcane-cli-setup", "arcane-cli-router"]) {
-  const source = `skills/${slug}/SKILL.md`;
-  if (!files.includes(source)) errors.push(`${source} is missing`);
+for (const file of [
+  "skills/arcanedesk-cli/SKILL.md",
+  "skills/arcanedesk-cli/setup.md",
+  "skills/arcanedesk-cli/router.md",
+]) {
+  if (!files.includes(file)) errors.push(`${file} is missing`);
 }
 
 if (sdkPackage) {

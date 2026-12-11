@@ -1,6 +1,7 @@
 name: Release the CLI to npm
 
-# Publishes the single public npm package @arcanedesk-cli/cli (bin arcane-fvtt).
+# Publishes the single public npm package @arcanedesk-cli/cli (bins arcanedesk-cli
+# and the arcane-fvtt compatibility alias).
 # The internal @arcanedesk/foundry-sdk is compiled into dist/cli.js and is
 # never packed, published or installed as a separate npm dependency.
 #
@@ -302,20 +303,32 @@ jobs:
             exit 1
           fi
 
-      - name: Verify arcane-fvtt --version and --help
+      - name: Verify arcanedesk-cli --version and --help
         shell: bash
         env:
           VERSION: ${{ inputs.version }}
         run: |
           set -euo pipefail
-          installed="$(arcane-fvtt --version | tr -d '\r')"
+          installed="$(arcanedesk-cli --version | tr -d '\r')"
           if [[ "$installed" != "$VERSION" ]]; then
-            echo "arcane-fvtt --version reported $installed, not $VERSION" >&2
+            echo "arcanedesk-cli --version reported $installed, not $VERSION" >&2
             exit 1
           fi
-          help="$(arcane-fvtt --help)"
-          if [[ "$help" != *"Usage:"* || "$help" != *"skill"* ]]; then
-            echo "arcane-fvtt --help did not expose the expected CLI surface" >&2
+          help="$(arcanedesk-cli --help)"
+          if [[ "$help" != *"Usage: arcanedesk-cli"* || "$help" != *"skill"* ]]; then
+            echo "arcanedesk-cli --help did not expose the expected CLI surface" >&2
+            exit 1
+          fi
+
+      - name: Verify the arcane-fvtt compatibility alias
+        shell: bash
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          alias_version="$(arcane-fvtt --version | tr -d '\r')"
+          if [[ "$alias_version" != "$VERSION" ]]; then
+            echo "arcane-fvtt --version reported $alias_version, not $VERSION" >&2
             exit 1
           fi
 
@@ -324,7 +337,7 @@ jobs:
         run: |
           set -euo pipefail
           out="$(mktemp -d "$RUNNER_TEMP/arcane-cli-skills.XXXXXX")"
-          arcane-fvtt skill pull --offline --revision 2 --out "$out" > "$RUNNER_TEMP/skill-pull.json"
+          arcanedesk-cli skill pull --offline --revision 2 --out "$out" > "$RUNNER_TEMP/skill-pull.json"
           PULL_RESULT="$RUNNER_TEMP/skill-pull.json" node -e '
             const fs = require("node:fs");
             const envelope = JSON.parse(fs.readFileSync(process.env.PULL_RESULT, "utf8"));
@@ -608,13 +621,13 @@ jobs:
             exit 1
           fi
           npm install -g "$CLI_PACKAGE_NAME@$VERSION"
-          installed="$(arcane-fvtt --version | tr -d '\r')"
+          installed="$(arcanedesk-cli --version | tr -d '\r')"
           if [[ "$installed" != "$VERSION" ]]; then
             echo "registry install reported $installed, not $VERSION" >&2
             exit 1
           fi
-          help="$(arcane-fvtt --help)"
-          if [[ "$help" != *"Usage:"* || "$help" != *"skill"* ]]; then
+          help="$(arcanedesk-cli --help)"
+          if [[ "$help" != *"Usage: arcanedesk-cli"* || "$help" != *"skill"* ]]; then
             echo "registry install --help did not expose the expected CLI surface" >&2
             exit 1
           fi
@@ -627,7 +640,7 @@ jobs:
         run: |
           set -euo pipefail
           out="$(mktemp -d "$RUNNER_TEMP/arcane-cli-skills.XXXXXX")"
-          arcane-fvtt skill pull --offline --revision 2 --out "$out" > "$RUNNER_TEMP/skill-pull.json"
+          arcanedesk-cli skill pull --offline --revision 2 --out "$out" > "$RUNNER_TEMP/skill-pull.json"
           PULL_RESULT="$RUNNER_TEMP/skill-pull.json" node -e '
             const fs = require("node:fs");
             const envelope = JSON.parse(fs.readFileSync(process.env.PULL_RESULT, "utf8"));
@@ -708,13 +721,13 @@ jobs:
         run: |
           set -euo pipefail
           npm install -g "$CLI_PACKAGE_NAME@$VERSION"
-          installed="$(arcane-fvtt --version | tr -d '\r')"
+          installed="$(arcanedesk-cli --version | tr -d '\r')"
           if [[ "$installed" != "$VERSION" ]]; then
             echo "registry install reported $installed, not $VERSION" >&2
             exit 1
           fi
-          help="$(arcane-fvtt --help)"
-          if [[ "$help" != *"Usage:"* || "$help" != *"skill"* ]]; then
+          help="$(arcanedesk-cli --help)"
+          if [[ "$help" != *"Usage: arcanedesk-cli"* || "$help" != *"skill"* ]]; then
             echo "registry install --help did not expose the expected CLI surface" >&2
             exit 1
           fi
@@ -727,7 +740,7 @@ jobs:
         run: |
           set -euo pipefail
           out="$(mktemp -d "$RUNNER_TEMP/arcane-cli-skills.XXXXXX")"
-          arcane-fvtt skill pull --offline --revision 2 --out "$out" > "$RUNNER_TEMP/skill-pull.json"
+          arcanedesk-cli skill pull --offline --revision 2 --out "$out" > "$RUNNER_TEMP/skill-pull.json"
           PULL_RESULT="$RUNNER_TEMP/skill-pull.json" node -e '
             const fs = require("node:fs");
             const envelope = JSON.parse(fs.readFileSync(process.env.PULL_RESULT, "utf8"));
