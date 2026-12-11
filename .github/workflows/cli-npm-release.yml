@@ -594,17 +594,17 @@ jobs:
         run: |
           set -euo pipefail
           found=0
-          for attempt in $(seq 1 12); do
+          for attempt in $(seq 1 36); do
             registered="$(npm view "$CLI_PACKAGE_NAME@$VERSION" version 2>/dev/null || true)"
             if [[ "$registered" == "$VERSION" ]]; then
               found=1
               break
             fi
-            echo "waiting for $CLI_PACKAGE_NAME@$VERSION in the registry (attempt ${attempt}/12)"
+            echo "waiting for $CLI_PACKAGE_NAME@$VERSION in the registry (attempt ${attempt}/36)"
             sleep 10
           done
           if [[ "$found" != "1" ]]; then
-            echo "$CLI_PACKAGE_NAME@$VERSION did not appear in the registry" >&2
+            echo "$CLI_PACKAGE_NAME@$VERSION did not appear in the registry after 36 attempts (~6 minutes). Do not republish this immutable version; once it is visible, use release_mode=verify to install and verify it." >&2
             exit 1
           fi
           npm install -g "$CLI_PACKAGE_NAME@$VERSION"

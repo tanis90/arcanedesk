@@ -160,6 +160,21 @@ describe("cli-npm-release workflow", () => {
     assert.match(publish, /skill pull --offline --revision 2/);
   });
 
+  it("waits up to six minutes for the published version to become visible", () => {
+    const publish = jobBlock(npmWorkflow, "publish");
+    assert.equal(count(publish, /npm publish /g), 1, "publish mode must still publish exactly once");
+    assert.match(publish, /for attempt in \$\(seq 1 36\)/, "publish must poll the version for 36 attempts");
+    assert.match(publish, /attempt \$\{attempt\}\/36/);
+    assert.match(publish, /if \[\[ "\$registered" == "\$VERSION" \]\]/, "only the exact version may satisfy the wait");
+    assert.match(publish, /Do not republish this immutable version/);
+    assert.match(publish, /use release_mode=verify/);
+
+    const verifyRelease = jobBlock(npmWorkflow, "verify-release");
+    assert.match(verifyRelease, /for attempt in \$\(seq 1 12\)/, "the latest dist-tag readback must stay at 12 attempts");
+    assert.match(verifyRelease, /attempt \$\{attempt\}\/12/);
+    assert.ok(!verifyRelease.includes("seq 1 36"), "the registry visibility window must not leak into verify mode");
+  });
+
   it("verify mode never publishes and only moves latest from the matching tag", () => {
     const verifyRelease = jobBlock(npmWorkflow, "verify-release");
     assert.ok(!verifyRelease.includes("npm publish"), "verify mode must not run npm publish");
