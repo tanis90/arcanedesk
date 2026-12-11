@@ -18,9 +18,9 @@ The CLI owns CDP connection, target selection, command parsing, and JSON output.
 ## Install
 
 The supported setup order is: install the thin skills from this GitHub
-repository with the official Skills CLI, let `arcane-fvtt-setup` install or
+repository with the official Skills CLI, let `arcane-cli-setup` install or
 update this CLI, pull the domain skill bundle with `arcane-fvtt skill pull`,
-then let `arcane-fvtt-router` route tasks. The CLI remains the formal entry for
+then let `arcane-cli-router` route tasks. The CLI remains the formal entry for
 CLI install and update; it is not an offline fallback for anything else.
 
 ```bash
@@ -47,13 +47,13 @@ The primary installer for the two thin agent skills is the official Skills CLI,
 using the canonical `skills/` directory at the root of this GitHub repository:
 
 ```bash
-npx skills add tanis90/arcanedesk --skill arcane-fvtt-setup arcane-fvtt-router --agent kimi-code-cli --copy -y
+npx skills add tanis90/arcanedesk --skill arcane-cli-setup arcane-cli-router --agent kimi-code-cli --copy -y
 ```
 
 Kimi Code CLI uses `.agents/skills/` for project installs and
 `~/.agents/skills/` for global installs. Other agents can omit `--agent` and
 choose interactively. Updates use
-`npx skills update arcane-fvtt-setup arcane-fvtt-router -y`, adding `-g` for a
+`npx skills update arcane-cli-setup arcane-cli-router -y`, adding `-g` for a
 global install. The Skills CLI manages `skills-lock.json`, the source commit,
 and content hashes; no separate npm package or release workflow is needed.
 

@@ -163,7 +163,7 @@ if (!cliPackage) errors.push("@arcanedesk-cli/cli package is missing");
 if (!desktopPackage) errors.push("arcane-desktop package is missing");
 if (!webMcpPackage) errors.push("@arcanedesk/foundry-webmcp package is missing");
 
-for (const slug of ["arcane-fvtt-setup", "arcane-fvtt-router"]) {
+for (const slug of ["arcane-cli-setup", "arcane-cli-router"]) {
   const source = `skills/${slug}/SKILL.md`;
   if (!files.includes(source)) errors.push(`${source} is missing`);
 }

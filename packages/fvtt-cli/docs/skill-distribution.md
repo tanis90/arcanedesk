@@ -4,7 +4,7 @@
 
 ## 1. 目标与结论
 
-- Hub 上长期只保留 `arcane-fvtt-setup` 与 `arcane-fvtt-router` 两个稳定 Skill，不随领域规程频繁更新。
+- Hub 上长期只保留 `arcane-cli-setup` 与 `arcane-cli-router` 两个稳定 Skill，不随领域规程频繁更新。
 - 这两个薄 Skill 以 GitHub 仓库根 `skills/` 为 canonical 位置，由官方 Skills CLI（`npx skills add tanis90/arcanedesk`）发现和安装；不单独发布 npm 包，不走远程注入，也不改领域整包的下发模型。
 - 其它领域 Skill 由一个目录整包下发，Agent 按自己的仓库规则安放并原生渐进式加载。
 - 固定顺序：官方 Skills CLI 安装薄 Skill → Setup 安装/升级 CLI（`@arcanedesk-cli/cli`）→ `skill pull` 下发领域包 → Router 按任务路由。
@@ -16,7 +16,7 @@
 
 ## 2. 两个稳定 Skill
 
-### 2.1 `arcane-fvtt-setup`
+### 2.1 `arcane-cli-setup`
 
 职责：
 
@@ -28,11 +28,11 @@
 
 Setup 不创建战役、角色、文档，不修改 SaaS 数据，不覆盖用户其它 Skill。没有真实只读调用时，只能报告“CLI 与 Skill 已安装，奥法地图连接尚未验证”。
 
-### 2.2 `arcane-fvtt-router`
+### 2.2 `arcane-cli-router`
 
 只保存稳定路由规则：
 
-1. 本回合没有可信 Setup 结果时，先读取并执行 `../arcane-fvtt-setup/SKILL.md`。
+1. 本回合没有可信 Setup 结果时，先读取并执行 `../arcane-cli-setup/SKILL.md`。
 2. 根据任务加载相应领域 Skill，不默认读取整包。
 3. 领域不明确时查看 CLI `--help` 或候选说明，不猜命令。
 4. 报告实际使用的 Skill 和 revision。
@@ -41,10 +41,10 @@ Agent 原生 skill description 可以承担发现与路由时，不另造搜索�
 
 ### 2.3 薄 Skill 的官方 Skills CLI 安装入口
 
-Setup 与 Router 不需要用户手工复制，也不通过 `skill pull` 下发。两个 canonical `SKILL.md` 位于 GitHub 仓库根 `skills/arcane-fvtt-setup` 与 `skills/arcane-fvtt-router`，由官方 Skills CLI 直接发现和安装：
+Setup 与 Router 不需要用户手工复制，也不通过 `skill pull` 下发。两个 canonical `SKILL.md` 位于 GitHub 仓库根 `skills/arcane-cli-setup` 与 `skills/arcane-cli-router`，由官方 Skills CLI 直接发现和安装：
 
 ```bash
-npx skills add tanis90/arcanedesk --skill arcane-fvtt-setup arcane-fvtt-router --agent kimi-code-cli --copy -y
+npx skills add tanis90/arcanedesk --skill arcane-cli-setup arcane-cli-router --agent kimi-code-cli --copy -y
 ```
 
 行为边界：
@@ -59,13 +59,13 @@ npx skills add tanis90/arcanedesk --skill arcane-fvtt-setup arcane-fvtt-router -
 更新已安装的薄 Skill：
 
 ```bash
-npx skills update arcane-fvtt-setup arcane-fvtt-router -y
+npx skills update arcane-cli-setup arcane-cli-router -y
 ```
 
 全局安装加 `-g`：
 
 ```bash
-npx skills update arcane-fvtt-setup arcane-fvtt-router -g -y
+npx skills update arcane-cli-setup arcane-cli-router -g -y
 ```
 
 CLI 的 `arcane-fvtt install` 只保留为 CLI 0.2.0 的兼容入口，从 CLI 包复制同一对薄 Skill；它的 `.arcane-fvtt-install.json` 与旧 `source` 字段不作为新安装设计。新安装和更新使用官方 Skills CLI；CLI 自身的安装与升级继续走 npm，不是离线备用。
@@ -236,7 +236,7 @@ CLI 发布包只包含编译后的 `dist/`、必要的离线 Skill baseline、RE
 
 ## 7. 最小验收链
 
-1. `npx skills add tanis90/arcanedesk --skill arcane-fvtt-setup arcane-fvtt-router --agent kimi-code-cli --copy -y` 安装 Setup 与 Router；核对 `skills-lock.json` 的来源与两个 `SKILL.md` 的 version。
+1. `npx skills add tanis90/arcanedesk --skill arcane-cli-setup arcane-cli-router --agent kimi-code-cli --copy -y` 安装 Setup 与 Router；核对 `skills-lock.json` 的来源与两个 `SKILL.md` 的 version。
 2. 由 Setup 执行 `npm install -g @arcanedesk-cli/cli@<精确版本>`，核对 bin、Node 版本和实际安装版本；不要要求安装 `@arcanedesk/foundry-sdk`。
 3. `setup --json` 显示 CLI、installed/bundled/latest revision 与 `updateAvailable`。
 4. `skill pull` 一次性下载，核对 revision、manifest、fileCount 和内容目录。

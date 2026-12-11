@@ -1,7 +1,7 @@
 ---
-name: arcane-fvtt-setup
-slug: arcane-fvtt-setup
-displayName: Arcane FVTT Setup
+name: arcane-cli-setup
+slug: arcane-cli-setup
+displayName: Arcane CLI Setup
 version: 1.2.0
 description: 安装、升级并验证 Arcane CLI（arcane-fvtt）与 Arcane Skill 包。当用户首次使用 arcane-fvtt、需要安装或更新 CLI、拉取或更新领域 Skill、或确认环境与只读连通性时使用。只做环境检查、安装、下载和只读验收，不创建战役、角色或文档，不修改业务数据。
 requires-cli: ">=0.2.0"
@@ -73,7 +73,7 @@ Setup 和 Router 两个稳定 Skill 位于 GitHub 仓库根 `skills/`，由官�
 Kimi Code CLI 的项目级安装：
 
 ```bash
-npx skills add tanis90/arcanedesk --skill arcane-fvtt-setup arcane-fvtt-router --agent kimi-code-cli --copy -y
+npx skills add tanis90/arcanedesk --skill arcane-cli-setup arcane-cli-router --agent kimi-code-cli --copy -y
 ```
 
 - 项目级 Kimi 路径是 `.agents/skills/`；需要装到用户级时加 `-g`，路径为 `~/.agents/skills/`。
@@ -83,10 +83,10 @@ npx skills add tanis90/arcanedesk --skill arcane-fvtt-setup arcane-fvtt-router -
 更新已安装的 Setup / Router：
 
 ```bash
-npx skills update arcane-fvtt-setup arcane-fvtt-router -y
+npx skills update arcane-cli-setup arcane-cli-router -y
 ```
 
-- 用户级安装加 `-g`：`npx skills update arcane-fvtt-setup arcane-fvtt-router -g -y`。
+- 用户级安装加 `-g`：`npx skills update arcane-cli-setup arcane-cli-router -g -y`。
 - Skills CLI 自己维护 `skills-lock.json`、来源 commit 和内容 hash；不要手工编辑锁文件或复制目录来绕过更新。
 - GitHub `main` 更新后，Skills CLI 即可发现并更新，不需要另发 npm 包或维护额外发布 workflow。
 

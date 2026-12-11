@@ -27,8 +27,8 @@ one protocol implementation shared by all consumers.
 
 ## Packages
 
-- [`skills/`](skills/) — the canonical thin agent skills, `arcane-fvtt-setup`
-  and `arcane-fvtt-router`, installed from this GitHub repository with the
+- [`skills/`](skills/) — the canonical thin agent skills, `arcane-cli-setup`
+  and `arcane-cli-router`, installed from this GitHub repository with the
   official Skills CLI. They are not a separate npm package.
 - [`@arcanedesk/foundry-sdk`](packages/foundry-sdk/README.md) — a
   transport-neutral TypeScript SDK with no runtime dependencies, used
@@ -68,19 +68,19 @@ Install the two thin agent skills first with the official Skills CLI, then let
 Setup install the CLI:
 
 ```shell
-npx skills add tanis90/arcanedesk --skill arcane-fvtt-setup arcane-fvtt-router --agent kimi-code-cli --copy -y
+npx skills add tanis90/arcanedesk --skill arcane-cli-setup arcane-cli-router --agent kimi-code-cli --copy -y
 ```
 
 Kimi Code CLI uses `.agents/skills/` for project installs and
 `~/.agents/skills/` for global installs (`-g`). Other agents can omit
 `--agent` and choose interactively. Updates use
-`npx skills update arcane-fvtt-setup arcane-fvtt-router -y` (add `-g` for a
+`npx skills update arcane-cli-setup arcane-cli-router -y` (add `-g` for a
 global install); the Skills CLI manages `skills-lock.json`, the source commit,
 and content hashes.
 
-After that, `arcane-fvtt-setup` teaches and verifies
+After that, `arcane-cli-setup` teaches and verifies
 `npm install -g @arcanedesk-cli/cli@latest`, then `arcane-fvtt skill pull`
-downloads the domain skill bundle. `arcane-fvtt-router` only routes tasks to the
+downloads the domain skill bundle. `arcane-cli-router` only routes tasks to the
 domain skills; it does not install anything. `arcane-fvtt install` remains a
 compatibility entry for CLI 0.2.0.
 
