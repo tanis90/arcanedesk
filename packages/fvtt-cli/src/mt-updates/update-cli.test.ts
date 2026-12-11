@@ -9,6 +9,18 @@ import { runCli, type RunCliResult } from "../testing/run-cli.js";
 
 const packageDirectory = fileURLToPath(new URL("../..", import.meta.url));
 const baselineDirectory = join(packageDirectory, "dist", "skills-baseline");
+const cliPackage = JSON.parse(
+  await readFile(join(packageDirectory, "package.json"), "utf8")
+) as { version: string };
+const currentCliVersion = cliPackage.version;
+
+function bumpPatch(version: string): string {
+  const match = /^(\d+)\.(\d+)\.(\d+)$/.exec(version);
+  if (!match) throw new Error(`unexpected CLI version: ${version}`);
+  return `${match[1]}.${match[2]}.${Number(match[3]) + 1}`;
+}
+
+const newerCliVersion = bumpPatch(currentCliVersion);
 
 interface TestServer {
   url: string;
@@ -153,7 +165,7 @@ async function createFakeBin(): Promise<FakeBin> {
       "} else if (state) {",
       "  process.stdout.write(`${readFileSync(state, \"utf8\").trim()}\\n`);",
       "} else {",
-      '  process.stdout.write("0.1.0\\n");',
+      `  process.stdout.write("${currentCliVersion}\\n");`,
       "}",
       "",
     ].join("\n")
@@ -204,7 +216,7 @@ describe("arcane-fvtt update --check", () => {
     expect(result.code).toBe(0);
     expect(result.json.ok).toBe(true);
     expect(result.json.data.cli).toMatchObject({
-      version: "0.1.0",
+      version: currentCliVersion,
       latestVersion: null,
       updateAvailable: false,
       source: "npm",
@@ -224,7 +236,7 @@ describe("arcane-fvtt update --check", () => {
   });
 
   it("keeps CLI status when the skills source is unreachable", async () => {
-    const registry = await startRegistry("0.2.0");
+    const registry = await startRegistry(newerCliVersion);
     const skillHome = join(await temporaryDirectory(), "skills");
     await mkdir(join(skillHome, ".."), { recursive: true });
 
@@ -236,7 +248,7 @@ describe("arcane-fvtt update --check", () => {
 
     expect(result.code).toBe(0);
     expect(result.json.data.cli).toMatchObject({
-      latestVersion: "0.2.0",
+      latestVersion: newerCliVersion,
       updateAvailable: true,
     });
     expect(result.json.data.cli.reason).toBeUndefined();
@@ -252,13 +264,13 @@ describe("arcane-fvtt update cli", () => {
     const result = await runUpdate(["--version"]);
 
     expect(result.code).toBe(0);
-    expect(result.stdout.trim()).toBe("0.1.0");
+    expect(result.stdout.trim()).toBe(currentCliVersion);
   });
 
   it("installs the exact requested version with npm install -g and verifies it", async () => {
     const fakeBin = await createFakeBin();
 
-    const result = await runUpdate(["update", "cli", "--version", "0.2.0", "--json"], {
+    const result = await runUpdate(["update", "cli", "--version", newerCliVersion, "--json"], {
       fakeBin,
     });
 
@@ -266,23 +278,23 @@ describe("arcane-fvtt update cli", () => {
     expect(result.json.data).toMatchObject({
       dryRun: false,
       source: "flag",
-      from: "0.1.0",
-      to: "0.2.0",
+      from: currentCliVersion,
+      to: newerCliVersion,
       updateAvailable: true,
       updated: true,
-      verifiedVersion: "0.2.0",
+      verifiedVersion: newerCliVersion,
     });
     expect(JSON.parse(await readFile(fakeBin.npmLog, "utf8"))).toEqual([
       "install",
       "-g",
-      "@arcanedesk-cli/cli@0.2.0",
+      `@arcanedesk-cli/cli@${newerCliVersion}`,
     ]);
-    expect((await readFile(fakeBin.installState, "utf8")).trim()).toBe("0.2.0");
+    expect((await readFile(fakeBin.installState, "utf8")).trim()).toBe(newerCliVersion);
   });
 
   it("uses npm latest by default and does not install in dry-run", async () => {
     const fakeBin = await createFakeBin();
-    const registry = await startRegistry("0.3.0");
+    const registry = await startRegistry(newerCliVersion);
 
     const result = await runUpdate(["update", "cli", "--dry-run", "--json"], {
       registry,
@@ -293,11 +305,11 @@ describe("arcane-fvtt update cli", () => {
     expect(result.json.data).toMatchObject({
       dryRun: true,
       source: "npm",
-      from: "0.1.0",
-      to: "0.3.0",
+      from: currentCliVersion,
+      to: newerCliVersion,
       updateAvailable: true,
       updated: false,
-      install: "npm install -g @arcanedesk-cli/cli@0.3.0",
+      install: `npm install -g @arcanedesk-cli/cli@${newerCliVersion}`,
     });
     expect(existsSync(fakeBin.npmLog)).toBe(false);
   });
@@ -317,12 +329,12 @@ describe("arcane-fvtt update cli", () => {
 
   it("fails verification when arcane-fvtt --version reports another version", async () => {
     const fakeBin = await createFakeBin();
-    const registry = await startRegistry("0.2.0");
+    const registry = await startRegistry(newerCliVersion);
 
     const result = await runUpdate(["update", "cli", "--json"], {
       registry,
       fakeBin,
-      extraEnv: { FAKE_CLI_VERSION: "0.1.0" },
+      extraEnv: { FAKE_CLI_VERSION: currentCliVersion },
     });
 
     expect(result.code).toBe(1);
@@ -440,7 +452,7 @@ describe("arcane-fvtt update skills", () => {
 describe("arcane-fvtt update", () => {
   it("updates CLI first, then runs update skills in a fresh process", async () => {
     const fakeBin = await createFakeBin();
-    const registry = await startRegistry("0.2.0");
+    const registry = await startRegistry(newerCliVersion);
     const skills = await startSkillsServer();
     const root = await temporaryDirectory();
     const out = join(root, "skills");
@@ -454,9 +466,9 @@ describe("arcane-fvtt update", () => {
     expect(result.code).toBe(0);
     expect(result.json.data.stages.cli).toMatchObject({
       status: "updated",
-      from: "0.1.0",
-      to: "0.2.0",
-      verifiedVersion: "0.2.0",
+      from: currentCliVersion,
+      to: newerCliVersion,
+      verifiedVersion: newerCliVersion,
     });
     expect(result.json.data.stages.skills).toMatchObject({
       status: "updated",
@@ -470,7 +482,7 @@ describe("arcane-fvtt update", () => {
 
   it("updates only skills in-process when the CLI is current", async () => {
     const fakeBin = await createFakeBin();
-    const registry = await startRegistry("0.1.0");
+    const registry = await startRegistry(currentCliVersion);
     const skills = await startSkillsServer();
     const root = await temporaryDirectory();
     const out = join(root, "skills");
@@ -484,8 +496,8 @@ describe("arcane-fvtt update", () => {
     expect(result.code).toBe(0);
     expect(result.json.data.stages.cli).toMatchObject({
       status: "up-to-date",
-      from: "0.1.0",
-      to: "0.1.0",
+      from: currentCliVersion,
+      to: currentCliVersion,
     });
     expect(result.json.data.stages.skills).toMatchObject({ status: "updated", revision: 2 });
     expect(existsSync(fakeBin.npmLog)).toBe(false);
@@ -493,7 +505,7 @@ describe("arcane-fvtt update", () => {
 
   it("plans both stages in dry-run without installing or writing", async () => {
     const fakeBin = await createFakeBin();
-    const registry = await startRegistry("0.2.0");
+    const registry = await startRegistry(newerCliVersion);
     const skills = await startSkillsServer();
     const root = await temporaryDirectory();
     const out = join(root, "skills");
@@ -517,7 +529,7 @@ describe("arcane-fvtt update", () => {
 
   it("reports completed stages and leaves old skills untouched when the skills stage fails", async () => {
     const fakeBin = await createFakeBin();
-    const registry = await startRegistry("0.2.0");
+    const registry = await startRegistry(newerCliVersion);
     const healthy = await startSkillsServer();
     const root = await temporaryDirectory();
     const out = join(root, "skills");

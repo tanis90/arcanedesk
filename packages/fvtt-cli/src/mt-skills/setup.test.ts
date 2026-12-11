@@ -264,7 +264,7 @@ describe("setup skills read model", () => {
     const cwd = await temporaryDirectory();
     const skillsDirectory = join(cwd, "skills");
     await installSkills(skillsDirectory, 2);
-    const server = await startServer(remoteRoutes(3, "0.2.0"));
+    const server = await startServer(remoteRoutes(3, "9.0.0"));
 
     const result = await runCli(["setup", "--json"], {
       port: 1,
@@ -275,11 +275,11 @@ describe("setup skills read model", () => {
     expect(result.json.data.skills).toMatchObject({
       installedRevision: 2,
       latestRevision: 3,
-      minCliVersion: "0.2.0",
+      minCliVersion: "9.0.0",
       updateAvailable: false,
       pullAllowed: false,
     });
-    expect(result.json.data.skills.reason).toContain(">= 0.2.0");
+    expect(result.json.data.skills.reason).toContain(">= 9.0.0");
     expect(result.json.data.next.updateCli).toContain("update cli");
   });
 

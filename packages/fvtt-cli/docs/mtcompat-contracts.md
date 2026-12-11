@@ -333,7 +333,7 @@ arcane-fvtt skill pull --out <dir> [--revision <n>] [--offline] [--update] [--sk
 - `skill pull`：默认联网，无自动回退；`--offline` 只用 npm baseline（`dist/skills-baseline/` 内的 manifest + bundle，由构建/发布脚本生成并随包分发），`--revision` 与 baseline 不一致 → `REVISION_MISMATCH`；`--out` 必须不存在或为空目录，`--update` 仅覆盖含有效 `.arcane-skill-manifest.json` 的目录（拒绝降级与无关文件）；全部校验在 staging 目录完成后 rename；目录 0700、文件 0600；输出完整树 + `.arcane-skill-manifest.json`。`minCliVersion > cli.version` → `CAPABILITY_UNAVAILABLE`。
 - `setup --json`：`{ ok:true, cli:{version,node}, cdp:{reachable,tabs,foundry,mtcompat}, skills:{source, latestRevision|null, bundledRevision, minCliVersion, pullAllowed}, next:{pull, doctor} }`；网络失败不报错，`latestRevision:null, pullAllowed:false, reason`。不输出 `installedRevision`。
 - `skill list`：列出 6 个 skill `{ name, description, requiresCli, revision }`（来自 baseline manifest）。
-- 发布脚本 `scripts/publish-cli-skills.mjs --region cn|intl [--dry-run]`：revision 取 `skills/bundle.json`（单调，必须 > 远端 latest），生成 tar.gz 与 manifest，上传不可变对象后 HEAD 验收，再切 `latest.json`；`minCliVersion` 从 `package.json` 版本推导。可复用 `apps/desktop/scripts/publish-release.mjs` 的纯函数（脚本内跨包 import 允许，运行时禁止）。
+- 发布脚本 `scripts/publish-cli-skills.mjs --region cn|intl [--dry-run]`：revision 取 `skills/bundle.json`（单调，必须 > 远端 latest），生成 tar.gz 与 manifest，上传不可变对象后 HEAD 验收，再切 `latest.json`；`minCliVersion` 来自 `skills/bundle.json`，是显式最低兼容版本，只要求是合法三段版本且不高于当前构建/发布 CLI 版本（相等也合法）。CLI 发布新版本时可以继续构建和使用满足最低版本的旧 bundle，不需要 bump bundle revision 或提高 `minCliVersion`。可复用 `apps/desktop/scripts/publish-release.mjs` 的纯函数（脚本内跨包 import 允许，运行时禁止）。
 
 ## 10. 测试与接线
 

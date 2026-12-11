@@ -2,14 +2,14 @@
 name: arcane-fvtt-router
 slug: arcane-fvtt-router
 displayName: Arcane FVTT Router
-version: 1.0.0
+version: 1.1.0
 description: Arcane CLI（arcane-fvtt）的稳定路由入口。当任务涉及奥法地图 mtcompat 的 lobby/play/prep/合集/排障，或需要决定加载哪个 arcane-cli-* skill 时使用。先确认可信的 Setup 结果，再按任务只加载 arcane-cli-shared 和对应的领域 skill，不默认读取整包。
-requires-cli: ">=0.1.0"
+requires-cli: ">=0.2.0"
 ---
 
 # Arcane CLI 路由
 
-本 skill 只做路由，不重复领域规程。稳定入口只有 Setup 和 Router 两个；领域内容由 `skill pull` 整包下发后由 Agent 原生加载。
+本 skill 只做路由，不重复领域规程。稳定入口只有 Setup 和 Router 两个，二者都随 npm 包 `@arcanedesk-cli/cli` 的 `install` 命令安装；领域内容由 `skill pull` 整包下发后由 Agent 原生加载。
 
 ## 1. 先确认可信 Setup
 
@@ -20,6 +20,7 @@ requires-cli: ">=0.1.0"
 ../arcane-fvtt-setup/SKILL.md
 ```
 
+- 找不到 `../arcane-fvtt-setup/SKILL.md` 时，说明 Setup/Router 尚未安装到当前 Agent Skill 目录；让用户执行 `npx @arcanedesk-cli/cli install --out <agent-skills-dir> --dry-run` 查看计划，确认后再加 `--yes`。不要手工复制或猜路径。
 - 不凭对话记忆推断 CLI 版本、Skill revision、页面 URL 或登录身份；这些以命令的真实输出为准。
 
 ## 2. 按任务加载最小 skill 集合

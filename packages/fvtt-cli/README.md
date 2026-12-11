@@ -35,6 +35,56 @@ npm run build --workspace @arcanedesk-cli/cli
 node packages/fvtt-cli/dist/cli.js --help
 ```
 
+## Install the setup and router skills
+
+The CLI package also carries the two thin agent skills that every Arcane FVTT
+session starts from. The top-level `install` command copies only those skills
+out of the installed npm package; it does not download remote content, install
+domain bundles, modify `PATH`, or change agent configuration.
+
+```bash
+# Show the plan; writes nothing
+npx @arcanedesk-cli/cli install --out <agent-skills-dir> --dry-run
+
+# Install after reviewing the plan
+npx @arcanedesk-cli/cli install --out <agent-skills-dir> --yes
+
+# Update an existing managed install
+npx @arcanedesk-cli/cli install --out <agent-skills-dir> --update --yes
+```
+
+`--out` is required and is never guessed. The command creates two directories
+and nothing else:
+
+```text
+<agent-skills-dir>/
+  arcane-fvtt-setup/
+    SKILL.md
+    .arcane-fvtt-install.json
+  arcane-fvtt-router/
+    SKILL.md
+    .arcane-fvtt-install.json
+```
+
+Each manifest records the source package, the CLI version that installed it,
+the skill frontmatter version, and the `SKILL.md` SHA-256. Behavior:
+
+- `--dry-run` (or a run with pending changes and no `--yes`) prints the same
+  JSON plan and writes nothing.
+- Repeating the command with the same CLI version and content reports
+  `unchanged` and does not rewrite files.
+- A version or content change requires an explicit `--update`; `--update` on a
+  directory that was never managed fails with `INPUT_INVALID`.
+- Existing directories without the install manifest are refused with
+  `OUTPUT_FILE_EXISTS`. A managed skill whose `SKILL.md`, manifest, or file set
+  was edited is refused instead of being silently repaired or deleted.
+- Both skills are validated before any write. Staging and backups live next to
+  the target directories and are removed on success or rolled back on failure,
+  so a failed update does not leave a new Setup next to an old Router.
+- Other skills in `<agent-skills-dir>` are never touched.
+- Directory and file modes follow the existing `skill pull` behavior
+  (`0700`/`0600` where POSIX modes apply).
+
 ## Connect to a browser
 
 Start Chrome or another Chromium-based browser with a dedicated profile and a loopback-only debugging port:

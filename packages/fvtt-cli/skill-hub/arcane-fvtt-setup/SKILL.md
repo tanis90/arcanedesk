@@ -2,9 +2,9 @@
 name: arcane-fvtt-setup
 slug: arcane-fvtt-setup
 displayName: Arcane FVTT Setup
-version: 1.0.0
+version: 1.1.0
 description: 安装、升级并验证 Arcane CLI（arcane-fvtt）与 Arcane Skill 包。当用户首次使用 arcane-fvtt、需要安装或更新 CLI、拉取或更新领域 Skill、或确认环境与只读连通性时使用。只做环境检查、安装、下载和只读验收，不创建战役、角色或文档，不修改业务数据。
-requires-cli: ">=0.1.0"
+requires-cli: ">=0.2.0"
 ---
 
 # Arcane CLI 安装与验收
@@ -53,7 +53,28 @@ npm install -g @arcanedesk-cli/cli@latest
 
 CLI 构建时已内嵌内部 SDK；用户只需安装 `@arcanedesk-cli/cli`，不要要求或建议单独安装 `@arcanedesk/foundry-sdk`。
 
-## 3. 读取 Skill 状态
+## 3. 安装或更新 Setup / Router
+
+Setup 和 Router 这两个稳定 Skill 随 npm 包 `@arcanedesk-cli/cli` 一起分发，由顶层 `install` 命令写入用户明确指定的 Agent Skill 目录：
+
+```bash
+# 先看计划，零写入
+npx @arcanedesk-cli/cli install --out <agent-skills-dir> --dry-run
+
+# 用户确认后安装
+npx @arcanedesk-cli/cli install --out <agent-skills-dir> --yes
+
+# 已有受管安装的后续更新
+npx @arcanedesk-cli/cli install --out <agent-skills-dir> --update --yes
+```
+
+- `--out` 必须由用户给出，不猜全局目录；命令只写 `<out>/arcane-fvtt-setup` 与 `<out>/arcane-fvtt-router` 两个目录，各含 `SKILL.md` 和隐藏 manifest `.arcane-fvtt-install.json`。
+- 没有 `--yes` 时只输出计划，不写盘；`--update` 只用于已有受管安装，不能拿来首次安装。
+- 目标目录已有无 manifest 的文件、受管文件被修改/缺失或 manifest 无效时，命令拒绝覆盖，不静默修复或删除用户内容。
+- 不拉远端、不安装领域包、不修改 PATH 或 Agent 配置，也不使用 postinstall。
+- 这两项要求 CLI `>=0.2.0`；CLI 更旧时先升级 CLI。
+
+## 4. 读取 Skill 状态
 
 ```bash
 arcane-fvtt setup --json
@@ -77,7 +98,7 @@ arcane-fvtt setup --json
 - `latestRevision < installedRevision` 时拒绝降级；不要手工改 revision 或覆盖目录来绕过。
 - `updateAvailable:false` 且 reason 表示已是最新时，不重复下载。
 
-## 4. 一次性下载领域 Skill
+## 5. 一次性下载领域 Skill
 
 首次下载到新的空目录：
 
@@ -101,7 +122,7 @@ arcane-fvtt skill pull --out <skills-dir> --update
 
 `arcane-fvtt update skills --json` 是后续可用于更新 Skill 的 CLI 入口；其行为以当前 CLI 的 `--help` 与真实输出为准。
 
-## 5. 只读验收
+## 6. 只读验收
 
 安装成功不等于业务可用。至少完成一项真实只读调用：
 
@@ -116,6 +137,6 @@ arcane-fvtt lobby-rulesets --target-url <lobby-url>
 - 没有真实请求时，只能报告“CLI 与 Skill 已安装，奥法地图连接尚未验证”，不能说业务已验证。
 - 不输出 token、session、完整 readState 或页面内部对象；只看状态、计数、版本和错误码。
 
-## 6. 交付报告
+## 7. 交付报告
 
 向用户报告：实际 CLI 版本、Node/npm 版本、`skills.directory`、`installedRevision`、`latestRevision`、`bundledRevision`、`minCliVersion`、更新判断，以及只读验收的结果。区分“已安装”“已下载”“已通过真实只读请求验证”三种状态。

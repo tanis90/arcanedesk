@@ -1,4 +1,8 @@
 import assert from "node:assert/strict";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { loadSkillsConfig } from "./cli-skills-lib.mjs";
 import { uploadAndVerify, parsePublishArgs } from "./publish-cli-skills.mjs";
 
 const runner = process.env.VITEST === "true"
@@ -68,6 +72,84 @@ function verifyRecorder(result = true) {
   };
   return { verify, calls };
 }
+
+async function withSkillsBundle(meta, run) {
+  const skillsDir = await mkdtemp(path.join(os.tmpdir(), "cli-skills-config-"));
+  try {
+    await writeFile(path.join(skillsDir, "bundle.json"), JSON.stringify(meta));
+    return await run(skillsDir);
+  } finally {
+    await rm(skillsDir, { recursive: true, force: true });
+  }
+}
+
+function bundleMeta(overrides = {}) {
+  return { schemaVersion: 1, revision: 2, minCliVersion: "0.1.0", ...overrides };
+}
+
+describe("loadSkillsConfig", () => {
+  it("accepts a minimum CLI older than the current CLI", async () => {
+    await withSkillsBundle(bundleMeta(), async (skillsDir) => {
+      assert.deepEqual(await loadSkillsConfig(skillsDir, "0.2.0"), { revision: 2, minCliVersion: "0.1.0" });
+    });
+  });
+
+  it("accepts a minimum CLI equal to the current CLI", async () => {
+    await withSkillsBundle(bundleMeta({ minCliVersion: "0.2.0" }), async (skillsDir) => {
+      assert.deepEqual(await loadSkillsConfig(skillsDir, "0.2.0"), { revision: 2, minCliVersion: "0.2.0" });
+    });
+  });
+
+  it("accepts a valid bundle when no current CLI version is given", async () => {
+    await withSkillsBundle(bundleMeta(), async (skillsDir) => {
+      assert.deepEqual(await loadSkillsConfig(skillsDir), { revision: 2, minCliVersion: "0.1.0" });
+    });
+  });
+
+  it("rejects a minimum CLI newer than the current CLI", async () => {
+    await withSkillsBundle(bundleMeta({ minCliVersion: "0.3.0" }), async (skillsDir) => {
+      await assert.rejects(
+        loadSkillsConfig(skillsDir, "0.2.0"),
+        /minCliVersion 0\.3\.0 is newer than the current CLI 0\.2\.0/,
+      );
+    });
+  });
+
+  it("rejects malformed minimum CLI versions", async () => {
+    for (const minCliVersion of ["0.1", "v0.1.0", "0.1.0-beta.1", 0.1]) {
+      await withSkillsBundle(bundleMeta({ minCliVersion }), async (skillsDir) => {
+        await assert.rejects(
+          loadSkillsConfig(skillsDir, "0.2.0"),
+          /skills\/bundle\.json minCliVersion must be a three-part version/,
+          `minCliVersion ${JSON.stringify(minCliVersion)} must be rejected`,
+        );
+      });
+    }
+  });
+
+  it("rejects a malformed current CLI version instead of ignoring it", async () => {
+    for (const cliVersion of ["0.2", "v0.2.0", "0.2.0-rc.1", null]) {
+      await withSkillsBundle(bundleMeta(), async (skillsDir) => {
+        await assert.rejects(
+          loadSkillsConfig(skillsDir, cliVersion),
+          /expected CLI version must be a three-part version/,
+          `CLI version ${JSON.stringify(cliVersion)} must be rejected`,
+        );
+      });
+    }
+  });
+
+  it("keeps validating the bundle revision", async () => {
+    for (const revision of [0, 1.5, "2"]) {
+      await withSkillsBundle(bundleMeta({ revision }), async (skillsDir) => {
+        await assert.rejects(
+          loadSkillsConfig(skillsDir, "0.2.0"),
+          /skills\/bundle\.json revision must be a positive integer/,
+        );
+      });
+    }
+  });
+});
 
 describe("parsePublishArgs", () => {
   it("defaults to region cn, dry-run off and latest enabled", () => {

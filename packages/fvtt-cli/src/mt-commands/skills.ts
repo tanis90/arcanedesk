@@ -1,6 +1,7 @@
 import type { Command } from "commander";
 import type { CdpEndpoint } from "../cdp-client.js";
 import { CliError } from "../errors.js";
+import { installHubSkills } from "../mt-skills/hub-install.js";
 import { listBundledSkills } from "../mt-skills/list.js";
 import { pullSkills } from "../mt-skills/pull.js";
 import { buildSetupData } from "../mt-skills/setup.js";
@@ -27,6 +28,13 @@ interface PullCommandOptions {
   offline?: boolean;
   update?: boolean;
   skillsBaseUrl?: string;
+}
+
+interface InstallCommandOptions {
+  out: string;
+  dryRun?: boolean;
+  yes?: boolean;
+  update?: boolean;
 }
 
 function cdpEndpoint(command: Command): CdpEndpoint {
@@ -58,6 +66,23 @@ export function registerSkillCommands(program: Command, _ctx: MtCommandContext):
     .option("--json", "emit a JSON envelope")
     .action(async (_options: SetupCommandOptions, command: Command) => {
       const data = await buildSetupData({ endpoint: cdpEndpoint(command) });
+      emitSuccess({ data });
+    });
+
+  program
+    .command("install")
+    .description("Install or update the Arcane FVTT setup and router skills from this CLI package")
+    .requiredOption("--out <dir>", "agent skills directory that will contain both skill folders")
+    .option("--dry-run", "validate and print the install plan without writing")
+    .option("--yes", "apply pending changes (otherwise print the plan without writing)")
+    .option("--update", "replace directories previously installed by this command")
+    .action(async (options: InstallCommandOptions) => {
+      const data = await installHubSkills({
+        out: options.out,
+        dryRun: options.dryRun === true,
+        yes: options.yes === true,
+        update: options.update === true,
+      });
       emitSuccess({ data });
     });
 
