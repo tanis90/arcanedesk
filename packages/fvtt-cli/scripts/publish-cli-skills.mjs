@@ -2,7 +2,14 @@
 // Publish CLI skills to the immutable <root>/<rev>/ layout, then switch latest.json.
 // Credentials and storage targets reuse apps/desktop/scripts/publish-release.mjs;
 // runtime CLI code must never import from apps/.
+//
+// Re-publishing a revision is allowed only when every existing immutable object
+// is byte-for-byte identical to the local plan: each such object is downloaded
+// over the public URL, SHA-256 hashed locally, and reused without a PUT. Content
+// that differs is never overwritten (that would break the immutable contract),
+// and latest.json is not touched until every immutable object is confirmed.
 
+import crypto from "node:crypto";
 import fsp from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -70,6 +77,25 @@ async function readRemoteRevision(baseUrl, latestKey, tolerateFailure) {
   }
 }
 
+function sha256Hex(buffer) {
+  return crypto.createHash("sha256").update(buffer).digest("hex");
+}
+
+async function readExistingObject(fetchImpl, url, key) {
+  const response = await fetchImpl(url, {
+    cache: "no-store",
+    redirect: "error",
+    headers: { "accept-encoding": "identity" },
+    signal: AbortSignal.timeout(15_000),
+  });
+  if (response.status !== 200) {
+    throw new Error(
+      `immutable object already exists: ${key} but could not be read for verification (HTTP ${response.status})`,
+    );
+  }
+  return Buffer.from(await response.arrayBuffer());
+}
+
 export async function uploadAndVerify({
   client,
   plan,
@@ -78,6 +104,7 @@ export async function uploadAndVerify({
   baseUrl,
   skipLatest,
   verify = verifyUrl,
+  fetchImpl = fetch,
 }) {
   const workDir = await fsp.mkdtemp(path.join(os.tmpdir(), "arcane-cli-skills-publish-"));
   try {
@@ -88,6 +115,9 @@ export async function uploadAndVerify({
       { ...plan.immutable[1], body: manifestBytes.toString("utf8") },
     ];
 
+    // Never trust HEAD or Content-Length here: compare the full public payload
+    // against the plan hash before deciding that an existing object is reusable.
+    const reused = [];
     for (const object of uploadObjects) {
       let exists = false;
       try {
@@ -96,9 +126,23 @@ export async function uploadAndVerify({
       } catch (error) {
         if (Number(error?.status) !== 404) throw error;
       }
-      if (exists) throw new Error(`immutable object already exists: ${object.key} (bump skills/bundle.json)`);
+      if (!exists) continue;
+
+      const remoteBytes = await readExistingObject(fetchImpl, `${baseUrl}/${object.key}`, object.key);
+      const remoteSha256 = sha256Hex(remoteBytes);
+      if (remoteSha256 !== object.sha256) {
+        throw new Error(
+          `immutable object already exists: ${object.key} with different content `
+          + `(remote sha256 ${remoteSha256}, plan sha256 ${object.sha256}); bump skills/bundle.json`,
+        );
+      }
+      reused.push(object.key);
     }
-    for (const object of uploadObjects) await uploadObject(client, object);
+
+    const reusedKeys = new Set(reused);
+    for (const object of uploadObjects) {
+      if (!reusedKeys.has(object.key)) await uploadObject(client, object);
+    }
 
     for (const object of uploadObjects) {
       if (!(await verify(`${baseUrl}/${object.key}`, object.bytes, object.key))) {
@@ -107,14 +151,14 @@ export async function uploadAndVerify({
     }
     const uploaded = uploadObjects.map((object) => object.key);
     if (skipLatest === true) {
-      return { latestUpdated: false, uploaded };
+      return { latestUpdated: false, uploaded, reused };
     }
 
     await uploadObject(client, plan.latest);
     if (!(await verify(`${baseUrl}/${plan.latest.key}`, plan.latest.bytes, plan.latest.key))) {
       throw new Error("CLI skills latest.json failed verification; do NOT announce this publish");
     }
-    return { latestUpdated: true, uploaded: [...uploaded, plan.latest.key] };
+    return { latestUpdated: true, uploaded: [...uploaded, plan.latest.key], reused };
   } finally {
     await fsp.rm(workDir, { recursive: true, force: true }).catch(() => {});
   }
