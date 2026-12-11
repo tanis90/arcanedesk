@@ -187,7 +187,7 @@ describe("setup skills read model", () => {
     expect(skills.pullAllowed).toBe(true);
     expect(skills).not.toHaveProperty("reason");
     expect(result.json.data.next).toMatchObject({
-      update: expect.stringContaining("arcane-fvtt update"),
+      update: expect.stringContaining("arcanedesk-cli update"),
       updateCli: expect.stringContaining("update cli"),
       updateSkills: expect.stringContaining("update skills"),
       doctor: expect.stringContaining("doctor"),

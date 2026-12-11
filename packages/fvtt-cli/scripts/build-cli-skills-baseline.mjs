@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Build the npm-bundled skills baseline: dist/skills-baseline/{manifest.json,bundle.tar.gz}.
-// The manifest is the offline reference used by `arcane-fvtt skill pull --offline`
+// The manifest is the offline reference used by `arcanedesk-cli skill pull --offline`
 // and `skill list`; it must stay in sync with skills/bundle.json and package.json.
 
 import fsp from "node:fs/promises";

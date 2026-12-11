@@ -55,7 +55,7 @@ export async function buildUpdateCheck(options: UpdateCheckOptions): Promise<Upd
     cli: cliBlock(cliVersion, lookup),
     skills: setup.skills,
     next: {
-      check: "arcane-fvtt update --check",
+      check: "arcanedesk-cli update --check",
       cli: setup.next.updateCli,
       skills: setup.next.updateSkills,
       update: setup.next.update,

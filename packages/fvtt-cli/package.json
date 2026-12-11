@@ -1,10 +1,11 @@
 {
   "name": "@arcanedesk-cli/cli",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Typed direct-CDP CLI for Foundry Virtual Tabletop integrations",
   "license": "Apache-2.0",
   "type": "module",
   "bin": {
+    "arcanedesk-cli": "dist/cli.js",
     "arcane-fvtt": "dist/cli.js"
   },
   "exports": {

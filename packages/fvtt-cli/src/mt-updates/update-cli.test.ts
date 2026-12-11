@@ -11,7 +11,7 @@ const packageDirectory = fileURLToPath(new URL("../..", import.meta.url));
 const baselineDirectory = join(packageDirectory, "dist", "skills-baseline");
 const cliPackage = JSON.parse(
   await readFile(join(packageDirectory, "package.json"), "utf8")
-) as { version: string };
+) as { version: string; bin: Record<string, string> };
 const currentCliVersion = cliPackage.version;
 
 function bumpPatch(version: string): string {
@@ -152,24 +152,23 @@ async function createFakeBin(): Promise<FakeBin> {
     ].join("\n")
   );
 
-  await writeExecutable(
-    bin,
-    "arcane-fvtt",
-    [
-      "#!/usr/bin/env node",
-      'const { readFileSync } = require("node:fs");',
-      "const fixed = process.env.FAKE_CLI_VERSION;",
-      "const state = process.env.FAKE_INSTALL_STATE;",
-      "if (fixed) {",
-      "  process.stdout.write(`${fixed}\\n`);",
-      "} else if (state) {",
-      "  process.stdout.write(`${readFileSync(state, \"utf8\").trim()}\\n`);",
-      "} else {",
-      `  process.stdout.write("${currentCliVersion}\\n");`,
-      "}",
-      "",
-    ].join("\n")
-  );
+  const versionScript = [
+    "#!/usr/bin/env node",
+    'const { readFileSync } = require("node:fs");',
+    "const fixed = process.env.FAKE_CLI_VERSION;",
+    "const state = process.env.FAKE_INSTALL_STATE;",
+    "if (fixed) {",
+    "  process.stdout.write(`${fixed}\\n`);",
+    "} else if (state) {",
+    "  process.stdout.write(`${readFileSync(state, \"utf8\").trim()}\\n`);",
+    "} else {",
+    `  process.stdout.write("${currentCliVersion}\\n");`,
+    "}",
+    "",
+  ].join("\n");
+
+  await writeExecutable(bin, "arcanedesk-cli", versionScript);
+  await writeExecutable(bin, "arcane-fvtt", versionScript);
 
   return { directory, npmLog, installState };
 }
@@ -200,7 +199,7 @@ async function runUpdate(args: string[], options: RunUpdateOptions = {}): Promis
 
 const missingUrl = "http://127.0.0.1:1";
 
-describe("arcane-fvtt update --check", () => {
+describe("arcanedesk-cli update --check", () => {
   it("reports npm and skills status separately and keeps skills state on npm 404", async () => {
     const skills = await startSkillsServer();
     const skillHome = join(await temporaryDirectory(), "home", "skills");
@@ -259,12 +258,22 @@ describe("arcane-fvtt update --check", () => {
   });
 });
 
-describe("arcane-fvtt update cli", () => {
+describe("arcanedesk-cli update cli", () => {
   it("prints the CLI version", async () => {
     const result = await runUpdate(["--version"]);
 
     expect(result.code).toBe(0);
     expect(result.stdout.trim()).toBe(currentCliVersion);
+  });
+
+  it("uses arcanedesk-cli as the primary command and keeps arcane-fvtt as an alias", async () => {
+    expect(cliPackage.bin["arcanedesk-cli"]).toBe("dist/cli.js");
+    expect(cliPackage.bin["arcane-fvtt"]).toBe("dist/cli.js");
+
+    const result = await runUpdate(["--help"]);
+
+    expect(result.code).toBe(0);
+    expect(result.stdout).toContain("Usage: arcanedesk-cli");
   });
 
   it("installs the exact requested version with npm install -g and verifies it", async () => {
@@ -327,7 +336,7 @@ describe("arcane-fvtt update cli", () => {
     expect(existsSync(fakeBin.npmLog)).toBe(false);
   });
 
-  it("fails verification when arcane-fvtt --version reports another version", async () => {
+  it("fails verification when arcanedesk-cli --version reports another version", async () => {
     const fakeBin = await createFakeBin();
     const registry = await startRegistry(newerCliVersion);
 
@@ -355,7 +364,7 @@ describe("arcane-fvtt update cli", () => {
   });
 });
 
-describe("arcane-fvtt update skills", () => {
+describe("arcanedesk-cli update skills", () => {
   it("pulls a first bundle into an empty destination without --update", async () => {
     const skills = await startSkillsServer();
     const root = await temporaryDirectory();
@@ -449,7 +458,7 @@ describe("arcane-fvtt update skills", () => {
   });
 });
 
-describe("arcane-fvtt update", () => {
+describe("arcanedesk-cli update", () => {
   it("updates CLI first, then runs update skills in a fresh process", async () => {
     const fakeBin = await createFakeBin();
     const registry = await startRegistry(newerCliVersion);

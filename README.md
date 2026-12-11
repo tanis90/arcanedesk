@@ -27,9 +27,11 @@ one protocol implementation shared by all consumers.
 
 ## Packages
 
-- [`skills/`](skills/) — the canonical thin agent skills, `arcane-cli-setup`
-  and `arcane-cli-router`, installed from this GitHub repository with the
-  official Skills CLI. They are not a separate npm package.
+- [`skills/`](skills/) — the canonical thin agent skill `arcanedesk-cli`,
+  installed from this GitHub repository with the official Skills CLI. It is a
+  single entry with three files: `SKILL.md` checks state and routes, `setup.md`
+  installs and verifies, and `router.md` selects domain skills. It is not a
+  separate npm package.
 - [`@arcanedesk/foundry-sdk`](packages/foundry-sdk/README.md) — a
   transport-neutral TypeScript SDK with no runtime dependencies, used
   internally by the CLI, WebMCP module, and Desktop.
@@ -44,9 +46,10 @@ one protocol implementation shared by all consumers.
 
 The public npm release ships only `@arcanedesk-cli/cli`. The SDK remains
 an internal workspace package and is bundled into the CLI at build time. The
-thin skills are distributed through GitHub, not npm.
+thin agent skill is distributed through GitHub, not npm.
 
-The supported setup order is: thin skills → CLI → domain skill bundle → Router.
+The supported setup order is: `arcanedesk-cli` skill → CLI → domain skill
+bundle → task routing.
 
 The project is pre-release. Public APIs and package names may change before
 `1.0.0`.
@@ -64,25 +67,25 @@ hosted mirrors are not included in this repository or its release artifacts.
 
 ## Get started
 
-Install the two thin agent skills first with the official Skills CLI, then let
-Setup install the CLI:
+Install the single `arcanedesk-cli` agent skill first with the official Skills
+CLI, then let its setup guide install the CLI:
 
 ```shell
-npx skills add tanis90/arcanedesk --skill arcane-cli-setup arcane-cli-router --agent kimi-code-cli --copy -y
+npx skills add tanis90/arcanedesk --skill arcanedesk-cli --agent kimi-code-cli --copy -y
 ```
 
 Kimi Code CLI uses `.agents/skills/` for project installs and
 `~/.agents/skills/` for global installs (`-g`). Other agents can omit
 `--agent` and choose interactively. Updates use
-`npx skills update arcane-cli-setup arcane-cli-router -y` (add `-g` for a
-global install); the Skills CLI manages `skills-lock.json`, the source commit,
-and content hashes.
+`npx skills update arcanedesk-cli -y` (add `-g` for a global install); the
+Skills CLI manages `skills-lock.json`, the source commit, and content hashes.
 
-After that, `arcane-cli-setup` teaches and verifies
-`npm install -g @arcanedesk-cli/cli@latest`, then `arcane-fvtt skill pull`
-downloads the domain skill bundle. `arcane-cli-router` only routes tasks to the
-domain skills; it does not install anything. `arcane-fvtt install` remains a
-compatibility entry for CLI 0.2.0.
+After that, `SKILL.md` checks the real CLI and Skill state: `setup.md` teaches
+and verifies `npm install -g @arcanedesk-cli/cli@latest`, then
+`arcanedesk-cli skill pull` downloads the domain skill bundle, and `router.md`
+only routes tasks to the domain skills. The main command is `arcanedesk-cli`;
+`arcane-fvtt` remains a compatibility alias, and `arcane-fvtt install` is the
+legacy compatibility installer for CLI 0.2.0.
 
 From the repository root:
 
