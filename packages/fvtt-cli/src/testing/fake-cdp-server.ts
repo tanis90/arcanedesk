@@ -5,11 +5,16 @@ import vm from "node:vm";
 import { WebSocket, WebSocketServer } from "ws";
 import type { FakeFile, FakePage } from "./fake-page.js";
 
+export interface FakeScreenshot {
+  data: string;
+}
+
 export interface FakeTargetSpec {
   id?: string;
   url: string;
   title?: string;
   page: FakePage;
+  screenshot?: FakeScreenshot;
 }
 
 export interface FakeTarget {
@@ -19,6 +24,8 @@ export interface FakeTarget {
   url: string;
   webSocketDebuggerUrl: string;
   page: FakePage;
+  screenshot?: FakeScreenshot;
+  readonly screenshotCalls: Array<Record<string, unknown>>;
 }
 
 interface InternalTarget extends FakeTarget {
@@ -138,6 +145,8 @@ export class FakeCdpServer {
       url: spec.url,
       webSocketDebuggerUrl: `ws://127.0.0.1:${this.listeningPort}/devtools/page/${id}`,
       page: spec.page,
+      ...(spec.screenshot ? { screenshot: spec.screenshot } : {}),
+      screenshotCalls: [],
       frameId: `frame-${id}`,
       contextId: this.nextContextId++,
       sockets: new Set<WebSocket>(),
@@ -350,8 +359,13 @@ export class FakeCdpServer {
         return {};
       case "Page.bringToFront":
         return {};
-      case "Page.captureScreenshot":
-        throw new CdpDispatchError(-32000, "Fake page cannot capture screenshots");
+      case "Page.captureScreenshot": {
+        if (!target.screenshot) {
+          throw new CdpDispatchError(-32000, "Fake page cannot capture screenshots");
+        }
+        target.screenshotCalls.push({ ...params });
+        return { data: target.screenshot.data };
+      }
       case "Runtime.enable":
         this.emit(target, "Runtime.executionContextCreated", {
           context: this.contextDescription(target),

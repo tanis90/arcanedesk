@@ -112,6 +112,53 @@ async function assertMtCompatRouting(
   );
 }
 
+function hasMtCompatCandidate(error: CliError): boolean {
+  const candidates = (
+    error.details as { candidates?: Array<{ page?: unknown }> } | undefined
+  )?.candidates;
+  return (
+    Array.isArray(candidates) &&
+    candidates.some(
+      candidate =>
+        candidate?.page === "play" || candidate?.page === "lobby" || candidate?.page === "auth"
+    )
+  );
+}
+
+async function withScreenshotRuntime<T>(
+  command: Command,
+  fn: (runtime: FoundryRuntimeClient) => Promise<T>,
+): Promise<T> {
+  const opts = command.optsWithGlobals<GlobalOptions>();
+  let selection: Awaited<ReturnType<typeof selectPageTarget>>;
+  try {
+    selection = await selectPageTarget({
+      endpoint: {
+        host: opts.host,
+        port: Number.parseInt(opts.port, 10),
+      },
+      ...(opts.targetId ? { targetId: opts.targetId } : {}),
+      ...(opts.targetUrl ? { targetUrl: opts.targetUrl } : {}),
+      profile: parseProfileFlag(opts.profile ?? process.env.ARCANE_FVTT_PROFILE),
+      pageKinds: ["game", "join", "play", "lobby", "auth"],
+    });
+  } catch (error) {
+    if (error instanceof CliError && MTCOMPAT_FALLBACK_CODES.has(error.code)) {
+      if (error.code === "TARGET_UNAVAILABLE" && hasMtCompatCandidate(error)) throw error;
+      return withRuntime(command, fn);
+    }
+    throw error;
+  }
+
+  if (selection.profile !== "mtcompat") return withRuntime(command, fn);
+
+  const runtime = new FoundryRuntimeClient(selection.target);
+  return withRuntimeConnection(runtime, async () => {
+    if (opts.foreground) await runtime.bringToFront();
+    return fn(runtime);
+  });
+}
+
 async function withRuntime<T>(
   command: Command,
   fn: (runtime: FoundryRuntimeClient, target: Awaited<ReturnType<typeof findFoundryTarget>>) => Promise<T>,
@@ -564,14 +611,14 @@ async function main(): Promise<void> {
 
   program
     .command("screenshot")
-    .description("Capture the current Foundry browser viewport through CDP")
+    .description("Capture a Foundry /game or mtcompat play/lobby/auth browser page through CDP")
     .option("--out <path>", "Write PNG/JPEG bytes to this path")
     .option("--full-page", "Capture beyond the viewport")
     .option("--format <format>", "png or jpeg", "png")
     .action(async function (this: Command) {
       const opts = this.opts<{ out?: string; fullPage?: boolean; format?: string }>();
       const format = opts.format === "jpeg" ? "jpeg" : "png";
-      const result = await withRuntime(this, runtime =>
+      const result = await withScreenshotRuntime(this, runtime =>
         runtime.screenshot({ fullPage: !!opts.fullPage, format })
       );
       if (opts.out) {

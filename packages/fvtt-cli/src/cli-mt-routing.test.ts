@@ -1,3 +1,4 @@
+import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -9,23 +10,73 @@ import { fakePlayPage } from "./testing/fixtures/fake-play-page.js";
 import { runCli, withFakeCdp } from "./testing/run-cli.js";
 
 const packageDirectory = fileURLToPath(new URL("..", import.meta.url));
+const screenshotBytes = Buffer.from("mtcompat-screenshot-bytes");
+const screenshotData = screenshotBytes.toString("base64");
 
-function addPlayTarget(server: FakeCdpServer, id = "play"): string {
+function screenshotSpec(data: string | undefined): { screenshot?: { data: string } } {
+  return data ? { screenshot: { data } } : {};
+}
+
+function addPlayTarget(server: FakeCdpServer, id = "play", data?: string): string {
   const url = `${server.origin}/user-files/compat/play.html?campaign=c1`;
-  server.addTarget({ id, url, title: "Arcane Play", page: fakePlayPage({ url }) });
+  server.addTarget({
+    id,
+    url,
+    title: "Arcane Play",
+    page: fakePlayPage({ url }),
+    ...screenshotSpec(data),
+  });
   return url;
 }
 
-function addLobbyTarget(server: FakeCdpServer, id = "lobby"): string {
-  const url = `${server.origin}/user-files/compat/lobby.html`;
-  server.addTarget({ id, url, title: "Arcane Lobby", page: fakeLobbyPage({ url }) });
+function addLobbyTarget(
+  server: FakeCdpServer,
+  id = "lobby",
+  data?: string,
+  directory = "compat"
+): string {
+  const url = `${server.origin}/user-files/${directory}/lobby.html`;
+  server.addTarget({
+    id,
+    url,
+    title: "Arcane Lobby",
+    page: fakeLobbyPage({ url }),
+    ...screenshotSpec(data),
+  });
   return url;
 }
 
-function addFoundryTarget(server: FakeCdpServer, id = "game"): string {
+function addAuthTarget(server: FakeCdpServer, id = "auth", data?: string): string {
+  const url = `${server.origin}/auth/realms/arcanevtt/protocol/openid-connect/auth?client_id=arcanevtt`;
+  server.addTarget({
+    id,
+    url,
+    title: "Sign in",
+    page: createFakePage({ kind: "auth", url }),
+    ...screenshotSpec(data),
+  });
+  return url;
+}
+
+function addFoundryTarget(server: FakeCdpServer, id = "game", data?: string): string {
   const url = `http://localhost:${server.port}/game`;
-  server.addTarget({ id, url, title: "Foundry", page: createFakePage({ kind: "other", url }) });
+  server.addTarget({
+    id,
+    url,
+    title: "Foundry",
+    page: createFakePage({ kind: "other", url }),
+    ...screenshotSpec(data),
+  });
   return url;
+}
+
+async function withTempDir(fn: (directory: string) => Promise<void>): Promise<void> {
+  const directory = await mkdtemp(join(tmpdir(), "arcanedesk-screenshot-"));
+  try {
+    await fn(directory);
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
 }
 
 describe("cli mtcompat routing", () => {
@@ -207,6 +258,84 @@ describe("cli mtcompat routing", () => {
         cwd: packageDirectory,
       });
       expect(search.json.error.code).not.toBe("LOGIN_REQUIRED");
+    });
+  });
+
+  it.each([
+    { page: "lobby", addTarget: addLobbyTarget },
+    { page: "play", addTarget: addPlayTarget },
+    { page: "auth", addTarget: addAuthTarget },
+  ])("captures an mtcompat $page page to --out without the Foundry runtime", async ({ page, addTarget }) => {
+    await withFakeCdp([], async server => {
+      addTarget(server, page, screenshotData);
+      await withTempDir(async directory => {
+        const out = join(directory, "shot.png");
+
+        const result = await runCli(["screenshot", "--out", out], {
+          port: server.port,
+          cwd: packageDirectory,
+        });
+
+        expect(result.code).toBe(0);
+        expect(result.json).toMatchObject({ ok: true, data: { path: out, format: "png" } });
+        expect(await readFile(out)).toEqual(screenshotBytes);
+        expect(server.targets.find(target => target.id === page)?.screenshotCalls).toEqual([
+          { format: "png", captureBeyondViewport: false },
+        ]);
+      });
+    });
+  });
+
+  it("captures a Foundry /game page with --full-page and --format", async () => {
+    await withFakeCdp([], async server => {
+      addFoundryTarget(server, "game", screenshotData);
+      await withTempDir(async directory => {
+        const out = join(directory, "shot.jpeg");
+
+        const result = await runCli(
+          ["screenshot", "--out", out, "--full-page", "--format", "jpeg"],
+          { port: server.port, cwd: packageDirectory, env: { ARCANE_FVTT_PROFILE_OVERRIDES: "{}" } }
+        );
+
+        expect(result.code).toBe(0);
+        expect(result.json).toMatchObject({ ok: true, data: { path: out, format: "jpeg" } });
+        expect(await readFile(out)).toEqual(screenshotBytes);
+        expect(server.targets.find(target => target.id === "game")?.screenshotCalls).toEqual([
+          { format: "jpeg", captureBeyondViewport: true },
+        ]);
+      });
+    });
+  });
+
+  it("keeps mtcompat disambiguation and honors --target-id or --target-url", async () => {
+    await withFakeCdp([], async server => {
+      const firstUrl = addLobbyTarget(server, "lobby-1", screenshotData, "compat-a");
+      const secondBytes = Buffer.from("second-lobby-screenshot-bytes");
+      addLobbyTarget(server, "lobby-2", secondBytes.toString("base64"), "compat-b");
+
+      await withTempDir(async directory => {
+        const ambiguous = await runCli(["screenshot", "--out", join(directory, "x.png")], {
+          port: server.port,
+          cwd: packageDirectory,
+        });
+        expect(ambiguous.code).toBe(1);
+        expect(ambiguous.json.error.code).toBe("TARGET_UNAVAILABLE");
+        expect(ambiguous.json.error.details.candidates).toHaveLength(2);
+
+        const byId = await runCli(
+          ["screenshot", "--target-id", "lobby-2", "--out", join(directory, "by-id.png")],
+          { port: server.port, cwd: packageDirectory }
+        );
+        expect(byId.code).toBe(0);
+        expect(await readFile(join(directory, "by-id.png"))).toEqual(secondBytes);
+
+        const byUrl = await runCli(
+          ["screenshot", "--target-url", firstUrl, "--out", join(directory, "by-url.png")],
+          { port: server.port, cwd: packageDirectory }
+        );
+        expect(byUrl.code).toBe(0);
+        expect(await readFile(join(directory, "by-url.png"))).toEqual(screenshotBytes);
+      });
     });
   });
 });
