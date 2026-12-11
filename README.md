@@ -14,6 +14,9 @@ the Agent and user operate the same browser view and signed-in session.
 This repository is an SDK-first npm workspace:
 
 ```text
+@arcanedesk-cli/skill-hub
+└── @arcane-fvtt-setup / @arcane-fvtt-router  (thin agent skills)
+
 @arcanedesk/foundry-sdk
 ├── @arcanedesk-cli/cli  (Chrome DevTools Protocol transport)
 ├── @arcanedesk/foundry-webmcp (Codex built-in browser / WebMCP transport)
@@ -27,6 +30,10 @@ one protocol implementation shared by all consumers.
 
 ## Packages
 
+- [`@arcanedesk-cli/skill-hub`](packages/skill-hub/README.md) — a zero-dependency
+  installer for the two thin agent skills, `arcane-fvtt-setup` and
+  `arcane-fvtt-router`. It is the primary entry point for installing and
+  updating those skills.
 - [`@arcanedesk/foundry-sdk`](packages/foundry-sdk/README.md) — a
   transport-neutral TypeScript SDK with no runtime dependencies, used
   internally by the CLI, WebMCP module, and Desktop.
@@ -39,8 +46,11 @@ one protocol implementation shared by all consumers.
 - [`arcane-desktop`](apps/desktop/README.md) — the Electron application for
   Windows and macOS.
 
-The first public npm release ships only `@arcanedesk-cli/cli`. The SDK remains
-an internal workspace package and is bundled into the CLI at build time.
+The public npm release ships `@arcanedesk-cli/skill-hub` and
+`@arcanedesk-cli/cli`. The SDK remains an internal workspace package and is
+bundled into the CLI at build time.
+
+The supported setup order is: thin skills → CLI → domain skill bundle → Router.
 
 The project is pre-release. Public APIs and package names may change before
 `1.0.0`.
@@ -58,6 +68,19 @@ hosted mirrors are not included in this repository or its release artifacts.
 
 ## Get started
 
+Install the two thin agent skills first, then let Setup install the CLI:
+
+```shell
+npx @arcanedesk-cli/skill-hub install --out <agent-skills-dir> --dry-run
+npx @arcanedesk-cli/skill-hub install --out <agent-skills-dir> --yes
+```
+
+After that, `arcane-fvtt-setup` teaches and verifies
+`npm install -g @arcanedesk-cli/cli@latest`, then `arcane-fvtt skill pull`
+downloads the domain skill bundle. `arcane-fvtt-router` only routes tasks to the
+domain skills; it does not install anything. `npx @arcanedesk-cli/cli install`
+remains a compatibility entry for CLI 0.2.0.
+
 From the repository root:
 
 ```shell
@@ -73,6 +96,7 @@ Common focused commands:
 
 ```shell
 npm test --workspace @arcanedesk/foundry-sdk
+npm test --workspace @arcanedesk-cli/skill-hub
 npm test --workspace @arcanedesk-cli/cli
 npm run check --workspace @arcanedesk/foundry-webmcp
 npm test --workspace arcane-desktop
