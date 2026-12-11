@@ -1,17 +1,17 @@
 ---
-name: arcane-fvtt-router
-slug: arcane-fvtt-router
-displayName: Arcane FVTT Router
+name: arcane-cli-router
+slug: arcane-cli-router
+displayName: Arcane CLI Router
 version: 1.2.0
 description: Arcane CLI（arcane-fvtt）的稳定路由入口。当任务涉及奥法地图 mtcompat 的 lobby/play/prep/合集/排障，或需要决定加载哪个 arcane-cli-* skill 时使用。先确认可信的 Setup 结果，再按任务只加载 arcane-cli-shared 和对应的领域 skill，不默认读取整包。
 requires-cli: ">=0.2.0"
 license: Apache-2.0
-homepage: https://github.com/tanis90/arcanedesk/tree/main/packages/skill-hub
+homepage: https://github.com/tanis90/arcanedesk/tree/main/skills
 ---
 
 # Arcane CLI 路由
 
-本 skill 只做路由，不重复领域规程。稳定入口只有 Setup 和 Router 两个，二者由 npm 包 `@arcanedesk-cli/skill-hub` 独立安装；领域内容由 CLI 的 `skill pull` 整包下发后由 Agent 原生加载。
+本 skill 只做路由，不重复领域规程。稳定入口只有 Setup 和 Router 两个，二者由官方 Skills CLI 从 GitHub 仓库根 `skills/` 安装；领域内容由 CLI 的 `skill pull` 整包下发后由 Agent 原生加载。
 
 ## 1. 先确认可信 Setup
 
@@ -19,10 +19,10 @@ homepage: https://github.com/tanis90/arcanedesk/tree/main/packages/skill-hub
 - 没有 Setup 结果，或结果来自旧会话、网络失败、`installedValid:false` 时，先读取并执行：
 
 ```text
-../arcane-fvtt-setup/SKILL.md
+../arcane-cli-setup/SKILL.md
 ```
 
-- 找不到 `../arcane-fvtt-setup/SKILL.md` 时，说明 Setup/Router 尚未安装到当前 Agent Skill 目录；让用户执行 `npx @arcanedesk-cli/skill-hub install --out <agent-skills-dir> --dry-run` 查看计划，确认后再加 `--yes`。不要手工复制或猜路径。
+- 找不到 `../arcane-cli-setup/SKILL.md` 时，说明 Setup/Router 尚未安装到当前 Agent Skill 目录；让用户执行 `npx skills add tanis90/arcanedesk --skill arcane-cli-setup arcane-cli-router --agent kimi-code-cli --copy -y`（其它 Agent 可省略 `--agent`，交互选择）。不要手工复制或猜路径。
 - CLI 尚未安装时，由 Setup 教用户执行 `npm install -g @arcanedesk-cli/cli@latest`，再用 `arcane-fvtt skill pull` 下发领域包。`arcane-fvtt install` 只是 CLI 0.2.0 的兼容入口，不是 Router 的主路径。
 - 不凭对话记忆推断 CLI 版本、Skill revision、页面 URL 或登录身份；这些以命令的真实输出为准。
 

@@ -17,12 +17,11 @@ The CLI owns CDP connection, target selection, command parsing, and JSON output.
 
 ## Install
 
-The supported setup order is: install the thin skills with
-[`@arcanedesk-cli/skill-hub`](../skill-hub/README.md), let `arcane-fvtt-setup`
-install or update this CLI, pull the domain skill bundle with
-`arcane-fvtt skill pull`, then let `arcane-fvtt-router` route tasks. The CLI
-remains the active source for CLI install and update; it is not an offline
-fallback for anything else.
+The supported setup order is: install the thin skills from this GitHub
+repository with the official Skills CLI, let `arcane-cli-setup` install or
+update this CLI, pull the domain skill bundle with `arcane-fvtt skill pull`,
+then let `arcane-cli-router` route tasks. The CLI remains the formal entry for
+CLI install and update; it is not an offline fallback for anything else.
 
 ```bash
 npm install --global @arcanedesk-cli/cli
@@ -44,19 +43,24 @@ node packages/fvtt-cli/dist/cli.js --help
 
 ## Compatibility: install the setup and router skills from the CLI
 
-The primary installer for the two thin agent skills is the zero-dependency
-package [`@arcanedesk-cli/skill-hub`](../skill-hub/README.md):
+The primary installer for the two thin agent skills is the official Skills CLI,
+using the canonical `skills/` directory at the root of this GitHub repository:
 
 ```bash
-npx @arcanedesk-cli/skill-hub install --out <agent-skills-dir> --dry-run
-npx @arcanedesk-cli/skill-hub install --out <agent-skills-dir> --yes
-npx @arcanedesk-cli/skill-hub install --out <agent-skills-dir> --update --yes
+npx skills add tanis90/arcanedesk --skill arcane-cli-setup arcane-cli-router --agent kimi-code-cli --copy -y
 ```
+
+Kimi Code CLI uses `.agents/skills/` for project installs and
+`~/.agents/skills/` for global installs. Other agents can omit `--agent` and
+choose interactively. Updates use
+`npx skills update arcane-cli-setup arcane-cli-router -y`, adding `-g` for a
+global install. The Skills CLI manages `skills-lock.json`, the source commit,
+and content hashes; no separate npm package or release workflow is needed.
 
 The top-level `install` command below is retained as a compatibility entry for
 CLI 0.2.0. It copies the same two skills out of the installed CLI package; it
 does not download remote content, install domain bundles, modify `PATH`, or
-change agent configuration. Use `@arcanedesk-cli/skill-hub` for new installs and
+change agent configuration. Use the official Skills CLI for new installs and
 updates.
 
 ```bash
@@ -102,10 +106,9 @@ the skill frontmatter version, and the `SKILL.md` SHA-256. Behavior:
 - Directory and file modes follow the existing `skill pull` behavior
   (`0700`/`0600` where POSIX modes apply).
 
-The compatibility command writes `source=@arcanedesk-cli/cli/skill-hub`.
-`@arcanedesk-cli/skill-hub` can migrate an unmodified 0.2.0 install on explicit
-`--update`; manifests written by the new package are not migrated back by the
-old CLI installer.
+The compatibility command writes its own `.arcane-fvtt-install.json` metadata.
+New installs and updates use the official Skills CLI and its
+`skills-lock.json`, not the CLI's compatibility installer.
 
 ## Connect to a browser
 

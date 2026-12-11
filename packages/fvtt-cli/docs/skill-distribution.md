@@ -4,19 +4,19 @@
 
 ## 1. 目标与结论
 
-- Hub 上长期只保留 `arcane-fvtt-setup` 与 `arcane-fvtt-router` 两个稳定 Skill，不随领域规程频繁更新。
-- 这两个薄 Skill 由独立零依赖 npm 包 `@arcanedesk-cli/skill-hub` 分发，由 `install` 命令写入用户显式指定的 Agent Skill 目录；不走远程注入，也不改领域整包的下发模型。
+- Hub 上长期只保留 `arcane-cli-setup` 与 `arcane-cli-router` 两个稳定 Skill，不随领域规程频繁更新。
+- 这两个薄 Skill 以 GitHub 仓库根 `skills/` 为 canonical 位置，由官方 Skills CLI（`npx skills add tanis90/arcanedesk`）发现和安装；不单独发布 npm 包，不走远程注入，也不改领域整包的下发模型。
 - 其它领域 Skill 由一个目录整包下发，Agent 按自己的仓库规则安放并原生渐进式加载。
-- 固定顺序：先装薄 Skill（`@arcanedesk-cli/skill-hub`）→ Setup 安装/升级 CLI（`@arcanedesk-cli/cli`）→ `skill pull` 下发领域包 → Router 按任务路由。
+- 固定顺序：官方 Skills CLI 安装薄 Skill → Setup 安装/升级 CLI（`@arcanedesk-cli/cli`）→ `skill pull` 下发领域包 → Router 按任务路由。
 - 不做 `skill search`，不把远端 Skill 文本直接注入模型，不要求每次改内容都更新各个 Hub。
-- Skill 沿用 Desk 的 `latest.json + revision + manifest` 更新模型。
-- CLI 推荐通过 npm 分发，OSS 只负责 Skill 内容，不维护第二套 CLI 活跃发布真源。
-- 公开 npm 发布 `@arcanedesk-cli/skill-hub` 与 `@arcanedesk-cli/cli`；内部 `@arcanedesk/foundry-sdk` 在构建时内嵌进 CLI，不作为公开包发布。
+- 薄 Skill 不沿用 Desk 的 `latest.json + revision + manifest` 发布模型；GitHub `main` 更新后，Skills CLI 通过 `skills-lock.json`、来源 commit 和内容 hash 发现并更新。领域 Skill 包仍沿用 `latest.json + revision + manifest`。
+- CLI 推荐通过 npm 分发，OSS 只负责领域 Skill 内容，不维护第二套 CLI 活跃发布真源。
+- 公开 npm 只发布 `@arcanedesk-cli/cli`；内部 `@arcanedesk/foundry-sdk` 在构建时内嵌进 CLI，不作为公开包发布。
 - Setup 默认只做纯 CLI 安装/更新，不把“更新 CLI”和“更新全量 Skill”隐式绑定。
 
 ## 2. 两个稳定 Skill
 
-### 2.1 `arcane-fvtt-setup`
+### 2.1 `arcane-cli-setup`
 
 职责：
 
@@ -28,40 +28,47 @@
 
 Setup 不创建战役、角色、文档，不修改 SaaS 数据，不覆盖用户其它 Skill。没有真实只读调用时，只能报告“CLI 与 Skill 已安装，奥法地图连接尚未验证”。
 
-### 2.2 `arcane-fvtt-router`
+### 2.2 `arcane-cli-router`
 
 只保存稳定路由规则：
 
-1. 本回合没有可信 Setup 结果时，先读取并执行 `../arcane-fvtt-setup/SKILL.md`。
+1. 本回合没有可信 Setup 结果时，先读取并执行 `../arcane-cli-setup/SKILL.md`。
 2. 根据任务加载相应领域 Skill，不默认读取整包。
 3. 领域不明确时查看 CLI `--help` 或候选说明，不猜命令。
 4. 报告实际使用的 Skill 和 revision。
 
 Agent 原生 skill description 可以承担发现与路由时，不另造搜索命令。
 
-### 2.3 薄 Skill 的 npm/npx 安装入口
+### 2.3 薄 Skill 的官方 Skills CLI 安装入口
 
-Setup 与 Router 不需要用户手工复制，也不通过 `skill pull` 下发。独立零依赖 npm 包 `@arcanedesk-cli/skill-hub` 固定携带 `skills/arcane-fvtt-setup` 与 `skills/arcane-fvtt-router`，由 `arcane-skill-hub install` 子命令安装；包内不依赖 `@arcanedesk-cli/cli`、Foundry SDK、commander 或任何运行时依赖：
+Setup 与 Router 不需要用户手工复制，也不通过 `skill pull` 下发。两个 canonical `SKILL.md` 位于 GitHub 仓库根 `skills/arcane-cli-setup` 与 `skills/arcane-cli-router`，由官方 Skills CLI 直接发现和安装：
 
 ```bash
-npx @arcanedesk-cli/skill-hub install --out <agent-skills-dir> --dry-run
-npx @arcanedesk-cli/skill-hub install --out <agent-skills-dir> --yes
-npx @arcanedesk-cli/skill-hub install --out <agent-skills-dir> --update --yes
+npx skills add tanis90/arcanedesk --skill arcane-cli-setup arcane-cli-router --agent kimi-code-cli --copy -y
 ```
 
 行为边界：
 
-- `--out` 必填，命令不猜全局目录；只创建 `<out>/arcane-fvtt-setup` 与 `<out>/arcane-fvtt-router`，每个目录只有 `SKILL.md` 和隐藏 manifest `.arcane-fvtt-install.json`。
-- manifest 记录 `source=@arcanedesk-cli/skill-hub`、`sourceVersion`（当前 skill-hub 版本，初始 `0.1.0`）、`skillVersion`（初始 `1.2.0`）和 `SKILL.md` SHA-256；相同 sourceVersion 与 hash 重复执行返回 `unchanged`。
-- `--dry-run` 零写入并输出同结构计划；有变更但缺 `--yes` 时同样只输出计划。版本或内容变化必须显式 `--update`。
-- 目标目录无 manifest 时以 `OUTPUT_FILE_EXISTS` 拒绝覆盖；受管目录被改 `SKILL.md`、缺文件、追加额外文件或 manifest 无效时拒绝更新，不静默修复或删除用户内容。
-- 两个 slug 先完整校验再写；staging 与备份位于目标父目录，失败回滚并清理，不同目录的其它 Agent Skill 不受影响。
-- 不联网、不安装领域包、不改 PATH 或 Agent 配置、不使用 `postinstall`。
-- 领域内容仍由第 3 节的 `skill pull` 远程 revision 整包下发；npm/npx 入口只负责两个薄 Skill，不是远程 Skill 注入器。
+- `--skill` 接受一个或多个 Skill 名称，也支持 glob；上面一次安装两个薄 Skill。
+- Kimi Code CLI 的项目级路径是 `.agents/skills/`，全局路径是 `~/.agents/skills/`；`--agent kimi-code-cli` 指定 Kimi，`-g` 使用全局作用域。
+- 其它 Agent 可省略 `--agent`，由 Skills CLI 交互选择目标 Agent；`--copy` 使用复制而不是符号链接。
+- Skills CLI 自己维护 `skills-lock.json`、来源 commit 和内容 hash；不存在自制的 `.arcane-fvtt-install.json` manifest。
+- GitHub `main` 更新后，Skills CLI 即可发现并更新，不需要另发 npm 包、维护额外发布 workflow 或配置 token。
+- 领域内容仍由第 3 节的 `skill pull` 远程 revision 整包下发；薄 Skill 的 GitHub 分发只负责 Setup 与 Router，不是领域 Skill 注入器。
 
-CLI 0.2.0 的用户已有 `source=@arcanedesk-cli/cli/skill-hub` 的受管安装。文件集、`SKILL.md` 哈希和 frontmatter version 仍与旧 manifest 完全一致时，新包允许在显式 `--update` 下迁移到新 source；任何用户修改仍拒绝。新包写出的 manifest 不由旧 CLI 安装器回迁。
+更新已安装的薄 Skill：
 
-CLI 的 `arcane-fvtt install`（或 `npx @arcanedesk-cli/cli install`）只保留为兼容入口，从 CLI 包复制同一对薄 Skill。新安装和更新一律使用 `@arcanedesk-cli/skill-hub`；CLI 自身的安装与升级继续走 npm，不是离线备用。
+```bash
+npx skills update arcane-cli-setup arcane-cli-router -y
+```
+
+全局安装加 `-g`：
+
+```bash
+npx skills update arcane-cli-setup arcane-cli-router -g -y
+```
+
+CLI 的 `arcane-fvtt install` 只保留为 CLI 0.2.0 的兼容入口，从 CLI 包复制同一对薄 Skill；它的 `.arcane-fvtt-install.json` 与旧 `source` 字段不作为新安装设计。新安装和更新使用官方 Skills CLI；CLI 自身的安装与升级继续走 npm，不是离线备用。
 
 ## 3. Skill 一把下发
 
@@ -159,14 +166,13 @@ desktop/arcane-desk/cli-skills/<revision>/bundle.tar.gz
 
 ### 5.1 发布包
 
-公开 npm 包有两个：
+公开 npm 包只有一个：
 
 ```text
-@arcanedesk-cli/skill-hub   (bin: arcane-skill-hub, version 0.1.0, Node >=24 <25)
 @arcanedesk-cli/cli         (bin: arcane-fvtt, version 0.2.0, Node >=24 <25)
 ```
 
-`@arcanedesk-cli/skill-hub` 是纯 Node ESM、零运行时依赖、无构建步骤的薄安装器，包内自带两个 canonical `SKILL.md`；`files` 只包含 `src`、`skills`、`README.md`、`LICENSE`、`NOTICE`，没有消费者 `install`/`postinstall`。
+两个薄 Skill 不走 npm，而是以 GitHub 仓库根 `skills/` 为 canonical 位置，由官方 Skills CLI 安装和更新。
 
 `@arcanedesk/foundry-sdk` 保持仓库内现有包名，继续供 Desktop、WebMCP 和 CLI 构建依赖使用；公开 npm 版本不发布它，用户不需要也不应该单独安装。
 
@@ -180,17 +186,16 @@ CLI 对 SDK 的依赖放在 `devDependencies` 并钉精确版本，运行时 `de
 
 ### 5.2 包内容与体积
 
-2026-12-10 对当前 CLI/SDK 工作树、2026-12-11 对 skill-hub 执行 `npm pack --dry-run --ignore-scripts --json` 的实测：
+2026-12-10 对当前 CLI/SDK 工作树执行 `npm pack --dry-run --ignore-scripts --json` 的实测：
 
 | 包 | 压缩包 | 解包 | 说明 |
 | --- | ---: | ---: | --- |
-| `@arcanedesk-cli/skill-hub` | 17,241 bytes（约 17 KiB） | 51,058 bytes（约 50 KiB） | 公开发布包之一，纯 ESM，无构建、无运行时依赖 |
-| `@arcanedesk-cli/cli` | 363,976 bytes（约 356 KiB） | 1,643,951 bytes（约 1.57 MiB） | 公开发布包之一，已内嵌 SDK |
+| `@arcanedesk-cli/cli` | 363,976 bytes（约 356 KiB） | 1,643,951 bytes（约 1.57 MiB） | 公开发布包，已内嵌 SDK |
 | `@arcanedesk/foundry-sdk` | 146,981 bytes（约 144 KiB） | 668,222 bytes（约 653 KiB） | 仅内部打包验收，不发布 |
 
 CLI 仍是小型纯 JavaScript 包，不需要原生二进制，也不应内置 Node、Chromium、Foundry、战役数据或游戏内容包。Node `>=24 <25` 是显式外部环境要求。
 
-CLI 发布包只包含编译后的 `dist/`、必要的离线 Skill baseline、README、LICENSE 和 NOTICE。`dist/cli.js` 是内嵌 SDK 的 esbuild bundle；其余 `dist/` 编译产物用于保持编译模块路径可用。包内不得出现测试、`src/`、`testing/`、`node_modules`、SDK tarball、浏览器、用户配置或生产数据。`@arcanedesk-cli/skill-hub` 发布包直接携带 `src/`、canonical `skills/`、README、LICENSE 和 NOTICE，不包含测试、发布脚本或 `node_modules`。
+CLI 发布包只包含编译后的 `dist/`、必要的离线 Skill baseline、README、LICENSE 和 NOTICE。`dist/cli.js` 是内嵌 SDK 的 esbuild bundle；其余 `dist/` 编译产物用于保持编译模块路径可用。包内不得出现测试、`src/`、`testing/`、`node_modules`、SDK tarball、浏览器、用户配置或生产数据。
 
 保持纯 JavaScript、跨平台 npm shim：
 
@@ -206,11 +211,11 @@ CLI 发布包只包含编译后的 `dist/`、必要的离线 Skill baseline、RE
 - 首次 `stage` 只用于创建包设置页和配置 npm Trusted Publisher，不能移动 `latest`；配置完成后立即撤销 bootstrap token。
 - 后续正式版本从匹配的 `cli-v<version>` tag 出发：版本检查 → 全量验证 → `npm pack` 内容检查 → Linux/macOS/Windows tarball 安装与 `arcane-fvtt --version`、`--help`、`skill pull --offline` 冒烟 → OIDC direct `npm publish --provenance`。正常发版不要求 npm 2FA、长期 Token 或逐次 staged publishing，与 Desktop App 自动发版同级。
 - 正式 tag 的 `publish` 在三平台 tarball 验收后以 `--tag latest` 发布，并立即做 registry 安装验收；`verify` 也可在已发布版本验收后通过 OIDC `dist-tag` 提升 `latest`。`next` 只用于候选验证，不得改动 `latest`。
-- CLI 发布 workflow 固定为 `cli-npm-release.yml`；薄 Skill 包使用独立的 `skill-hub-npm-release.yml`。每个包各自只有一套发布流水线。
-- 发布 job 使用 `npm-production` Environment，Skill 发布使用 `oss-production`；两者均已创建，用于权限和渠道隔离，不要求每次人工审批。
+- CLI 发布 workflow 固定为 `cli-npm-release.yml`；薄 Skill 随 GitHub `main` 更新，不新建发布流水线。
+- 发布 job 使用 `npm-production` Environment，领域 Skill 发布使用 `oss-production`；两者均已创建，用于权限和渠道隔离，不要求每次人工审批。
 - 发布 runner 使用 Node 24，并显式安装/核对支持 OIDC trusted publishing 与 dist-tag 的 npm CLI；不能只依赖 Node 自带的 npm 版本。
-- npm 发布 scope 为 `arcanedesk-cli`，公开包名为 `@arcanedesk-cli/skill-hub` 与 `@arcanedesk-cli/cli`；不得把 Token 写入仓库或日志。
-- OSS 只上传 Skill bundle（`latest.json`、manifest、`bundle.tar.gz`），不上传 CLI 或 skill-hub tarball；npm 是这两个包的唯一活跃发布真源。
+- npm 发布 scope 为 `arcanedesk-cli`，公开包名为 `@arcanedesk-cli/cli`；不得把 Token 写入仓库或日志。
+- OSS 只上传领域 Skill bundle（`latest.json`、manifest、`bundle.tar.gz`），不上传 CLI tarball；npm 是 CLI 的唯一活跃发布真源。
 
 `cli-npm-release.yml` 的发布/验收模式为：
 
@@ -231,7 +236,7 @@ CLI 发布包只包含编译后的 `dist/`、必要的离线 Skill baseline、RE
 
 ## 7. 最小验收链
 
-1. `npx @arcanedesk-cli/skill-hub install --out <agent-skills-dir> --dry-run` 查看计划，确认后加 `--yes` 安装 Setup 与 Router；核对两个目录、manifest source 和 `SKILL.md` SHA-256。
+1. `npx skills add tanis90/arcanedesk --skill arcane-cli-setup arcane-cli-router --agent kimi-code-cli --copy -y` 安装 Setup 与 Router；核对 `skills-lock.json` 的来源与两个 `SKILL.md` 的 version。
 2. 由 Setup 执行 `npm install -g @arcanedesk-cli/cli@<精确版本>`，核对 bin、Node 版本和实际安装版本；不要要求安装 `@arcanedesk/foundry-sdk`。
 3. `setup --json` 显示 CLI、installed/bundled/latest revision 与 `updateAvailable`。
 4. `skill pull` 一次性下载，核对 revision、manifest、fileCount 和内容目录。
@@ -263,7 +268,7 @@ npm --version
 
 1. **更新读模型**：补齐 `setup --json` 的 `installedRevision`、`latestRevision`、`bundledRevision`、`updateAvailable`、兼容性和实际目录。
 2. **CLI 更新**：实现或收敛 `update cli` 为 npm 安装与版本核验的薄封装；`update --check` 保持只读；不增加 OSS CLI 更新器。
-3. **Setup/Router**：编写最小稳定 Skill，落实 `@arcanedesk-cli/skill-hub install` 安装两个薄 Skill、Setup 安装 CLI、`skill pull` 下发领域内容、Agent 原生目录安放、Router 渐进式加载和真实只读验收。
+3. **Setup/Router**：编写最小稳定 Skill，落实官方 Skills CLI 从根 `skills/` 安装两个薄 Skill、Setup 安装 CLI、`skill pull` 下发领域内容、Agent 原生目录安放、Router 渐进式加载和真实只读验收。
 4. **npm 发布工程**：完善包内容与精确依赖、版本检查、跨平台安装冒烟、provenance/trusted publishing 工作流和发布回执。
 5. **测试**：覆盖首次安装、重复执行、revision 更新、拒绝降级、`minCliVersion` 拦截、断网、哈希错误、撤销和 Windows 环境；保留本地证据。
 6. **交付**：提交实现 PR、发布候选包、Setup/Router 送审材料和验证报告；未经最终授权不执行 npm 正式发布、生产 OSS 切换或 Hub 上架。
@@ -306,6 +311,6 @@ cli-v<version> tag → CI 验证与构建 → Linux/macOS/Windows tarball 安装
 ### 首发前现状核查（2026-12-10）
 
 - `cli-skills/latest.json` 与 r2 manifest 目前均为 404，表示 Skill 尚未正式发布；首次发布前应以缺失处理，不能伪造已安装/最新 revision。
-- npm 已发布 `@arcanedesk-cli/cli@0.2.0`；新 `@arcanedesk-cli/skill-hub` 首发需要 `arcanedesk-cli` scope、发布账号和 trusted publisher 配置。公开版本包含这两个包，不发布 `@arcanedesk/foundry-sdk`。
+- npm 已发布 `@arcanedesk-cli/cli@0.2.0`；薄 Skill 不再单独发 npm 包，GitHub `main` 更新后由官方 Skills CLI 发现和更新。不发布 `@arcanedesk/foundry-sdk`。
 - GitHub 仓库已有 `OSS_RELEASE_KEY_ID` / `OSS_RELEASE_KEY_SECRET`，可评审后复用，不默认新办 OSS 密钥。
 - `npm-production` 与 `oss-production` Environment 已创建；首次 stage 只用于 bootstrap 和 Trusted Publisher 配置。

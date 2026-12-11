@@ -1,12 +1,12 @@
 ---
-name: arcane-fvtt-setup
-slug: arcane-fvtt-setup
-displayName: Arcane FVTT Setup
+name: arcane-cli-setup
+slug: arcane-cli-setup
+displayName: Arcane CLI Setup
 version: 1.2.0
 description: 安装、升级并验证 Arcane CLI（arcane-fvtt）与 Arcane Skill 包。当用户首次使用 arcane-fvtt、需要安装或更新 CLI、拉取或更新领域 Skill、或确认环境与只读连通性时使用。只做环境检查、安装、下载和只读验收，不创建战役、角色或文档，不修改业务数据。
 requires-cli: ">=0.2.0"
 license: Apache-2.0
-homepage: https://github.com/tanis90/arcanedesk/tree/main/packages/skill-hub
+homepage: https://github.com/tanis90/arcanedesk/tree/main/skills
 ---
 
 # Arcane CLI 安装与验收
@@ -25,7 +25,7 @@ homepage: https://github.com/tanis90/arcanedesk/tree/main/packages/skill-hub
 
 固定顺序，不跳步、不把后续步骤描述成前一步的“离线备用”：
 
-1. 用 `@arcanedesk-cli/skill-hub` 安装 Setup 与 Router 两个薄 Skill。
+1. 用官方 Skills CLI 从 GitHub 仓库根 `skills/` 安装 Setup 与 Router 两个薄 Skill。
 2. 由本 Setup 安装或升级 CLI（`@arcanedesk-cli/cli`）。
 3. 用 `arcane-fvtt skill pull` 下发领域 Skill 包。
 4. 由 Router 按任务只加载需要的领域 Skill。
@@ -68,26 +68,29 @@ CLI 构建时已内嵌内部 SDK；用户只需安装 `@arcanedesk-cli/cli`，�
 
 ## 3. 安装或更新 Setup / Router
 
-Setup 和 Router 两个稳定 Skill 由独立 npm 包 `@arcanedesk-cli/skill-hub` 分发，安装到用户明确指定的 Agent Skill 目录：
+Setup 和 Router 两个稳定 Skill 位于 GitHub 仓库根 `skills/`，由官方 Skills CLI 直接发现和安装，不经过 npm 包，也不使用自制的 manifest。
+
+Kimi Code CLI 的项目级安装：
 
 ```bash
-# 先看计划，零写入
-npx @arcanedesk-cli/skill-hub install --out <agent-skills-dir> --dry-run
-
-# 用户确认后安装
-npx @arcanedesk-cli/skill-hub install --out <agent-skills-dir> --yes
-
-# 已有受管安装的后续更新
-npx @arcanedesk-cli/skill-hub install --out <agent-skills-dir> --update --yes
+npx skills add tanis90/arcanedesk --skill arcane-cli-setup arcane-cli-router --agent kimi-code-cli --copy -y
 ```
 
-- `--out` 必须由用户给出，不猜全局目录；命令只写 `<out>/arcane-fvtt-setup` 与 `<out>/arcane-fvtt-router` 两个目录，各含 `SKILL.md` 和隐藏 manifest `.arcane-fvtt-install.json`。
-- manifest 的 `source` 为 `@arcanedesk-cli/skill-hub`，`sourceVersion` 为该 npm 包版本。没有 `--yes` 时只输出计划，不写盘；`--update` 只用于已有受管安装，不能拿来首次安装。
-- 目标目录已有无 manifest 的文件、受管文件被修改/缺失或 manifest 无效时，命令拒绝覆盖，不静默修复或删除用户内容。
-- 旧版 `@arcanedesk-cli/cli` 的 `install` 命令生成的 manifest 使用 `source=@arcanedesk-cli/cli/skill-hub`。文件集和 `SKILL.md` 哈希仍完全匹配旧 manifest 时，可显式加 `--update` 迁移到新 source；用户改过的内容仍会被拒绝。
-- 不拉远端、不安装领域包、不修改 PATH 或 Agent 配置，也不使用 postinstall。
+- 项目级 Kimi 路径是 `.agents/skills/`；需要装到用户级时加 `-g`，路径为 `~/.agents/skills/`。
+- 其它 Agent 可省略 `--agent`，由 Skills CLI 交互选择目标 Agent；`--copy` 使用复制而不是符号链接。
+- `--skill` 接受一个或多个 Skill 名称，也支持 glob；上面的命令一次安装两个薄 Skill。
 
-`arcane-fvtt install` 只是 CLI 0.2.0 的兼容入口，从 CLI 包复制同一对薄 Skill。新安装和更新一律使用 `@arcanedesk-cli/skill-hub`；CLI 本身的安装与升级仍按第 2 节执行。
+更新已安装的 Setup / Router：
+
+```bash
+npx skills update arcane-cli-setup arcane-cli-router -y
+```
+
+- 用户级安装加 `-g`：`npx skills update arcane-cli-setup arcane-cli-router -g -y`。
+- Skills CLI 自己维护 `skills-lock.json`、来源 commit 和内容 hash；不要手工编辑锁文件或复制目录来绕过更新。
+- GitHub `main` 更新后，Skills CLI 即可发现并更新，不需要另发 npm 包或维护额外发布 workflow。
+
+`arcane-fvtt install` 只是 CLI 0.2.0 的兼容入口，从 CLI 包复制同一对薄 Skill。新的安装和更新使用上面的官方 Skills CLI；CLI 本身的安装与升级仍按第 2 节执行。
 
 ## 4. 读取 Skill 状态
 
