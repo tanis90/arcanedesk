@@ -1,0 +1,33 @@
+{
+  "name": "@arcanedesk-cli/skill-hub",
+  "version": "0.1.0",
+  "description": "Zero-dependency installer for the Arcane FVTT setup and router agent skills",
+  "license": "Apache-2.0",
+  "type": "module",
+  "bin": {
+    "arcane-skill-hub": "src/cli.js"
+  },
+  "files": [
+    "src",
+    "skills",
+    "README.md",
+    "LICENSE",
+    "NOTICE"
+  ],
+  "scripts": {
+    "test": "node --test test/*.test.mjs",
+    "smoke:packed": "node scripts/smoke-packed.mjs",
+    "prepack": "npm test"
+  },
+  "engines": {
+    "node": ">=24 <25"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/tanis90/arcanedesk.git",
+    "directory": "packages/skill-hub"
+  },
+  "publishConfig": {
+    "access": "public"
+  }
+}

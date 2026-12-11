@@ -17,6 +17,13 @@ The CLI owns CDP connection, target selection, command parsing, and JSON output.
 
 ## Install
 
+The supported setup order is: install the thin skills with
+[`@arcanedesk-cli/skill-hub`](../skill-hub/README.md), let `arcane-fvtt-setup`
+install or update this CLI, pull the domain skill bundle with
+`arcane-fvtt skill pull`, then let `arcane-fvtt-router` route tasks. The CLI
+remains the active source for CLI install and update; it is not an offline
+fallback for anything else.
+
 ```bash
 npm install --global @arcanedesk-cli/cli
 arcane-fvtt --help
@@ -35,12 +42,22 @@ npm run build --workspace @arcanedesk-cli/cli
 node packages/fvtt-cli/dist/cli.js --help
 ```
 
-## Install the setup and router skills
+## Compatibility: install the setup and router skills from the CLI
 
-The CLI package also carries the two thin agent skills that every Arcane FVTT
-session starts from. The top-level `install` command copies only those skills
-out of the installed npm package; it does not download remote content, install
-domain bundles, modify `PATH`, or change agent configuration.
+The primary installer for the two thin agent skills is the zero-dependency
+package [`@arcanedesk-cli/skill-hub`](../skill-hub/README.md):
+
+```bash
+npx @arcanedesk-cli/skill-hub install --out <agent-skills-dir> --dry-run
+npx @arcanedesk-cli/skill-hub install --out <agent-skills-dir> --yes
+npx @arcanedesk-cli/skill-hub install --out <agent-skills-dir> --update --yes
+```
+
+The top-level `install` command below is retained as a compatibility entry for
+CLI 0.2.0. It copies the same two skills out of the installed CLI package; it
+does not download remote content, install domain bundles, modify `PATH`, or
+change agent configuration. Use `@arcanedesk-cli/skill-hub` for new installs and
+updates.
 
 ```bash
 # Show the plan; writes nothing
@@ -84,6 +101,11 @@ the skill frontmatter version, and the `SKILL.md` SHA-256. Behavior:
 - Other skills in `<agent-skills-dir>` are never touched.
 - Directory and file modes follow the existing `skill pull` behavior
   (`0700`/`0600` where POSIX modes apply).
+
+The compatibility command writes `source=@arcanedesk-cli/cli/skill-hub`.
+`@arcanedesk-cli/skill-hub` can migrate an unmodified 0.2.0 install on explicit
+`--update`; manifests written by the new package are not migrated back by the
+old CLI installer.
 
 ## Connect to a browser
 
