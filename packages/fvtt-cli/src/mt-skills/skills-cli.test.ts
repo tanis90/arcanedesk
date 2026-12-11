@@ -9,6 +9,9 @@ import { runCli } from "../testing/run-cli.js";
 
 const packageDirectory = fileURLToPath(new URL("../..", import.meta.url));
 const baselineDirectory = join(packageDirectory, "dist", "skills-baseline");
+const cliPackage = JSON.parse(
+  await readFile(join(packageDirectory, "package.json"), "utf8")
+) as { version: string };
 
 interface TestServer {
   url: string;
@@ -80,7 +83,7 @@ describe("setup and skill list", () => {
 
     expect(result.code).toBe(0);
     expect(result.json.ok).toBe(true);
-    expect(result.json.data.cli.version).toBe("0.1.0");
+    expect(result.json.data.cli.version).toBe(cliPackage.version);
     expect(result.json.data.cli.node).toMatch(/^\d+\.\d+\.\d+/);
     expect(result.json.data.cdp).toEqual({
       reachable: false,

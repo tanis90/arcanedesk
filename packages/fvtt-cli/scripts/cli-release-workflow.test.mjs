@@ -318,6 +318,18 @@ describe("cli-skills-release workflow", () => {
     assert.match(skillsWorkflow, /skill pull/);
   });
 
+  it("keeps revision exact while treating minCliVersion as an explicit minimum", () => {
+    const plan = jobBlock(skillsWorkflow, "plan");
+    assert.match(plan, /bundle\.revision !== revision/);
+    assert.ok(
+      !/bundle\.minCliVersion\s*!==\s*pkg\.version/.test(plan),
+      "minCliVersion must not be compared for equality with package.json"
+    );
+    assert.ok(!plan.includes("does not match package.json"), "the old equality error must be gone");
+    assert.match(plan, /publish-cli-skills\.mjs/);
+    assert.match(plan, /--dry-run/);
+  });
+
   it("defaults to a dry run and keeps latest unless explicitly requested", () => {
     assert.equal(inputDefault(skillsWorkflow, "dry_run"), "true");
     assert.equal(inputDefault(skillsWorkflow, "publish_latest"), "false");

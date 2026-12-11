@@ -5,6 +5,7 @@
 ## 1. 目标与结论
 
 - Hub 上长期只保留 `arcane-fvtt-setup` 与 `arcane-fvtt-router` 两个稳定 Skill，不随领域规程频繁更新。
+- 这两个薄 Skill 随 npm 包 `@arcanedesk-cli/cli` 分发，由顶层 `install` 命令写入用户显式指定的 Agent Skill 目录；不走远程注入，也不改领域整包的下发模型。
 - 其它领域 Skill 由一个目录整包下发，Agent 按自己的仓库规则安放并原生渐进式加载。
 - 不做 `skill search`，不把远端 Skill 文本直接注入模型，不要求每次改内容都更新各个 Hub。
 - Skill 沿用 Desk 的 `latest.json + revision + manifest` 更新模型。
@@ -36,6 +37,26 @@ Setup 不创建战役、角色、文档，不修改 SaaS 数据，不覆盖用�
 4. 报告实际使用的 Skill 和 revision。
 
 Agent 原生 skill description 可以承担发现与路由时，不另造搜索命令。
+
+### 2.3 薄 Skill 的 npm/npx 安装入口
+
+Setup 与 Router 不需要用户手工复制，也不通过 `skill pull` 下发。npm 包内固定带有 `skill-hub/arcane-fvtt-setup` 与 `skill-hub/arcane-fvtt-router`，由顶层 `install` 子命令安装：
+
+```bash
+npx @arcanedesk-cli/cli install --out <agent-skills-dir> --dry-run
+npx @arcanedesk-cli/cli install --out <agent-skills-dir> --yes
+npx @arcanedesk-cli/cli install --out <agent-skills-dir> --update --yes
+```
+
+行为边界：
+
+- `--out` 必填，命令不猜全局目录；只创建 `<out>/arcane-fvtt-setup` 与 `<out>/arcane-fvtt-router`，每个目录只有 `SKILL.md` 和隐藏 manifest `.arcane-fvtt-install.json`。
+- manifest 记录 `source=@arcanedesk-cli/cli/skill-hub`、`sourceVersion`（当前 CLI 版本）、`skillVersion` 和 `SKILL.md` SHA-256；相同 sourceVersion 与 hash 重复执行返回 `unchanged`。
+- `--dry-run` 零写入并输出同结构计划；有变更但缺 `--yes` 时同样只输出计划。版本或内容变化必须显式 `--update`。
+- 目标目录无 manifest 时以 `OUTPUT_FILE_EXISTS` 拒绝覆盖；受管目录被改 `SKILL.md`、缺文件、追加额外文件或 manifest 无效时拒绝更新，不静默修复或删除用户内容。
+- 两个 slug 先完整校验再写；staging 与备份位于目标父目录，失败回滚并清理，不同目录的其它 Agent Skill 不受影响。
+- 不联网、不安装领域包、不改 PATH 或 Agent 配置、不使用 `postinstall`。
+- 领域内容仍由第 3 节的 `skill pull` 远程 revision 整包下发；npm/npx 入口只负责两个薄 Skill，不是远程 Skill 注入器。
 
 ## 3. Skill 一把下发
 
@@ -232,7 +253,7 @@ npm --version
 
 1. **更新读模型**：补齐 `setup --json` 的 `installedRevision`、`latestRevision`、`bundledRevision`、`updateAvailable`、兼容性和实际目录。
 2. **CLI 更新**：实现或收敛 `update cli` 为 npm 安装与版本核验的薄封装；`update --check` 保持只读；不增加 OSS CLI 更新器。
-3. **Setup/Router**：编写最小稳定 Skill，落实一次性 `skill pull`、Agent 原生目录安放、渐进式加载和真实只读验收。
+3. **Setup/Router**：编写最小稳定 Skill，落实 npm/npx `install` 安装两个薄 Skill、`skill pull` 下发领域内容、Agent 原生目录安放、渐进式加载和真实只读验收。
 4. **npm 发布工程**：完善包内容与精确依赖、版本检查、跨平台安装冒烟、provenance/trusted publishing 工作流和发布回执。
 5. **测试**：覆盖首次安装、重复执行、revision 更新、拒绝降级、`minCliVersion` 拦截、断网、哈希错误、撤销和 Windows 环境；保留本地证据。
 6. **交付**：提交实现 PR、发布候选包、Setup/Router 送审材料和验证报告；未经最终授权不执行 npm 正式发布、生产 OSS 切换或 Hub 上架。

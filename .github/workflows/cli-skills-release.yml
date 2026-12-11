@@ -4,8 +4,9 @@ name: Release arcane-fvtt skills
 # immutable <root>/<revision>/ objects are uploaded and verified before the
 # mutable latest.json pointer is touched. publish_latest=false keeps latest
 # unchanged (--skip-latest); a later run of this workflow can move it.
-# Revision and minCliVersion are validated against skills/bundle.json and
-# package.json before anything is uploaded.
+# Revision must equal skills/bundle.json. minCliVersion is the bundle's explicit
+# minimum compatibility version: the dry-run below verifies it is a valid
+# three-part version no newer than the current CLI before anything is uploaded.
 
 on:
   workflow_dispatch:
@@ -76,12 +77,8 @@ jobs:
               throw new Error(`revision must be a positive integer; got ${raw}`);
             }
             const bundle = JSON.parse(fs.readFileSync("packages/fvtt-cli/skills/bundle.json", "utf8"));
-            const pkg = JSON.parse(fs.readFileSync("packages/fvtt-cli/package.json", "utf8"));
             if (bundle.revision !== revision) {
               throw new Error(`skills/bundle.json is r${bundle.revision}, not r${revision}`);
-            }
-            if (bundle.minCliVersion !== pkg.version) {
-              throw new Error(`skills/bundle.json minCliVersion ${bundle.minCliVersion} does not match package.json ${pkg.version}`);
             }
             console.log(`revision r${revision} matches skills/bundle.json (min CLI ${bundle.minCliVersion})`);
           '

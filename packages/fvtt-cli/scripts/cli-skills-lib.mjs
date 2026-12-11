@@ -137,19 +137,35 @@ export function gzipTar(tar) {
   return zlib.gzipSync(tar, { level: 9 });
 }
 
+const THREE_PART_VERSION = /^(\d+)\.(\d+)\.(\d+)$/;
+
+function parseThreePartVersion(value, label) {
+  const match = typeof value === "string" ? THREE_PART_VERSION.exec(value) : null;
+  if (!match) throw new Error(`${label} must be a three-part version; got ${JSON.stringify(value)}`);
+  return match.slice(1).map(Number);
+}
+
+function compareThreePartVersions(left, right) {
+  for (let index = 0; index < 3; index += 1) {
+    if (left[index] !== right[index]) return left[index] < right[index] ? -1 : 1;
+  }
+  return 0;
+}
+
 export async function loadSkillsConfig(skillsDir, expectedCliVersion) {
   const meta = JSON.parse(await fsp.readFile(path.join(skillsDir, "bundle.json"), "utf8"));
   if (meta?.schemaVersion !== 1) throw new Error("skills/bundle.json schemaVersion must be 1");
   if (!Number.isSafeInteger(meta?.revision) || meta.revision < 1) {
     throw new Error("skills/bundle.json revision must be a positive integer");
   }
-  if (typeof meta?.minCliVersion !== "string" || !/^\d+\.\d+\.\d+$/.test(meta.minCliVersion)) {
-    throw new Error("skills/bundle.json minCliVersion must be a three-part version");
-  }
-  if (expectedCliVersion && meta.minCliVersion !== expectedCliVersion) {
-    throw new Error(
-      `skills/bundle.json minCliVersion ${meta.minCliVersion} does not match package.json ${expectedCliVersion}`,
-    );
+  const minParts = parseThreePartVersion(meta?.minCliVersion, "skills/bundle.json minCliVersion");
+  if (expectedCliVersion !== undefined) {
+    const cliParts = parseThreePartVersion(expectedCliVersion, "expected CLI version");
+    if (compareThreePartVersions(minParts, cliParts) > 0) {
+      throw new Error(
+        `skills/bundle.json minCliVersion ${meta.minCliVersion} is newer than the current CLI ${expectedCliVersion}`,
+      );
+    }
   }
   return { revision: meta.revision, minCliVersion: meta.minCliVersion };
 }

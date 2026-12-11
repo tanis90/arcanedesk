@@ -205,6 +205,50 @@ assert.equal((await baseline.readBaselineManifest()).revision, 2);
     "offline skill pull must write the installed manifest",
   );
 
+  const npxConsumer = join(scratch, "npx-consumer");
+  writeConsumerPackage(npxConsumer, "arcane-desk-cli-npx-consumer-smoke");
+  const npxSkillsOut = join(scratch, "npx-installed-skills");
+  const npxInstallCommand = `arcane-fvtt install --out "${npxSkillsOut}" --yes`;
+  // The npm 11 CLI used by verify rejects positional `exec` arguments, so use -c.
+  const npxInstallArgs = [
+    "exec",
+    "--yes",
+    "--package",
+    cliTarball,
+    "-c",
+    npxInstallCommand,
+  ];
+  const firstInstall = JSON.parse(runNpm(npxInstallArgs, npxConsumer, true));
+  assert.equal(firstInstall.ok, true, "npx install must succeed");
+  assert.equal(firstInstall.data.changed, true, "first npx install must change files");
+  assert.deepEqual(
+    firstInstall.data.skills.map((skill) => skill.status),
+    ["installed", "installed"],
+    "npx install must install both thin skills",
+  );
+  for (const slug of ["arcane-fvtt-setup", "arcane-fvtt-router"]) {
+    const installedSkill = join(npxSkillsOut, slug, "SKILL.md");
+    const sourceSkill = join(repositoryRoot, "packages/fvtt-cli/skill-hub", slug, "SKILL.md");
+    assert.deepEqual(
+      readFileSync(installedSkill),
+      readFileSync(sourceSkill),
+      `npx install must copy ${slug}/SKILL.md byte-for-byte`,
+    );
+    const manifest = JSON.parse(
+      readFileSync(join(npxSkillsOut, slug, ".arcane-fvtt-install.json"), "utf8"),
+    );
+    assert.equal(manifest.slug, slug);
+    assert.equal(manifest.source, "@arcanedesk-cli/cli/skill-hub");
+    assert.equal(manifest.sourceVersion, cliPackage.version);
+  }
+  const secondInstall = JSON.parse(runNpm(npxInstallArgs, npxConsumer, true));
+  assert.equal(secondInstall.data.changed, false, "repeated npx install must be idempotent");
+  assert.deepEqual(
+    secondInstall.data.skills.map((skill) => skill.status),
+    ["unchanged", "unchanged"],
+    "repeated npx install must report unchanged",
+  );
+
   const result = [sdkTarball, cliTarball].map((absolute) => ({
     file: absolute.slice(packageDirectory.length + 1),
     bytes: statSync(absolute).size,
