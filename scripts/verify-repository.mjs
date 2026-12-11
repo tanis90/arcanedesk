@@ -151,7 +151,6 @@ for (const dependency of [...directThirdPartyDependencies].sort()) {
 const rootPackage = packages.get("arcane-desk-monorepo")?.pkg;
 const sdkPackage = packages.get("@arcanedesk/foundry-sdk")?.pkg;
 const cliPackage = packages.get("@arcanedesk-cli/cli")?.pkg;
-const skillHubPackage = packages.get("@arcanedesk-cli/skill-hub")?.pkg;
 const desktopPackage = packages.get("arcane-desktop")?.pkg;
 const webMcpPackage = packages.get("@arcanedesk/foundry-webmcp")?.pkg;
 
@@ -161,45 +160,12 @@ if (JSON.stringify(rootPackage?.workspaces) !== JSON.stringify(["apps/*", "packa
 }
 if (!sdkPackage) errors.push("@arcanedesk/foundry-sdk package is missing");
 if (!cliPackage) errors.push("@arcanedesk-cli/cli package is missing");
-if (!skillHubPackage) errors.push("@arcanedesk-cli/skill-hub package is missing");
 if (!desktopPackage) errors.push("arcane-desktop package is missing");
 if (!webMcpPackage) errors.push("@arcanedesk/foundry-webmcp package is missing");
 
-if (skillHubPackage) {
-  if (!/^\d+\.\d+\.\d+$/.test(skillHubPackage.version ?? "")) {
-    errors.push("@arcanedesk-cli/skill-hub version must be a three-part version");
-  }
-  if (skillHubPackage.license !== "Apache-2.0") {
-    errors.push("@arcanedesk-cli/skill-hub license must be Apache-2.0");
-  }
-  for (const field of ["dependencies", "peerDependencies", "optionalDependencies"]) {
-    if (Object.keys(skillHubPackage[field] ?? {}).length) {
-      errors.push(`@arcanedesk-cli/skill-hub must have no ${field}`);
-    }
-  }
-  if (JSON.stringify(skillHubPackage.bin) !== JSON.stringify({ "arcane-skill-hub": "src/cli.js" })) {
-    errors.push("@arcanedesk-cli/skill-hub must expose exactly the arcane-skill-hub bin");
-  }
-  const declaredFiles = [...(skillHubPackage.files ?? [])].sort();
-  const expectedFiles = ["LICENSE", "NOTICE", "README.md", "skills", "src"].sort();
-  if (JSON.stringify(declaredFiles) !== JSON.stringify(expectedFiles)) {
-    errors.push("@arcanedesk-cli/skill-hub files must be exactly src, skills, README.md, LICENSE, NOTICE");
-  }
-  for (const script of ["install", "postinstall"]) {
-    if (skillHubPackage.scripts?.[script] !== undefined) {
-      errors.push(`@arcanedesk-cli/skill-hub must not declare a consumer ${script} script`);
-    }
-  }
-  if (skillHubPackage.engines?.node !== ">=24 <25") {
-    errors.push("@arcanedesk-cli/skill-hub engines.node must be >=24 <25");
-  }
-  if (skillHubPackage.publishConfig?.access !== "public") {
-    errors.push("@arcanedesk-cli/skill-hub publishConfig.access must be public");
-  }
-  for (const slug of ["arcane-fvtt-setup", "arcane-fvtt-router"]) {
-    const source = `packages/skill-hub/skills/${slug}/SKILL.md`;
-    if (!files.includes(source)) errors.push(`${source} is missing`);
-  }
+for (const slug of ["arcane-fvtt-setup", "arcane-fvtt-router"]) {
+  const source = `skills/${slug}/SKILL.md`;
+  if (!files.includes(source)) errors.push(`${source} is missing`);
 }
 
 if (sdkPackage) {
