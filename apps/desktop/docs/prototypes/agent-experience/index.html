@@ -6,7 +6,7 @@
 <title>ArcaneDesk 设计稿 · 长任务通知 / 浏览器空间 / 桌宠模式</title>
 <!--
   评审用可交互设计稿（单文件，离线可用）。
-  · 页面分两层：【评审台】= 虚线 + 斜纹的控制器，不是产品界面；【App 窗口】= 按现有 renderer 视觉 1:1 复刻的产品界面。
+  · 页面分两层：【评审台】= 虚线 + 斜纹的控制器，不是产品界面；【App 窗口】= 基于现有 renderer 与已确认需求的产品界面。
   · 五个场景覆盖 PRD 的 A（通知）/ B（浏览器空间）/ C（桌宠）。
   · 资源只有本目录下的 tavern-map.webp 与 logo-mark.png，无网络依赖。
 -->
@@ -313,7 +313,7 @@ button { cursor: pointer; }
 #sysnotif .sys-actions button:hover { border-style: solid; }
 
 /* ============================================================
-   2. App 窗口（产品界面复刻）
+   2. App 窗口（产品界面）
    ============================================================ */
 #stage {
   --panel-w: 0px;
@@ -536,18 +536,13 @@ button { cursor: pointer; }
 #panel-col { flex: none; width: var(--panel-w); min-width: 0; position: relative; background: var(--code-bg); border-left: 1px solid var(--border-soft); overflow: hidden; }
 #panel-col[hidden] { display: none; }
 .panel-surface { position: absolute; inset: 0; display: flex; flex-direction: column; }
-.fv-bar { flex: none; display: flex; align-items: center; gap: 8px; padding: 6px 10px; background: var(--bg-soft); border-bottom: 1px solid var(--border-soft); font-size: var(--fs-meta); color: var(--muted); }
-.fv-bar .scene { color: var(--text-strong); font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.fv-bar .turn { font-family: var(--mono); font-size: var(--fs-micro); color: var(--faint); white-space: nowrap; }
-.fv-bar .url { margin-left: auto; font-family: var(--mono); font-size: var(--fs-micro); color: var(--faint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 46%; }
-/* ---- 顶栏「内容」切换：右栏显示 Foundry 还是阅读器 ----
+/* ---- 顶栏 Foundry / 阅读器切换 ----
    位置：顶栏右侧 status-group，位于「面板」和「桌宠」之间。
    显示条件：普通模式 + 面板已打开；面板关闭或桌宠模式下隐藏（桌宠固定 Foundry）。
-   窄窗（header-tight）退成单个「内容：Foundry」下拉，不把顶栏挤坏。
+   窄窗（header-tight）退成单个 Foundry 下拉，不把顶栏挤坏。
    真实实现改为普通 HTML 按钮，不再需要 panelSwitchView 原生视图。 */
 .surface-ctl { display: inline-flex; align-items: center; gap: 6px; flex: none; }
 .surface-ctl[hidden] { display: none; }
-.surface-label { font-size: var(--fs-micro); color: var(--muted); white-space: nowrap; user-select: none; }
 .surface-pill { position: relative; display: inline-flex; padding: 2px; border: 1px solid var(--accent-dim); border-radius: 999px; background: var(--panel); flex: none; }
 .surface-pill button { position: relative; z-index: 1; border: 0; background: transparent; color: var(--muted); font-size: var(--fs-micro); line-height: 1.5; padding: 1px 9px; border-radius: 999px; min-width: 54px; }
 .surface-pill button:hover { color: var(--text); }
@@ -563,16 +558,13 @@ button { cursor: pointer; }
 .surface-menu button { display: flex; align-items: center; justify-content: space-between; gap: 10px; border: 0; background: transparent; color: var(--text); font-size: var(--fs-ui); text-align: left; padding: 6px 10px; border-radius: 5px; }
 .surface-menu button:hover, .surface-menu button:focus-visible { background: var(--panel-2); }
 .surface-menu button[aria-checked="true"]::after { content: "✓"; color: var(--muted); font-size: var(--fs-meta); }
-#stage.header-tight .surface-label, #stage.header-tight .surface-pill { display: none; }
+#stage.header-tight .surface-pill { display: none; }
 #stage.header-tight .surface-compact { display: inline-flex; }
 .fv-stage { flex: 1; min-height: 0; position: relative; overflow: hidden; background: var(--code-bg); }
 .fv-stage img.map { width: 100%; height: 100%; object-fit: cover; object-position: center; display: block; transition: transform 0.25s ease, filter 0.25s ease; }
 :root:not([data-theme="light"]) .fv-stage img.map { filter: invert(0.93) contrast(1.05); }
 .fv-stage .token-ring { position: absolute; width: 64px; height: 64px; margin: -32px 0 0 -32px; border: 2px solid var(--accent); border-radius: 50%; box-shadow: 0 0 0 4px var(--ring); pointer-events: none; }
 .fv-stage .token-ring::after { content: attr(data-name); position: absolute; left: 50%; top: calc(100% + 6px); transform: translateX(-50%); padding: 1px 7px; border: 1px solid var(--border); border-radius: 999px; background: var(--panel); color: var(--text); font-size: var(--fs-micro); white-space: nowrap; }
-.fv-foot { flex: none; display: flex; align-items: center; gap: 10px; padding: 5px 10px; background: var(--bg-soft); border-top: 1px solid var(--border-soft); font: var(--fs-micro)/1.5 var(--mono); color: var(--faint); }
-.fv-foot .k { color: var(--muted); }
-.fv-foot .sp { flex: 1; }
 .reader { flex: 1; min-height: 0; overflow-y: auto; padding: 20px 22px; background: var(--bg); color: var(--text); }
 .reader h1 { font: 700 19px/1.4 var(--font-display); letter-spacing: 0.02em; color: var(--text-strong); }
 .reader .orn { display: flex; align-items: center; gap: 10px; color: var(--accent); font-size: var(--fs-meta); margin: 10px 0 14px; }
@@ -951,7 +943,7 @@ button { cursor: pointer; }
 </header>
 
 <div id="review-main">
-  <!-- ======================= App 窗口（产品界面复刻） ======================= -->
+  <!-- ======================= App 窗口（产品界面） ======================= -->
   <div id="stage-wrap">
     <section id="stage" aria-label="ArcaneDesk 应用窗口（设计稿）">
       <header class="app-header">
@@ -965,16 +957,15 @@ button { cursor: pointer; }
           <button class="indicator panel-toggle" id="toggle-panel" title="打开/关闭右侧面板" aria-pressed="false">
             <span id="panel-dot" class="ind"></span><span class="ind-label">面板</span>
           </button>
-          <!-- 内容切换：面板打开时显示；面板关闭或桌宠模式隐藏。真实实现是普通 HTML 按钮 -->
+          <!-- Foundry / 阅读器切换：面板打开时显示；面板关闭或桌宠模式隐藏。真实实现是普通 HTML 按钮 -->
           <span class="surface-ctl" id="surface-ctl">
-            <span class="surface-label" id="surface-label">内容</span>
-            <span class="surface-pill" id="surface-pill" data-surface="foundry" role="group" aria-labelledby="surface-label">
+            <span class="surface-pill" id="surface-pill" data-surface="foundry" role="group" aria-label="右栏内容">
               <i class="thumb" aria-hidden="true"></i>
               <button type="button" data-surface="foundry" aria-pressed="true">Foundry</button>
               <button type="button" data-surface="reader" aria-pressed="false">阅读器</button>
             </span>
             <span class="surface-compact">
-              <button type="button" class="surface-compact-btn" id="surface-compact-btn" aria-haspopup="menu" aria-expanded="false" title="右栏内容：Foundry 或阅读器">内容：<span id="surface-compact-cur">Foundry</span><span class="caret" aria-hidden="true">▾</span></button>
+              <button type="button" class="surface-compact-btn" id="surface-compact-btn" aria-haspopup="menu" aria-expanded="false" title="切换 Foundry 或阅读器"><span id="surface-compact-cur">Foundry</span><span class="caret" aria-hidden="true">▾</span></button>
               <span class="surface-menu" id="surface-menu" role="menu" hidden>
                 <button type="button" role="menuitemradio" data-surface="foundry" aria-checked="true">Foundry</button>
                 <button type="button" role="menuitemradio" data-surface="reader" aria-checked="false">阅读器</button>
@@ -1034,30 +1025,15 @@ button { cursor: pointer; }
         <div id="splitter" title="拖拽调整左右宽度" role="separator" aria-label="调整对话与 Foundry 宽度"></div>
 
         <!-- 右侧：Foundry / 阅读器（真实产品里是原生 WebContentsView，这里用同尺寸 div 示意）。
-             内容切换已移到顶栏 status-group，这里只留页面自己的场景条。 -->
+             页面之外不添加地址栏、调试栏或 ArcaneDesk 自有工具条。 -->
         <div id="panel-col" hidden>
           <div class="panel-surface" id="surface-foundry">
-            <div class="fv-bar">
-              <span class="scene" id="fv-scene">鸦巢酒馆 · 战斗</span>
-              <span class="turn" id="fv-turn">回合 3</span>
-              <span class="url" id="fv-url">127.0.0.1:30000/game/scenes/tavern</span>
-            </div>
             <div class="fv-stage" id="fv-stage">
               <img class="map" id="fv-map" src="tavern-map.webp" alt="鸦巢酒馆战斗地图（示意）" draggable="false" />
               <div class="token-ring" id="fv-token" data-name="法师 艾莉娅" style="left:38%;top:46%"></div>
             </div>
-            <div class="fv-foot">
-              <span class="k">缩放</span><span id="fv-zoom">120%</span>
-              <span class="k">视野</span><span id="fv-view">x 1180 · y 640</span>
-              <span class="sp"></span>
-              <span id="fv-viewid">view#A-01</span>
-            </div>
           </div>
           <div class="panel-surface" id="surface-reader" hidden>
-            <div class="fv-bar">
-              <span class="scene">第 3 章 NPC 清单.md</span>
-              <span class="url">本地 Markdown · 备团笔记</span>
-            </div>
             <div class="reader" id="reader-body"></div>
           </div>
         </div>
@@ -1168,7 +1144,7 @@ button { cursor: pointer; }
           <div class="bd-explain">
             <div>
               <h4>回收页面视图 ≠ 删除 Chat</h4>
-              <p>回收只销毁这个会话的页面视图、运行时和临时权限；<b>Chat、模型、任务记录和历史都留着</b>。切回该会话时按最后 URL 懒重建，页面重新加载，未提交的页面本地状态可能丢失。</p>
+              <p>回收只销毁这个会话的页面视图、运行时和临时权限；<b>Chat、模型、任务记录和历史都留着</b>。切回该会话时按最后访问页面 懒重建，页面重新加载，未提交的页面本地状态可能丢失。</p>
             </div>
             <div>
               <h4>什么时候才会被回收</h4>
@@ -1252,7 +1228,7 @@ button { cursor: pointer; }
     <div class="g-body">
       <section class="wide">
         <h3>怎么读这份稿子</h3>
-        <p>页面分两层：<b>评审台</b>（虚线框 + 斜纹底 + 等宽字，含顶栏场景、右侧标注、底部提示、场景 5 的账本、模拟系统通知）只给你操作用，<b>不是产品界面</b>；<b>App 窗口</b>（实线、纸墨配色、衬线标题）才是按现有 renderer 复刻的产品界面。产品界面里的每个按钮都有真实行为。</p>
+        <p>页面分两层：<b>评审台</b>（虚线框 + 斜纹底 + 等宽字，含顶栏场景、右侧标注、底部提示、场景 5 的账本、模拟系统通知）只给你操作用，<b>不是产品界面</b>；<b>App 窗口</b>（实线、纸墨配色、衬线标题）才是基于现有 renderer 和已确认需求的产品界面。产品界面里的每个按钮都有真实行为。</p>
       </section>
       <section>
         <h3>桌宠手势仲裁（PRD 8.4）</h3>
@@ -1277,8 +1253,8 @@ button { cursor: pointer; }
       <section>
         <h3>场景 1 · 普通主模式</h3>
         <ul>
-          <li>顶栏右侧依次是 <b>面板</b>（开关右栏）· <b>内容</b>（右栏显示 Foundry 还是阅读器）· <b>桌宠</b>（进入带团视图）。</li>
-          <li>「内容」只在面板打开时出现；面板关闭或桌宠模式下隐藏；窄窗退成单个「内容：Foundry」下拉。</li>
+          <li>顶栏右侧依次是 <b>面板</b>（开关右栏）· <b>Foundry / 阅读器</b>（切换右栏）· <b>桌宠</b>（进入带团视图）。</li>
+          <li>切换丸只在面板打开时出现；面板关闭或桌宠模式下隐藏；窄窗退成单个 Foundry 下拉。</li>
           <li>顶栏没有模式切换：备团与跑团已合并为单一 <b>Arcane 助手</b>，那里只是一个不可点击的身份标识。</li>
           <li><code>☰</code> 打开会话抽屉切 A / B / C，抽屉可钉住。</li>
           <li>拖动中间分隔条改分栏宽度；发消息会真的跑一条工具卡。</li>
@@ -1297,15 +1273,15 @@ button { cursor: pointer; }
         <h3>场景 3 · 多 Chat 浏览器隔离</h3>
         <ul>
           <li>让 A 在后台执行 web use：B 的右栏不会被打开，也不会被导航。</li>
-          <li>切回 A：页面现场（URL、缩放、选中 token、视图对象）保持。</li>
+          <li>切回 A：页面现场（当前页面、缩放、选中 token、视图对象）保持。</li>
           <li>B 可以有自己的面板状态（阅读器），与 A 互不串扰。</li>
         </ul>
       </section>
       <section>
         <h3>场景 4 · 桌宠模式</h3>
         <ul>
-          <li>进入桌宠就是开始带团：<b>下方全屏 Foundry + 上方蓝色桌宠</b>。投影固定为当前 session 的 Foundry view，顶栏「内容」切换隐藏，<b>不提供文档 surface</b>。</li>
-          <li>退出时恢复进入前的 Foundry / 阅读器 surface，顶栏「内容」切换重新出现（可用「先切到阅读器再进桌宠」验证）。</li>
+          <li>进入桌宠就是开始带团：<b>下方全屏 Foundry + 上方蓝色桌宠</b>。投影固定为当前 session 的 Foundry view，顶栏 Foundry / 阅读器切换隐藏，<b>不提供文档 surface</b>。</li>
+          <li>退出时恢复进入前的 Foundry / 阅读器 surface，顶栏 Foundry / 阅读器切换重新出现（可用「先切到阅读器再进桌宠」验证）。</li>
           <li>面板未打开（没有活动的 Foundry 视图）时点「桌宠」只给引导，不自动导航。</li>
           <li>蓝色小人可拖、单击、双击；拖动主窗宽度滑块后按内容区重新定位，位置在 drag-end 才写一次。</li>
           <li>轻聊里发消息会进同一个会话；回完整 Chat 能看到同一条。</li>
@@ -1468,10 +1444,10 @@ function trace(msg, opt = {}) {
 function act(text) { S.lastAction = text; const n = $("#hint-last"); if (n) n.textContent = `刚才：${text}`; }
 
 const SCENARIO_NOTE = {
-  1: "<b>场景 1 · 普通主模式。</b>左 Chat 右 Foundry 分栏；顶栏只有一个 <b>Arcane 助手</b>身份标识（备团与跑团已合并，没有模式切换），顶栏右侧依次是 <b>面板</b> · <b>内容</b>（Foundry / 阅读器，面板打开时才出现）· <b>桌宠</b>。<b>A / B 可切换</b>（☰ 抽屉或右侧控制器），拖动中间分隔条改宽度。",
+  1: "<b>场景 1 · 普通主模式。</b>左 Chat 右 Foundry 分栏；顶栏只有一个 <b>Arcane 助手</b>身份标识（备团与跑团已合并，没有模式切换），顶栏右侧依次是 <b>面板</b> · <b>Foundry / 阅读器</b>（面板打开时才出现）· <b>桌宠</b>。<b>A / B 可切换</b>（☰ 抽屉或右侧控制器），拖动中间分隔条改宽度。",
   2: "<b>场景 2 · 长任务通知。</b>A 的长任务在后台跑，你在 B 聊天。A 完成 / 失败 / 等待回答时出应用内 toast，点它跳回 A 并定位；设置里关掉「任务通知」后系统通知和跨会话 toast 都停，会话列表的活动标记照常保留。",
   3: "<b>场景 3 · 多 Chat 浏览器隔离。</b>A 在自己的页面里后台执行 web use；B 的右栏不会被打开、也不会被导航。切回 A 时页面现场原样保留（不重新加载）。",
-  4: "<b>场景 4 · 桌宠模式。</b>从顶栏「桌宠」进入：<b>下方全屏 Foundry + 上方蓝色桌宠</b>，进入就是开始带团——投影固定为当前 session 的 Foundry view，顶栏「内容」切换隐藏，<b>不提供文档 surface</b>；退出时恢复进入前的 Foundry / 阅读器，顶栏「内容」切换重新出现。单击轻聊、双击或点「展开完整对话」恢复。",
+  4: "<b>场景 4 · 桌宠模式。</b>从顶栏「桌宠」进入：<b>下方全屏 Foundry + 上方蓝色桌宠</b>，进入就是开始带团——投影固定为当前 session 的 Foundry view，顶栏 Foundry / 阅读器切换隐藏，<b>不提供文档 surface</b>；退出时恢复进入前的 Foundry / 阅读器，顶栏 Foundry / 阅读器切换重新出现。单击轻聊、双击或点「展开完整对话」恢复。",
   5: "<b>场景 5 · 浏览器回收。</b>整个 App 默认常驻 4 个页面。超过水线时只回收「非当前 + 无任务 + 无工具活动 + 空闲满 30 分钟」的页面，按最久未活动排序；没有候选就暂时超额。",
 };
 
@@ -1479,7 +1455,7 @@ const HINTS = {
   1: () => (S.pet.mode !== "normal"
     ? (S.pet.bubble ? "气泡里可发消息、答问题；Esc 收起；「展开完整对话」恢复。" : "单击小人轻聊，双击恢复；拖动小人换位置。")
     : S.chats[S.current].panelOpen
-      ? "点顶栏「面板」关闭右栏、「内容」切 Foundry / 阅读器、「桌宠」进入带团视图；☰ 切换 A / B / C。"
+      ? "点顶栏「面板」关闭右栏、切换 Foundry / 阅读器、「桌宠」进入带团视图；☰ 切换 A / B / C。"
       : "点顶栏「面板」打开右栏，打开后可切 Foundry / 阅读器；「桌宠」需先打开面板；☰ 切换 A / B / C。"),
   2: () => (S.appBackground ? "已模拟应用在后台：A 的终态会走系统通知（评审层卡片）。" : "右侧控制器让 A 完成 / 失败 / 等待回答；点 toast 跳回 A；⚙ 设置里关掉「任务通知」再试一次。"),
   3: () => "右侧控制器让 A 后台执行 web use，观察 B 右栏是否被打开；然后切到 A 看页面现场是否保留。",
@@ -1672,7 +1648,7 @@ function isHeaderTight() {
   return S.stageW < 900 || (chat.panelOpen && S.stageW - Math.round(S.stageW * S.split) < 380);
 }
 
-/* 顶栏「内容」切换的两种形态（药丸 / 紧凑下拉）共用同一份会话 surface 状态 */
+/* 顶栏 Foundry / 阅读器切换的两种形态（药丸 / 紧凑下拉）共用同一份会话 surface 状态 */
 function renderSurfaceControl(surface) {
   const pill = $("#surface-pill");
   pill.dataset.surface = surface;
@@ -1695,7 +1671,7 @@ function renderPanel() {
   const body = $("#app-body");
   const petFull = S.pet.mode !== "normal";
   // 桌宠模式：进入就是开始带团 —— ActivePanelProjector 固定当前 session 的 Foundry view，
-  // 顶栏「内容」切换隐藏，不提供文档 surface。退出时投影回到该会话自己的 surface，切换控件重新出现。
+  // 顶栏 Foundry / 阅读器切换隐藏，不提供文档 surface。退出时投影回到该会话自己的 surface，切换控件重新出现。
   const surface = petFull ? "foundry" : chat.surface;
   const open = petFull || chat.panelOpen;
   col.hidden = !open;
@@ -1707,7 +1683,7 @@ function renderPanel() {
   $("#toggle-panel").classList.toggle("open", open);
   $("#toggle-panel").setAttribute("aria-pressed", String(open));
   $("#panel-dot").classList.toggle("on", open);
-  // 顶栏「内容」切换：普通模式 + 面板打开才显示；面板关闭或桌宠模式隐藏
+  // 顶栏 Foundry / 阅读器切换：普通模式 + 面板打开才显示；面板关闭或桌宠模式隐藏
   const ctl = $("#surface-ctl");
   ctl.hidden = !open || petFull;
   if (ctl.hidden) closeSurfaceMenu();
@@ -1718,12 +1694,6 @@ function renderPanel() {
   foundry.hidden = surface !== "foundry";
   reader.hidden = surface !== "reader";
   if (surface === "foundry") {
-    $("#fv-scene").textContent = chat.page.scene;
-    $("#fv-turn").textContent = chat.page.turn;
-    $("#fv-url").textContent = chat.page.url;
-    $("#fv-zoom").textContent = chat.page.zoom;
-    $("#fv-view").textContent = chat.page.view;
-    $("#fv-viewid").textContent = `${chat.page.viewId} · 加载 ${chat.page.loads} 次`;
     const token = $("#fv-token");
     token.hidden = !chat.page.token;
     token.dataset.name = chat.page.token;
@@ -2189,7 +2159,7 @@ function enterPet() {
   col.inert = true;
   col.setAttribute("aria-hidden", "true");
   const from = chat.surface === "reader" ? "阅读器" : "Foundry";
-  trace(`进入桌宠模式（下方全屏 Foundry + 上方蓝色桌宠）：保存窗口几何 / 分栏宽度 / 进入前的 surface（${from}）；投影<b>固定为当前 session 的 Foundry view</b>，顶栏「内容」切换隐藏，<b>不提供文档 surface</b>；<b>Chat renderer 保持加载但不接收交互</b>；不重启 AgentHost、不新建会话`);
+  trace(`进入桌宠模式（下方全屏 Foundry + 上方蓝色桌宠）：保存窗口几何 / 分栏宽度 / 进入前的 surface（${from}）；投影<b>固定为当前 session 的 Foundry view</b>，顶栏 Foundry / 阅读器切换隐藏，<b>不提供文档 surface</b>；<b>Chat renderer 保持加载但不接收交互</b>；不重启 AgentHost、不新建会话`);
   render();
   applyPetPosition();
   syncPetState();
@@ -2220,7 +2190,7 @@ function exitPet(reason) {
   $("#pet-menu").hidden = true;
   cancelClick();
   const back = chat && chat.surface === "reader" ? "阅读器" : "Foundry";
-  trace(`退出桌宠（${reason}）：还原窗口几何与分栏宽度；${sameSession ? `恢复进入前的 surface（<b>${back}</b>）` : `投影回到 <b>${chat ? chat.id : "当前会话"}</b> 自己的 surface（<b>${back}</b>）`}，顶栏「内容」切换重新出现；<b>Chrome 不销毁，任务不中断</b>`);
+  trace(`退出桌宠（${reason}）：还原窗口几何与分栏宽度；${sameSession ? `恢复进入前的 surface（<b>${back}</b>）` : `投影回到 <b>${chat ? chat.id : "当前会话"}</b> 自己的 surface（<b>${back}</b>）`}，顶栏 Foundry / 阅读器切换重新出现；<b>Chrome 不销毁，任务不中断</b>`);
   render();
   act(`退出桌宠（${reason}）`);
 }
@@ -2445,7 +2415,7 @@ function backgroundWebUse() {
         chat.marker = S.current === "A" ? "none" : "unread";
         chat.unread = S.current !== "A";
         chat.msgs.push({ id: uid("A-m"), role: "assistant", text: "酒馆里 4 名角色已核对完，页面停在演员目录并选中哥布林斥候。" });
-        trace(`A 的页面在后台继续前进（URL 变为演员目录，视图仍是 <code>${chat.page.viewId}</code>，<b>没有重新加载</b>）`);
+        trace(`A 的页面在后台进入演员目录（视图仍是 <code>${chat.page.viewId}</code>，<b>没有重新加载</b>）`);
         if (S.pet.mode !== "normal" && S.pet.session === "A") syncPetState();
       }
       render();
@@ -2553,7 +2523,7 @@ function boardSwitch(id) {
     s.loads += 1;
     s.idle = 0;
     b.rebuilt = { id, page: s.page, loads: s.loads };
-    boardLog(`切回 <b>${id}</b>：按最后 URL <code>${s.page}</code> 懒重建视图；页面重新加载（累计 ${s.loads} 次），未提交的页面本地状态可能丢失；Chat、模型和任务记录不变`);
+    boardLog(`切回 <b>${id}</b>：按最后访问页面懒重建视图；页面重新加载（累计 ${s.loads} 次），未提交的页面本地状态可能丢失；Chat、模型和任务记录不变`);
     runRecycle("重建后再次超过水线");
   } else {
     b.rebuilt = null;
@@ -2582,7 +2552,7 @@ function renderBoard() {
     const row = el("div", "sp-row" + (s.current ? " current" : "") + (s.task !== "idle" || s.ops || s.current ? " protected" : "") + (s.recycled ? " recycled" : ""));
     row.append(el("span", "id", s.id));
     const nm = el("div");
-    nm.append(el("div", "nm", s.name), el("div", "pg", s.page));
+    nm.append(el("div", "nm", s.name));
     row.append(nm);
     const st = el("div", "st");
     if (s.current) st.append(el("span", "chip cur", "当前会话"));
@@ -2599,7 +2569,7 @@ function renderBoard() {
       btn.addEventListener("click", fn);
       return btn;
     };
-    acts.append(mk("切回", () => boardSwitch(s.id), "切到这个会话（被回收的会按最后 URL 懒重建）"));
+    acts.append(mk("切回", () => boardSwitch(s.id), "切到这个会话（被回收的会按最后访问页面 懒重建）"));
     if (s.task !== "idle") acts.append(mk("任务结束", () => boardEndTask(s.id), "解除任务保护"));
     acts.append(mk(s.panelOpen ? "关闭面板" : "打开面板", () => boardTogglePanel(s.id), "关闭面板只隐藏投影"));
     acts.append(mk("删除 Chat", () => boardDelete(s.id), "删除 Chat 会立即销毁所属空间"));
@@ -2654,9 +2624,9 @@ function renderBoard() {
 
   const rb = $("#bd-rebuild");
   if (b.rebuilt) {
-    rb.innerHTML = `<b>${b.rebuilt.id}</b> 按最后 URL <code>${b.rebuilt.page}</code> 懒重建：页面重新加载（累计 ${b.rebuilt.loads} 次）。<br/>未提交的页面本地状态可能丢失；Chat、模型、任务记录和持久化设置不变。`;
+    rb.innerHTML = `<b>${b.rebuilt.id}</b> 按最后访问页面懒重建：页面重新加载（累计 ${b.rebuilt.loads} 次）。<br/>未提交的页面本地状态可能丢失；Chat、模型、任务记录和持久化设置不变。`;
   } else {
-    rb.textContent = "点任意一行的「切回」查看重建结果；被回收过的会话会按最后 URL 懒重建。";
+    rb.textContent = "点任意一行的「切回」查看重建结果；被回收过的会话会按最后访问页面 懒重建。";
   }
   renderRail();
 }
@@ -2765,11 +2735,10 @@ function renderReadout() {
   rows.push(["系统通知", S.sysState === "ok" ? "可用" : "被拒绝（不重复请求）", S.sysState === "ok" ? "on" : "off"]);
   rows.push(["应用前台", S.appBackground ? "否（模拟后台）" : "是", S.appBackground ? "off" : "on"]);
   rows.push(["投影 surface", petFull ? "Foundry（桌宠模式固定）" : cur.panelOpen ? (cur.surface === "reader" ? "阅读器" : "Foundry") : "（面板关闭）", petFull ? "on" : "off"]);
-  rows.push(["顶栏内容切换", petFull ? "隐藏（桌宠模式）" : !cur.panelOpen ? "隐藏（面板关闭）" : isHeaderTight() ? `紧凑下拉 · ${cur.surface === "reader" ? "阅读器" : "Foundry"}` : `药丸 · ${cur.surface === "reader" ? "阅读器" : "Foundry"}`, petFull || !cur.panelOpen ? "off" : "on"]);
+  rows.push(["顶栏切换", petFull ? "隐藏（桌宠模式）" : !cur.panelOpen ? "隐藏（面板关闭）" : isHeaderTight() ? `紧凑下拉 · ${cur.surface === "reader" ? "阅读器" : "Foundry"}` : `药丸 · ${cur.surface === "reader" ? "阅读器" : "Foundry"}`, petFull || !cur.panelOpen ? "off" : "on"]);
   if (S.scenario === 3 || S.scenario === 1) {
     const a = S.chats.A, b = S.chats.B;
     if (a) rows.push(["A 视图", `${a.page.viewId} · 累计加载 ${a.page.loads} 次`]);
-    if (a) rows.push(["A 页面", a.page.url]);
     if (b) rows.push(["B 右栏", b.panelOpen ? `打开（${b.surface === "reader" ? "阅读器" : "Foundry"}）` : "收起 · 未收到 A 的打开事件", b.panelOpen ? "on" : "off"]);
   }
   if (S.scenario === 4 || petFull) {
@@ -3093,13 +3062,13 @@ function bind() {
   sp.addEventListener("pointerup", endSplit);
   sp.addEventListener("pointercancel", endSplit);
 
-  // ---- 顶栏「内容」切换（药丸 / 紧凑下拉共用） ----
+  // ---- 顶栏 Foundry / 阅读器切换（药丸 / 紧凑下拉共用） ----
   const setSurface = (surface) => {
     if (S.pet.mode !== "normal") return; // 桌宠模式下控件隐藏，不接受输入
     const chat = S.chats[S.current];
     if (chat.surface === surface) return;
     chat.surface = surface;
-    trace(`顶栏「内容」→ <b>${surface === "reader" ? "阅读器（本地 Markdown）" : "Foundry"}</b>（当前会话）`);
+    trace(`顶栏 Foundry / 阅读器→ <b>${surface === "reader" ? "阅读器（本地 Markdown）" : "Foundry"}</b>（当前会话）`);
     render();
     applyPetPosition();
     act(`右栏内容切到${surface === "reader" ? "阅读器" : "Foundry"}`);
