@@ -1,0 +1,3233 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>ArcaneDesk 设计稿 · 长任务通知 / 浏览器空间 / 桌宠模式</title>
+<!--
+  评审用可交互设计稿（单文件，离线可用）。
+  · 页面分两层：【评审台】= 虚线 + 斜纹的控制器，不是产品界面；【App 窗口】= 按现有 renderer 视觉 1:1 复刻的产品界面。
+  · 五个场景覆盖 PRD 的 A（通知）/ B（浏览器空间）/ C（桌宠）。
+  · 资源只有本目录下的 tavern-map.webp 与 logo-mark.png，无网络依赖。
+-->
+<style>
+/* ============================================================
+   0. 设计 token
+   ============================================================ */
+:root {
+  /* ---- 产品层：与 apps/desktop/src/renderer/index.html 同源 ---- */
+  color-scheme: dark;
+  --bg: #16130f;
+  --bg-soft: #1c1915;
+  --titlebar-h: 36px;
+  --panel: #23201c;
+  --panel-2: #2e2b27;
+  --border: #f2ede1;
+  --border-soft: #4a4640;
+  --text: #f2ede1;
+  --text-strong: #fffdf8;
+  --muted: #aca79e;
+  --faint: #6f6a62;
+  --accent: #f2ede1;
+  --accent-dim: #aca79e;
+  --accent-contrast: #16130f;
+  --ring: rgba(242, 237, 225, 0.22);
+  --ok: #75866c;
+  --err: #9e675b;
+  --warn: #9a8666;
+  --info: #758a8f;
+  --code-bg: #100e0b;
+  --code-fg: #c9c2b2;
+  --scroll: #3a362f;
+  --scroll-hover: #57503f;
+  --shadow: rgba(0, 0, 0, 0.4);
+  --mono: "Cascadia Code", Consolas, "JetBrains Mono", monospace;
+  --font-ui: "Segoe UI", "Microsoft YaHei", system-ui, "Segoe UI Emoji", "Noto Color Emoji", sans-serif;
+  --font-display: "Palatino Linotype", "Book Antiqua", Georgia, "Songti SC", "STSong", "SimSun", serif;
+  --fs-micro: 10.5px;
+  --fs-meta: 11.5px;
+  --fs-ui: 12.5px;
+
+  /* ---- 签名色：蓝色小人，全页唯一高饱和 ---- */
+  --pet: #1783ff;
+  --pet-deep: #0d6ae0;
+  --pet-halo: rgba(23, 131, 255, 0.16);
+
+  /* ---- 评审台层：刻意另一种材质（虚线 + 斜纹 + 等宽标签），避免被当成产品界面 ---- */
+  --rv-bg: #0d0b09;
+  --rv-bg-2: #13110e;
+  --rv-line: rgba(242, 237, 225, 0.14);
+  --rv-line-2: rgba(242, 237, 225, 0.3);
+  --rv-ink: #d6d0c2;
+  --rv-dim: #8f897b;
+  --rv-faint: #6a655b;
+  --rv-hatch: repeating-linear-gradient(135deg, rgba(242, 237, 225, 0.05) 0 1px, transparent 1px 8px);
+  --rv-hatch-2: repeating-linear-gradient(45deg, rgba(242, 237, 225, 0.07) 0 1px, transparent 1px 6px);
+}
+:root[data-theme="light"] {
+  color-scheme: light;
+  --bg: #eae3d0;
+  --bg-soft: #e2dbc6;
+  --panel: #f2ede1;
+  --panel-2: #faf7ee;
+  --border: #16130f;
+  --border-soft: #cfc9b8;
+  --text: #16130f;
+  --text-strong: #050403;
+  --muted: #57503f;
+  --faint: #9d9788;
+  --accent: #16130f;
+  --accent-dim: #57503f;
+  --accent-contrast: #f2ede1;
+  --ring: rgba(22, 19, 15, 0.2);
+  --ok: #3f5a3a;
+  --err: #7a2e22;
+  --warn: #6b4f24;
+  --info: #3f5f6b;
+  --code-bg: #eae3d0;
+  --code-fg: #4a4235;
+  --scroll: #c6bda6;
+  --scroll-hover: #57503f;
+  --shadow: rgba(22, 19, 15, 0.14);
+  --rv-bg: #1b1814;
+  --rv-bg-2: #221e19;
+  --rv-line: rgba(242, 237, 225, 0.14);
+  --rv-line-2: rgba(242, 237, 225, 0.32);
+  --rv-ink: #e4decf;
+  --rv-dim: #a49d8d;
+  --rv-faint: #7d776b;
+}
+
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { height: 100%; }
+body {
+  display: flex;
+  flex-direction: column;
+  background: var(--rv-bg);
+  color: var(--rv-ink);
+  font: 13px/1.6 var(--font-ui);
+  overflow: hidden;
+}
+button, input, select, textarea { font: inherit; color: inherit; }
+button { cursor: pointer; }
+:focus-visible { outline: 2px solid var(--accent-dim); outline-offset: 1px; }
+::selection { background: var(--accent); color: var(--accent-contrast); }
+::-webkit-scrollbar { width: 8px; height: 8px; }
+::-webkit-scrollbar-thumb { background: var(--scroll); border-radius: 4px; }
+::-webkit-scrollbar-thumb:hover { background: var(--scroll-hover); }
+::-webkit-scrollbar-track { background: transparent; }
+[hidden] { display: none !important; }
+
+/* 质量地板：系统减弱动效 + 评审台开关（data-motion="reduce"） */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+:root[data-motion="reduce"] *, :root[data-motion="reduce"] *::before, :root[data-motion="reduce"] *::after {
+  animation-duration: 0.01ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0.01ms !important;
+  scroll-behavior: auto !important;
+}
+
+/* ============================================================
+   1. 评审台（顶层导航 / 右侧标注 / 底部提示）
+   ============================================================ */
+#review-top {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 7px 14px;
+  background: var(--rv-hatch), var(--rv-bg-2);
+  border-bottom: 1px dashed var(--rv-line-2);
+}
+.rv-stamp {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 9px;
+  border: 1px dashed var(--rv-line-2);
+  border-radius: 3px;
+  font: 600 var(--fs-micro)/1.4 var(--mono);
+  letter-spacing: 0.08em;
+  color: var(--rv-ink);
+  white-space: nowrap;
+}
+.rv-stamp i { font-style: normal; color: var(--rv-dim); }
+.rv-tabs { display: flex; gap: 4px; min-width: 0; overflow-x: auto; scrollbar-width: none; }
+.rv-tabs::-webkit-scrollbar { display: none; }
+.rv-tab {
+  flex: none;
+  display: inline-flex;
+  align-items: baseline;
+  gap: 7px;
+  padding: 5px 11px;
+  border: 1px dashed transparent;
+  border-radius: 3px;
+  background: transparent;
+  color: var(--rv-dim);
+  font-size: var(--fs-ui);
+  white-space: nowrap;
+}
+.rv-tab .n { font: italic 13px/1 var(--font-display); color: var(--rv-faint); }
+.rv-tab .short { display: none; }
+.rv-tab:hover { color: var(--rv-ink); border-color: var(--rv-line); }
+.rv-tab[aria-selected="true"] { color: var(--rv-ink); border-color: var(--rv-line-2); background: var(--rv-bg); }
+.rv-tab[aria-selected="true"] .n { color: var(--rv-ink); }
+.rv-tab .tag {
+  font: 600 var(--fs-micro)/1.4 var(--mono);
+  padding: 0 5px;
+  border: 1px solid var(--rv-line-2);
+  border-radius: 2px;
+  color: var(--rv-dim);
+}
+.rv-spacer { flex: 1; min-width: 8px; }
+.rv-tools { display: flex; align-items: center; gap: 8px; flex: none; }
+.rv-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border: 1px dashed var(--rv-line-2);
+  border-radius: 3px;
+  background: var(--rv-bg);
+  color: var(--rv-ink);
+  font: var(--fs-meta)/1.5 var(--mono);
+  white-space: nowrap;
+}
+.rv-btn:hover { border-style: solid; background: var(--rv-bg-2); }
+.rv-btn[aria-pressed="true"] { border-style: solid; color: var(--rv-bg); background: var(--rv-ink); }
+.rv-btn.small { padding: 2px 8px; font-size: var(--fs-micro); }
+.rv-btn:disabled { opacity: 0.4; cursor: default; }
+.rv-field { display: inline-flex; align-items: center; gap: 6px; font: var(--fs-micro)/1.4 var(--mono); color: var(--rv-dim); white-space: nowrap; }
+.rv-field input[type="range"] { width: 96px; accent-color: #bdb6a6; }
+.rv-field output { color: var(--rv-ink); min-width: 34px; }
+
+#review-main { flex: 1; min-height: 0; display: flex; }
+#stage-wrap {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  justify-content: center;
+  justify-content: safe center;
+  padding: 14px;
+  overflow: auto;
+  background: var(--rv-bg);
+}
+#review-rail {
+  flex: none;
+  width: 318px;
+  display: flex;
+  flex-direction: column;
+  background: var(--rv-hatch), var(--rv-bg-2);
+  border-left: 1px dashed var(--rv-line-2);
+  overflow-y: auto;
+}
+#review-rail[hidden] { display: none; }
+.rv-sec { padding: 12px 14px; border-bottom: 1px dashed var(--rv-line); }
+.rv-sec:last-child { border-bottom: 0; }
+.rv-sec > h3 {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font: 600 var(--fs-micro)/1.4 var(--mono);
+  letter-spacing: 0.1em;
+  color: var(--rv-dim);
+  margin-bottom: 8px;
+}
+.rv-sec > h3::after { content: ""; flex: 1; border-top: 1px dashed var(--rv-line); }
+.rv-note { font-size: var(--fs-meta); line-height: 1.65; color: var(--rv-dim); }
+.rv-note b { color: var(--rv-ink); font-weight: 600; }
+.rv-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.rv-kv { display: grid; grid-template-columns: auto 1fr; gap: 3px 10px; font: var(--fs-micro)/1.6 var(--mono); }
+.rv-kv dt { color: var(--rv-faint); white-space: nowrap; }
+.rv-kv dd { color: var(--rv-ink); overflow-wrap: anywhere; }
+.rv-kv dd.on { color: #cfe0c4; }
+.rv-kv dd.off { color: var(--rv-dim); }
+.rv-trace { display: flex; flex-direction: column; gap: 5px; max-height: 260px; overflow-y: auto; }
+.rv-ev {
+  display: grid;
+  grid-template-columns: 44px 1fr;
+  gap: 8px;
+  font-size: var(--fs-micro);
+  line-height: 1.55;
+  color: var(--rv-dim);
+}
+.rv-ev .t { font-family: var(--mono); color: var(--rv-faint); }
+.rv-ev .m b { color: var(--rv-ink); font-weight: 600; }
+.rv-ev .m code { font-family: var(--mono); color: var(--rv-dim); }
+.rv-ev.dim .m { color: var(--rv-faint); }
+.rv-ev.hit .m b { color: #fff; }
+.rv-empty { font-size: var(--fs-micro); color: var(--rv-faint); }
+
+#review-hint {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 7px 14px;
+  background: var(--rv-bg-2);
+  border-top: 1px dashed var(--rv-line-2);
+  font-size: var(--fs-meta);
+  color: var(--rv-dim);
+}
+#review-hint .k { font: 600 var(--fs-micro)/1.4 var(--mono); letter-spacing: 0.08em; color: var(--rv-ink); white-space: nowrap; }
+#hint-now { color: var(--rv-ink); min-width: 0; }
+#hint-last { margin-left: auto; color: var(--rv-faint); font-size: var(--fs-micro); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 46%; }
+
+/* 模拟系统通知（评审层，非产品 UI） */
+#sysnotif {
+  position: fixed;
+  right: 18px;
+  bottom: 54px;
+  z-index: 90;
+  width: 336px;
+  padding: 11px 13px;
+  background: var(--rv-bg-2);
+  border: 1px solid var(--rv-line-2);
+  border-radius: 4px;
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.5);
+}
+#sysnotif .cap { display: flex; align-items: center; gap: 6px; font: 600 var(--fs-micro)/1.4 var(--mono); color: var(--rv-dim); margin-bottom: 7px; }
+#sysnotif .cap .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--rv-dim); }
+#sysnotif .sys-body { display: flex; gap: 10px; align-items: flex-start; }
+#sysnotif .sys-ico { width: 26px; height: 26px; flex: none; border: 1px solid var(--rv-line-2); border-radius: 4px; display: grid; place-items: center; font-size: 13px; }
+#sysnotif .sys-title { color: var(--rv-ink); font-size: var(--fs-ui); font-weight: 600; }
+#sysnotif .sys-text { color: var(--rv-dim); font-size: var(--fs-meta); line-height: 1.5; margin-top: 2px; }
+#sysnotif .sys-actions { display: flex; gap: 8px; margin-top: 9px; }
+#sysnotif .sys-actions button {
+  flex: 1;
+  padding: 4px 8px;
+  border: 1px dashed var(--rv-line-2);
+  border-radius: 3px;
+  background: transparent;
+  color: var(--rv-ink);
+  font: var(--fs-micro)/1.5 var(--mono);
+}
+#sysnotif .sys-actions button:hover { border-style: solid; }
+
+/* ============================================================
+   2. App 窗口（产品界面复刻）
+   ============================================================ */
+#stage {
+  --panel-w: 0px;
+  --split: 0.54;
+  position: relative;
+  flex: none;
+  width: var(--stage-w, 1100px);
+  height: 100%;
+  min-height: 620px;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg);
+  color: var(--text);
+  border: 1px solid var(--border-soft);
+  box-shadow: 0 18px 50px rgba(0, 0, 0, 0.45);
+  overflow: hidden;
+}
+.app-header {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0 14px;
+  height: var(--titlebar-h);
+  border-bottom: 1px solid var(--border-soft);
+  background: var(--bg-soft);
+}
+.icon-btn, .panel-toggle {
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  padding: 3px 7px;
+  color: var(--muted);
+  font-size: var(--fs-ui);
+  line-height: 1.4;
+  transition: background 0.15s, border-color 0.15s, color 0.15s;
+}
+.icon-btn:hover, .panel-toggle:hover { background: var(--panel-2); border-color: var(--border); color: var(--text); }
+.brand { display: flex; align-items: center; gap: 8px; font-family: var(--font-display); font-weight: 700; font-size: 13.5px; letter-spacing: 0.05em; color: var(--text-strong); white-space: nowrap; flex: none; }
+.brand .logo { width: 20px; height: 20px; display: inline-flex; }
+.brand .logo img { width: 100%; height: 100%; object-fit: contain; display: block; }
+:root:not([data-theme="light"]) .brand .logo img { filter: invert(0.88); }
+.header-spacer { flex: 1; }
+/* 身份标识：备团与跑团已合并为单一 Arcane 助手，这里只是标签，不是控件（不可点击、不可聚焦） */
+.identity {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  height: 18px;
+  padding-left: 10px;
+  border-left: 1px solid var(--border-soft);
+  font-family: var(--font-display);
+  font-size: 12.5px;
+  letter-spacing: 0.06em;
+  color: var(--muted);
+  white-space: nowrap;
+  user-select: none;
+  cursor: default;
+}
+#stage.header-tight .identity { display: none; }
+.status-group { display: flex; gap: 10px; font-size: var(--fs-meta); color: var(--muted); align-items: center; flex: none; }
+.indicator { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
+.ind { width: 7px; height: 7px; border-radius: 50%; background: var(--faint); display: inline-block; transition: background 0.25s, box-shadow 0.25s; }
+.ind.on { background: var(--ok); box-shadow: 0 0 7px color-mix(in srgb, var(--ok) 70%, transparent); }
+.panel-toggle { font-size: var(--fs-meta); }
+.panel-toggle.open { color: var(--text); border-color: color-mix(in srgb, var(--ok) 35%, transparent); }
+
+/* 桌宠入口：顶栏主入口（PET-001）。宽窗文字 + 图标，窄窗只留图标 */
+.pet-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 9px 3px 6px;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--muted);
+  font-size: var(--fs-meta);
+  line-height: 1.4;
+  transition: background 0.15s, border-color 0.15s, color 0.15s;
+}
+.pet-toggle:hover { background: var(--panel-2); border-color: var(--border); color: var(--text); }
+.pet-toggle svg { width: 18px; height: 14px; display: block; flex: none; }
+.pet-toggle.active { border-color: var(--pet); color: var(--text-strong); background: var(--pet-halo); }
+.pet-toggle.active .pet-toggle-label { color: var(--text-strong); }
+.pet-toggle[aria-disabled="true"] { opacity: 0.55; }
+#stage.header-tight .brand .wordmark { display: none; }
+#stage.header-tight .indicator .ind-label { display: none; }
+#stage.header-tight .pet-toggle-label { display: none; }
+#stage.header-tight .pet-toggle { padding: 3px 6px; }
+#stage.header-tight .app-header { gap: 6px; padding: 0 10px; }
+.win-btns { display: inline-flex; align-items: center; gap: 2px; margin-left: 4px; flex: none; }
+.win-btns button { width: 26px; height: 22px; border: 0; background: transparent; color: var(--faint); border-radius: 4px; font-size: 11px; line-height: 1; }
+.win-btns button:hover { background: var(--panel-2); color: var(--text); }
+
+/* ---- 应用主体 ---- */
+.app-body { flex: 1; min-height: 0; display: flex; position: relative; }
+#session-drawer {
+  flex: none;
+  width: 264px;
+  background: var(--bg-soft);
+  border-right: 1px solid var(--border-soft);
+  display: flex;
+  flex-direction: column;
+  z-index: 45;
+}
+#session-drawer:not(.pinned) { position: absolute; top: 0; bottom: 0; left: 0; transform: translateX(-100%); transition: transform 0.22s ease; box-shadow: 8px 0 24px var(--shadow); }
+#session-drawer:not(.pinned).open { transform: translateX(0); }
+#drawer-backdrop { position: absolute; inset: 0; background: rgba(0, 0, 0, 0.35); z-index: 44; display: none; }
+#drawer-backdrop.show { display: block; }
+.drawer-actions { padding: 8px 6px; display: flex; flex-direction: column; gap: 2px; flex: none; }
+.drawer-action { display: flex; align-items: center; gap: 9px; width: 100%; min-height: 34px; padding: 7px 12px; border: 0; border-radius: 6px; background: transparent; color: var(--text); text-align: left; }
+.drawer-action svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.6; flex: none; }
+.drawer-action:hover { background: var(--panel-2); }
+.drawer-action[aria-pressed="true"] { color: var(--text-strong); }
+.drawer-action[aria-pressed="true"]::after { content: "已钉住"; margin-left: auto; font-size: var(--fs-micro); color: var(--muted); }
+.nav-section-title { margin: 12px 10px 6px; font: 500 var(--fs-meta)/1.5 var(--font-ui); color: var(--muted); }
+#session-list { flex: 1; overflow-y: auto; padding: 6px; }
+.session-item { display: flex; align-items: center; gap: 6px; padding: 7px 9px; border-radius: 8px; border: 1px solid transparent; transition: background 0.15s, border-color 0.15s; }
+.session-item:hover { background: var(--panel-2); }
+.session-item.active { background: var(--panel); border-color: var(--border); }
+.session-item .s-body { flex: 1; min-width: 0; text-align: left; background: transparent; border: 0; color: var(--text); }
+.session-item .s-title { display: block; font-size: var(--fs-ui); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.session-item .s-meta { display: block; font-size: var(--fs-micro); color: var(--faint); font-family: var(--mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.s-state { display: inline-block; flex: none; width: 10px; height: 10px; margin: 0 3px; border-radius: 50%; box-sizing: border-box; }
+.s-state[data-kind="running"] { border: 1.5px solid var(--border); border-top-color: var(--accent); animation: nav-spin 0.9s linear infinite; }
+.s-state[data-kind="attention"] { background: var(--warn); border-radius: 2px; }
+.s-state[data-kind="failed"] { background: var(--err); }
+.s-state[data-kind="unread"] { width: 6px; height: 6px; margin: 0 5px; background: var(--accent); }
+.s-state[data-kind="none"] { background: transparent; }
+@keyframes nav-spin { to { transform: rotate(360deg); } }
+.session-item .s-del { border: 0; background: transparent; color: var(--faint); font-size: 13px; padding: 0 4px; opacity: 0; }
+.session-item:hover .s-del, .session-item:focus-within .s-del { opacity: 1; }
+.session-item .s-del:hover { color: var(--err); }
+.activity-row { display: flex; align-items: center; gap: 7px; padding: 5px 10px; font-size: var(--fs-meta); color: var(--muted); }
+.activity-row b { color: var(--text); font-weight: 600; }
+.activity-row .s-state { margin: 0; }
+#session-archives { text-align: left; padding: 12px 18px; border: 0; border-top: 1px solid var(--border-soft); background: transparent; color: var(--text); font-size: var(--fs-ui); }
+#session-archives:hover { background: var(--panel-2); }
+
+/* ---- 对话列 ---- */
+#chat-col { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.messages { flex: 1; min-height: 0; overflow-y: auto; padding: 18px 16px 8px; display: flex; flex-direction: column; gap: 14px; scroll-behavior: smooth; }
+.messages > * { flex-shrink: 0; }
+.msg { max-width: 100%; word-break: break-word; animation: fadein 0.18s ease; }
+@keyframes fadein { from { opacity: 0; transform: translateY(3px); } to { opacity: 1; transform: none; } }
+.msg.user { align-self: flex-end; background: var(--panel-2); color: var(--text); border: 1px solid var(--border-soft); border-radius: 12px; padding: 8px 12px; max-width: 78%; white-space: pre-wrap; }
+.msg.assistant { color: var(--text); align-self: stretch; }
+.msg.assistant .body { padding-left: 2px; white-space: pre-wrap; }
+.msg.assistant .body p + p { margin-top: 8px; }
+.msg.system { color: var(--muted); font-size: var(--fs-ui); align-self: center; text-align: center; }
+.msg.located { animation: locate 2.4s ease; }
+@keyframes locate {
+  0%, 60% { background: color-mix(in srgb, var(--accent) 12%, transparent); box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent) 12%, transparent); border-radius: 8px; }
+  100% { background: transparent; box-shadow: none; }
+}
+.card { border: 1px solid var(--border); border-radius: 10px; background: var(--panel); font-size: var(--fs-ui); overflow: hidden; animation: fadein 0.18s ease; }
+.card .head { display: flex; align-items: center; gap: 8px; padding: 7px 10px; cursor: pointer; user-select: none; transition: background 0.15s; }
+.card .head:hover { background: var(--panel-2); }
+.card .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--muted); flex: none; }
+.card.running .dot { background: var(--warn); box-shadow: 0 0 6px color-mix(in srgb, var(--warn) 60%, transparent); animation: pulse 1.1s infinite; }
+.card.ok .dot { background: var(--ok); }
+.card.err .dot { background: var(--err); }
+@keyframes pulse { 50% { opacity: 0.3; } }
+.card .tool-name { font-family: var(--mono); font-size: var(--fs-meta); color: var(--code-fg); flex: none; }
+.card .arg-summary { color: var(--faint); font-family: var(--mono); font-size: var(--fs-micro); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; min-width: 0; }
+.card .meta { display: flex; align-items: center; gap: 6px; flex: none; }
+.card .duration { color: var(--faint); font-size: var(--fs-micro); font-family: var(--mono); }
+.state-chip { font-size: var(--fs-micro); font-weight: 600; padding: 1px 7px; border-radius: 999px; letter-spacing: 0.02em; white-space: nowrap; }
+.state-chip.running { background: color-mix(in srgb, var(--warn) 12%, transparent); color: var(--warn); }
+.state-chip.ok, .state-chip.completed { background: color-mix(in srgb, var(--ok) 12%, transparent); color: var(--ok); }
+.state-chip.err, .state-chip.rejected { background: color-mix(in srgb, var(--err) 12%, transparent); color: var(--err); }
+.state-chip.partial, .state-chip.waiting { background: color-mix(in srgb, var(--warn) 12%, transparent); color: var(--warn); }
+.state-chip.hidden-flag { background: color-mix(in srgb, var(--info) 14%, transparent); color: var(--info); }
+.card .chev { color: var(--faint); font-size: var(--fs-micro); transition: transform 0.15s; flex: none; }
+.card.open .chev { transform: rotate(90deg); }
+.card .card-body { display: none; border-top: 1px solid var(--border-soft); }
+.card.open .card-body { display: block; }
+.card .card-body pre { white-space: pre-wrap; word-break: break-word; max-height: 220px; overflow-y: auto; color: var(--muted); font: var(--fs-meta)/1.5 var(--mono); padding: 6px 12px 10px; }
+.card .io-label { padding: 8px 12px 0; font-size: var(--fs-micro); letter-spacing: 0.08em; color: var(--faint); user-select: none; }
+.card.err { border-color: color-mix(in srgb, var(--err) 35%, transparent); }
+.card.err .tool-name { color: var(--err); }
+.card.approval { border-color: color-mix(in srgb, var(--warn) 45%, transparent); background: color-mix(in srgb, var(--warn) 4%, transparent); }
+.card.approval .head { cursor: default; }
+.card.approval .head:hover { background: transparent; }
+.card.approval .approval-body { padding: 4px 12px 10px; color: var(--muted); font: var(--fs-meta)/1.5 var(--mono); white-space: pre-wrap; word-break: break-word; }
+.card.approval .actions, .card.attention .actions { display: flex; gap: 8px; padding: 0 12px 12px; }
+.card.approval button, .card.attention button { flex: 1; padding: 6px 10px; border-radius: 7px; border: 1px solid var(--border); background: var(--bg-soft); color: var(--text); font-size: var(--fs-ui); transition: filter 0.15s, border-color 0.15s; }
+.card.approval button:hover, .card.attention button:hover { filter: brightness(1.25); }
+.card.approval button.allow { border-color: color-mix(in srgb, var(--ok) 50%, transparent); color: var(--ok); }
+.card.approval button.deny { border-color: color-mix(in srgb, var(--err) 50%, transparent); color: var(--err); }
+.card.attention { border-color: color-mix(in srgb, var(--warn) 45%, transparent); }
+.card.attention .att-body { padding: 4px 12px 10px; color: var(--text); font-size: var(--fs-ui); line-height: 1.6; }
+.card.attention .att-body .q { color: var(--muted); font-size: var(--fs-meta); margin-bottom: 6px; }
+.card.attention textarea { display: block; width: 100%; min-height: 56px; resize: vertical; padding: 7px 9px; background: var(--bg); color: var(--text); border: 1px solid var(--border); border-radius: 6px; font: inherit; font-size: var(--fs-ui); }
+.card.attention button.primary { margin-left: auto; background: var(--accent); color: var(--accent-contrast); }
+.status-line { font-size: var(--fs-meta); color: var(--faint); text-align: center; letter-spacing: 0.04em; animation: fadein 0.18s ease; padding: 2px 16px; }
+.status-line.err { color: var(--err); }
+
+.composer-wrap { flex: none; border-top: 1px solid var(--border-soft); background: var(--bg-soft); padding: 10px 12px 8px; }
+.composer { display: flex; flex-direction: column; gap: 8px; background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 8px 8px 8px 12px; transition: border-color 0.15s, box-shadow 0.15s; }
+.composer:focus-within { border-color: var(--accent-dim); box-shadow: 0 0 0 2px var(--ring); }
+.composer textarea { width: 100%; background: transparent; border: none; outline: none; resize: none; color: var(--text); font: inherit; line-height: 1.5; min-height: 44px; max-height: 120px; padding: 2px 0; }
+.composer textarea::placeholder { color: var(--faint); }
+.composer-bar { display: flex; align-items: center; gap: 8px; }
+.composer-bar .sp { flex: 1; }
+.composer-bar button { border: none; border-radius: 7px; width: 30px; height: 30px; display: inline-flex; align-items: center; justify-content: center; font-size: 14px; flex: none; transition: filter 0.15s, opacity 0.15s; }
+.composer-bar button:disabled { opacity: 0.35; cursor: default; }
+.composer-bar .model { width: auto; padding: 0 10px; background: var(--panel-2); color: var(--muted); border: 1px solid var(--border); font-size: var(--fs-meta); }
+.composer-bar .mic { background: var(--panel-2); color: var(--muted); border: 1px solid var(--border); }
+.composer-bar .mic.recording { background: color-mix(in srgb, var(--err) 20%, transparent); color: var(--err); border-color: color-mix(in srgb, var(--err) 50%, transparent); }
+.composer-bar .stop { background: color-mix(in srgb, var(--err) 15%, transparent); color: var(--err); border: 1px solid color-mix(in srgb, var(--err) 35%, transparent); }
+.composer-bar .send { background: var(--accent); color: var(--accent-contrast); border-radius: 50%; font-size: 15px; }
+.composer-wrap.busy .stop { display: inline-flex; }
+.composer-wrap:not(.busy) .stop { display: none; }
+
+/* ---- 分隔条 + 右侧 Foundry ---- */
+#splitter { flex: none; width: 6px; cursor: col-resize; background: transparent; transition: background 0.15s; }
+#splitter:hover, #splitter.dragging { background: var(--ring); }
+#panel-col { flex: none; width: var(--panel-w); min-width: 0; position: relative; background: var(--code-bg); border-left: 1px solid var(--border-soft); overflow: hidden; }
+#panel-col[hidden] { display: none; }
+.panel-surface { position: absolute; inset: 0; display: flex; flex-direction: column; }
+.fv-bar { flex: none; display: flex; align-items: center; gap: 8px; padding: 6px 10px; background: var(--bg-soft); border-bottom: 1px solid var(--border-soft); font-size: var(--fs-meta); color: var(--muted); }
+.fv-bar .scene { color: var(--text-strong); font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.fv-bar .turn { font-family: var(--mono); font-size: var(--fs-micro); color: var(--faint); white-space: nowrap; }
+.fv-bar .url { margin-left: auto; font-family: var(--mono); font-size: var(--fs-micro); color: var(--faint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 46%; }
+/* ---- 顶栏「内容」切换：右栏显示 Foundry 还是阅读器 ----
+   位置：顶栏右侧 status-group，位于「面板」和「桌宠」之间。
+   显示条件：普通模式 + 面板已打开；面板关闭或桌宠模式下隐藏（桌宠固定 Foundry）。
+   窄窗（header-tight）退成单个「内容：Foundry」下拉，不把顶栏挤坏。
+   真实实现改为普通 HTML 按钮，不再需要 panelSwitchView 原生视图。 */
+.surface-ctl { display: inline-flex; align-items: center; gap: 6px; flex: none; }
+.surface-ctl[hidden] { display: none; }
+.surface-label { font-size: var(--fs-micro); color: var(--muted); white-space: nowrap; user-select: none; }
+.surface-pill { position: relative; display: inline-flex; padding: 2px; border: 1px solid var(--accent-dim); border-radius: 999px; background: var(--panel); flex: none; }
+.surface-pill button { position: relative; z-index: 1; border: 0; background: transparent; color: var(--muted); font-size: var(--fs-micro); line-height: 1.5; padding: 1px 9px; border-radius: 999px; min-width: 54px; }
+.surface-pill button:hover { color: var(--text); }
+.surface-pill button[aria-pressed="true"] { color: var(--accent-contrast); }
+.surface-pill .thumb { position: absolute; top: 2px; bottom: 2px; left: 2px; width: calc(50% - 2px); border-radius: 999px; background: var(--accent); transition: transform 0.18s ease; }
+.surface-pill[data-surface="reader"] .thumb { transform: translateX(100%); }
+.surface-compact { position: relative; display: none; }
+.surface-compact-btn { display: inline-flex; align-items: center; gap: 5px; height: 24px; padding: 0 9px; border: 1px solid var(--border-soft); border-radius: 999px; background: var(--panel); color: var(--text); font-size: var(--fs-meta); white-space: nowrap; }
+.surface-compact-btn:hover { border-color: var(--border); }
+.surface-compact-btn .caret { color: var(--faint); font-size: 9px; }
+.surface-menu { position: absolute; top: calc(100% + 5px); right: 0; z-index: 70; min-width: 132px; padding: 4px; display: flex; flex-direction: column; background: var(--panel); border: 1px solid var(--border); border-radius: 9px; box-shadow: 0 10px 28px var(--shadow); }
+.surface-menu[hidden] { display: none; }
+.surface-menu button { display: flex; align-items: center; justify-content: space-between; gap: 10px; border: 0; background: transparent; color: var(--text); font-size: var(--fs-ui); text-align: left; padding: 6px 10px; border-radius: 5px; }
+.surface-menu button:hover, .surface-menu button:focus-visible { background: var(--panel-2); }
+.surface-menu button[aria-checked="true"]::after { content: "✓"; color: var(--muted); font-size: var(--fs-meta); }
+#stage.header-tight .surface-label, #stage.header-tight .surface-pill { display: none; }
+#stage.header-tight .surface-compact { display: inline-flex; }
+.fv-stage { flex: 1; min-height: 0; position: relative; overflow: hidden; background: var(--code-bg); }
+.fv-stage img.map { width: 100%; height: 100%; object-fit: cover; object-position: center; display: block; transition: transform 0.25s ease, filter 0.25s ease; }
+:root:not([data-theme="light"]) .fv-stage img.map { filter: invert(0.93) contrast(1.05); }
+.fv-stage .token-ring { position: absolute; width: 64px; height: 64px; margin: -32px 0 0 -32px; border: 2px solid var(--accent); border-radius: 50%; box-shadow: 0 0 0 4px var(--ring); pointer-events: none; }
+.fv-stage .token-ring::after { content: attr(data-name); position: absolute; left: 50%; top: calc(100% + 6px); transform: translateX(-50%); padding: 1px 7px; border: 1px solid var(--border); border-radius: 999px; background: var(--panel); color: var(--text); font-size: var(--fs-micro); white-space: nowrap; }
+.fv-foot { flex: none; display: flex; align-items: center; gap: 10px; padding: 5px 10px; background: var(--bg-soft); border-top: 1px solid var(--border-soft); font: var(--fs-micro)/1.5 var(--mono); color: var(--faint); }
+.fv-foot .k { color: var(--muted); }
+.fv-foot .sp { flex: 1; }
+.reader { flex: 1; min-height: 0; overflow-y: auto; padding: 20px 22px; background: var(--bg); color: var(--text); }
+.reader h1 { font: 700 19px/1.4 var(--font-display); letter-spacing: 0.02em; color: var(--text-strong); }
+.reader .orn { display: flex; align-items: center; gap: 10px; color: var(--accent); font-size: var(--fs-meta); margin: 10px 0 14px; }
+.reader .orn::before, .reader .orn::after { content: ""; flex: 1; border-top: 1px solid var(--border); }
+.reader h2 { font: 600 14px/1.5 var(--font-display); color: var(--text-strong); margin: 16px 0 6px; }
+.reader ul { padding-left: 18px; }
+.reader li { margin: 3px 0; }
+.reader code { font: var(--fs-meta)/1.5 var(--mono); background: var(--code-bg); border: 1px solid var(--border-soft); border-radius: 4px; padding: 0 4px; color: var(--code-fg); }
+.reader .lede { color: var(--muted); font-size: var(--fs-ui); }
+.panel-empty { flex: 1; display: grid; place-items: center; color: var(--faint); font-size: var(--fs-meta); }
+
+/* ============================================================
+   3. 应用内 toast（产品层）
+   ============================================================ */
+#toast-stack {
+  position: absolute;
+  top: 10px;
+  right: 12px;
+  z-index: 60;
+  width: min(372px, calc(100% - 24px));
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  pointer-events: none;
+}
+.toast {
+  pointer-events: auto;
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 11px 12px;
+  background: color-mix(in srgb, var(--panel) 97%, transparent);
+  border: 1px solid var(--border);
+  border-radius: 11px;
+  box-shadow: 0 10px 32px var(--shadow);
+  backdrop-filter: blur(10px);
+  animation: rise 0.24s ease both;
+  text-align: left;
+  width: 100%;
+}
+@keyframes rise { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+.toast .t-ico { flex: none; width: 22px; height: 22px; margin-top: 1px; display: grid; place-items: center; border: 1px solid var(--border); border-radius: 50%; font-size: 12px; color: var(--muted); }
+.toast[data-kind="completed"] .t-ico { border-color: color-mix(in srgb, var(--ok) 60%, transparent); color: var(--ok); }
+.toast[data-kind="failed"] .t-ico { border-color: color-mix(in srgb, var(--err) 60%, transparent); color: var(--err); }
+.toast[data-kind="waiting_user"] .t-ico { border-color: color-mix(in srgb, var(--warn) 60%, transparent); color: var(--warn); }
+.toast .t-main { flex: 1; min-width: 0; background: transparent; border: 0; text-align: left; color: inherit; padding: 0; }
+.toast .t-head { display: flex; align-items: center; gap: 7px; }
+.toast .t-session { color: var(--text-strong); font-weight: 650; font-size: var(--fs-ui); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.toast .t-kind { flex: none; }
+.toast .t-title { color: var(--text); font-size: var(--fs-ui); margin-top: 3px; line-height: 1.5; }
+.toast .t-sub { color: var(--muted); font-size: var(--fs-meta); margin-top: 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.toast .t-go { flex: none; align-self: center; font-size: var(--fs-micro); color: var(--muted); border: 1px solid var(--border-soft); border-radius: 999px; padding: 1px 8px; }
+.toast:hover .t-go { border-color: var(--border); color: var(--text); }
+.toast .t-x { flex: none; border: 0; background: transparent; color: var(--faint); font-size: 14px; line-height: 1; padding: 2px 4px; border-radius: 4px; }
+.toast .t-x:hover { color: var(--text); background: var(--panel-2); }
+.toast.stale { border-style: dashed; }
+.toast.stale .t-go { display: none; }
+
+/* ============================================================
+   4. 桌宠（产品层）：蓝色小人 + 轻聊气泡
+   ============================================================ */
+/* 真实产品里 Pet 是独立透明窗口；这里用覆盖整个视口的固定层示意，坐标按视口计 */
+#pet-layer { position: fixed; inset: 0; z-index: 60; pointer-events: none; }
+#pet-layer[hidden] { display: none; }
+#pet {
+  position: absolute;
+  left: 0; top: 0;
+  width: 76px; height: 62px;
+  pointer-events: auto;
+  touch-action: none;
+  user-select: none;
+  cursor: grab;
+  background: transparent;
+  border: 0;
+  padding: 0;
+  will-change: transform;
+}
+#pet.dragging { cursor: grabbing; }
+#pet .pet-svg { width: 100%; height: 100%; display: block; overflow: visible; }
+#pet .pet-shadow { fill: rgba(0, 0, 0, 0.35); transition: transform 0.18s ease, opacity 0.18s ease; transform-origin: 42px 58px; }
+#pet .pet-body { fill: var(--pet); transition: transform 0.16s ease; transform-origin: 42px 58px; }
+#pet .pet-mote { fill: var(--pet); transition: transform 0.18s ease; transform-origin: 80px 10px; }
+#pet .pet-eye { fill: #fff; transition: transform 0.12s ease; transform-origin: 46px 38px; }
+#pet .pet-badge { opacity: 0; transition: opacity 0.16s ease; }
+#pet .pet-badge-bg { fill: var(--panel); stroke: var(--border); stroke-width: 1.6; }
+#pet .pet-badge-txt { font: 700 11px/1 var(--font-ui); text-anchor: middle; fill: var(--text); }
+
+/* 状态：idle 呼吸 / running 眼动 + 外圈 / waiting 角标 / completed 弹跳 / failed 红点 / dragging 悬空 */
+#pet[data-state="idle"] .pet-body { animation: pet-breathe 4.2s ease-in-out infinite; }
+#pet[data-state="idle"] .pet-mote { animation: pet-mote 3.4s ease-in-out infinite; }
+@keyframes pet-breathe { 50% { transform: scale(1.025, 0.975); } }
+@keyframes pet-mote { 50% { transform: translate(2px, -3px); } }
+#pet[data-state="running"] .pet-eye { animation: pet-look 1.6s ease-in-out infinite; }
+#pet[data-state="running"] .pet-mote { animation: pet-orbit 1.5s ease-in-out infinite; }
+#pet[data-state="running"] .pet-halo { opacity: 1; animation: pet-halo 1.5s ease-in-out infinite; }
+@keyframes pet-look { 0%, 100% { transform: translateX(0); } 35% { transform: translateX(2.4px); } 70% { transform: translateX(-1.6px); } }
+@keyframes pet-orbit { 0%, 100% { transform: translate(0, 0); } 50% { transform: translate(4px, 5px); } }
+@keyframes pet-halo { 0%, 100% { opacity: 0.25; } 50% { opacity: 0.75; } }
+#pet .pet-halo { fill: none; stroke: var(--pet); stroke-width: 1.6; opacity: 0; }
+#pet[data-state="waiting_user"] .pet-badge.b-wait { opacity: 1; }
+#pet[data-state="waiting_user"] .pet-eye { animation: pet-blink 2.4s steps(1) infinite; }
+@keyframes pet-blink { 0%, 92%, 100% { transform: scaleY(1); } 96% { transform: scaleY(0.2); } }
+#pet[data-state="completed"] .pet-body { animation: pet-hop 0.5s ease 1; }
+#pet[data-state="completed"] .pet-badge.b-ok { opacity: 1; }
+@keyframes pet-hop { 0% { transform: translateY(0); } 30% { transform: translateY(-7px) scale(1.03, 0.97); } 60% { transform: translateY(0) scale(0.98, 1.02); } 100% { transform: none; } }
+#pet[data-state="failed"] .pet-badge.b-err { opacity: 1; }
+#pet[data-state="dragging"] .pet-shadow { transform: translate(3px, 6px) scale(0.92); opacity: 0.5; }
+#pet[data-state="dragging"] .pet-body { transform: translateY(-4px) scale(1.04, 0.98); }
+#pet[data-state="dragging"] .pet-mote { transform: translate(5px, 4px); }
+#pet[data-state="dragging"] .pet-eye { transform: scaleY(0.62); }
+#pet.dnd .pet-body, #pet.dnd .pet-mote, #pet.dnd .pet-eye, #pet.dnd .pet-halo { animation: none !important; }
+
+/* 轻聊气泡 */
+#pet-bubble {
+  position: absolute;
+  left: 0; top: 0;
+  width: 348px;
+  max-height: min(430px, calc(100% - 24px));
+  display: flex;
+  flex-direction: column;
+  pointer-events: auto;
+  background: color-mix(in srgb, var(--panel) 98%, transparent);
+  border: 1px solid var(--border);
+  border-radius: 13px;
+  box-shadow: 0 16px 44px var(--shadow);
+  overflow: hidden;
+  animation: bubble-in 0.16s ease both;
+}
+#pet-bubble[hidden] { display: none; }
+@keyframes bubble-in { from { opacity: 0; transform: translateY(6px) scale(0.985); } to { opacity: 1; transform: none; } }
+#pet-bubble .b-head { flex: none; display: flex; align-items: center; gap: 7px; padding: 8px 8px 8px 11px; border-bottom: 1px solid var(--border-soft); background: var(--bg-soft); }
+#pet-bubble .b-session { font-size: var(--fs-ui); font-weight: 650; color: var(--text-strong); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+#pet-bubble .b-state { flex: none; }
+#pet-bubble .b-head .sp { flex: 1; }
+#pet-bubble .b-btn { flex: none; border: 1px solid var(--border); background: var(--panel); color: var(--text); border-radius: 999px; padding: 2px 9px; font-size: var(--fs-micro); line-height: 1.5; white-space: nowrap; }
+#pet-bubble .b-btn:hover { background: var(--accent); color: var(--accent-contrast); }
+#pet-bubble .b-btn.ghost { border-color: var(--border-soft); color: var(--muted); background: transparent; }
+#pet-bubble .b-btn.ghost:hover { color: var(--text); border-color: var(--border); background: var(--panel-2); }
+#pet-bubble .b-btn[aria-pressed="true"] { background: var(--accent); color: var(--accent-contrast); border-color: var(--accent); }
+#pet-bubble .b-body { flex: 1; min-height: 0; overflow-y: auto; padding: 10px 11px; display: flex; flex-direction: column; gap: 8px; }
+#pet-bubble .b-msg { font-size: var(--fs-ui); line-height: 1.55; color: var(--text); white-space: pre-wrap; word-break: break-word; }
+#pet-bubble .b-msg.user { align-self: flex-end; max-width: 84%; padding: 6px 10px; border-radius: 10px; background: var(--panel-2); border: 1px solid var(--border-soft); }
+#pet-bubble .b-msg.assistant { color: var(--text); }
+#pet-bubble .b-msg.system { color: var(--muted); font-size: var(--fs-micro); text-align: center; align-self: center; }
+#pet-bubble .b-msg.located { animation: locate 2.4s ease; }
+/* 紧凑工具卡 */
+.b-tool { display: flex; align-items: center; gap: 7px; padding: 5px 8px; border: 1px solid var(--border-soft); border-radius: 8px; background: var(--panel); font-size: var(--fs-micro); color: var(--muted); text-align: left; width: 100%; }
+.b-tool:hover { border-color: var(--border); color: var(--text); }
+.b-tool .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--muted); flex: none; }
+.b-tool.running .dot { background: var(--warn); animation: pulse 1.1s infinite; }
+.b-tool.ok .dot { background: var(--ok); }
+.b-tool.err .dot { background: var(--err); }
+.b-tool .name { font-family: var(--mono); color: var(--code-fg); flex: none; }
+.b-tool .arg { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--mono); color: var(--faint); }
+.b-tool .go { flex: none; color: var(--faint); }
+/* 等待回答 / 复杂权限：轻聊内给出回完整 Chat 的显式出口 */
+.b-att { border: 1px solid color-mix(in srgb, var(--warn) 45%, transparent); border-radius: 10px; background: color-mix(in srgb, var(--warn) 5%, transparent); padding: 9px 10px; display: flex; flex-direction: column; gap: 7px; }
+.b-att .q { font-size: var(--fs-ui); color: var(--text); line-height: 1.55; }
+.b-att .hint { font-size: var(--fs-micro); color: var(--muted); }
+.b-att .row { display: flex; gap: 6px; flex-wrap: wrap; }
+.b-att button { border: 1px solid var(--border); background: var(--bg-soft); color: var(--text); border-radius: 7px; padding: 4px 9px; font-size: var(--fs-meta); }
+.b-att button:hover { background: var(--panel-2); }
+.b-att button.primary { margin-left: auto; background: var(--accent); color: var(--accent-contrast); }
+.b-att textarea { width: 100%; min-height: 44px; resize: vertical; padding: 6px 8px; background: var(--bg); color: var(--text); border: 1px solid var(--border); border-radius: 6px; font-size: var(--fs-ui); }
+#pet-bubble .b-foot { flex: none; display: flex; align-items: flex-end; gap: 7px; padding: 8px 9px 9px; border-top: 1px solid var(--border-soft); background: var(--bg-soft); }
+#pet-bubble .b-foot textarea { flex: 1; min-width: 0; resize: none; height: 38px; max-height: 76px; padding: 7px 9px; background: var(--panel); color: var(--text); border: 1px solid var(--border); border-radius: 9px; font-size: var(--fs-ui); line-height: 1.5; }
+#pet-bubble .b-foot textarea:focus { outline: none; border-color: var(--accent-dim); box-shadow: 0 0 0 2px var(--ring); }
+#pet-bubble .b-foot button { flex: none; height: 38px; min-width: 38px; padding: 0 10px; border-radius: 9px; border: 1px solid var(--border); background: var(--panel); color: var(--text); font-size: var(--fs-ui); }
+#pet-bubble .b-foot button.send { background: var(--accent); color: var(--accent-contrast); border-color: var(--accent); }
+#pet-bubble .b-foot button.stop { background: color-mix(in srgb, var(--err) 15%, transparent); color: var(--err); border-color: color-mix(in srgb, var(--err) 35%, transparent); }
+#pet-bubble .b-foot button:disabled { opacity: 0.4; cursor: default; }
+#pet-bubble .b-tail { position: absolute; width: 12px; height: 12px; background: var(--panel); border: 1px solid var(--border); transform: rotate(45deg); }
+#pet-bubble[data-place="above"] .b-tail { bottom: -7px; border-top: 0; border-left: 0; }
+#pet-bubble[data-place="below"] .b-tail { top: -7px; border-bottom: 0; border-right: 0; }
+#pet-bubble[data-place="left"] .b-tail { right: -7px; border-bottom: 0; border-left: 0; }
+#pet-bubble[data-place="right"] .b-tail { left: -7px; border-top: 0; border-right: 0; }
+.pet-onboarding {
+  position: absolute;
+  left: 12px; bottom: 12px;
+  max-width: 320px;
+  padding: 10px 12px;
+  background: color-mix(in srgb, var(--panel) 96%, transparent);
+  border: 1px solid var(--border);
+  border-radius: 11px;
+  box-shadow: 0 10px 30px var(--shadow);
+  font-size: var(--fs-meta);
+  color: var(--muted);
+  line-height: 1.6;
+  pointer-events: auto;
+}
+.pet-onboarding b { color: var(--text-strong); font-weight: 650; }
+.pet-onboarding .ver { font: var(--fs-micro)/1.5 var(--mono); color: var(--faint); }
+.pet-onboarding .close { float: right; border: 0; background: transparent; color: var(--faint); font-size: 13px; margin: -2px -4px 0 6px; }
+
+/* 右键菜单 */
+#pet-menu {
+  position: fixed;
+  z-index: 95;
+  min-width: 168px;
+  padding: 5px;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  box-shadow: 0 12px 32px var(--shadow);
+}
+#pet-menu[hidden] { display: none; }
+#pet-menu button { display: flex; align-items: center; gap: 8px; width: 100%; text-align: left; border: 0; padding: 7px 10px; background: transparent; color: var(--text); font-size: var(--fs-ui); border-radius: 5px; }
+#pet-menu button:hover, #pet-menu button:focus-visible { background: var(--panel-2); }
+#pet-menu .sep { height: 1px; background: var(--border-soft); margin: 4px 6px; }
+#pet-menu .chk { margin-left: auto; color: var(--muted); font-size: var(--fs-micro); }
+
+/* ============================================================
+   5. 场景 5：浏览器空间水线台（评审演示，非产品界面）
+   ============================================================ */
+#board {
+  flex: 1;
+  min-width: 0;
+  align-self: stretch;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 4px 6px 10px;
+  color: var(--rv-ink);
+}
+#board[hidden] { display: none; }
+.bd-head { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; }
+.bd-head h2 { font: 700 18px/1.4 var(--font-display); letter-spacing: 0.03em; color: #fff; }
+.bd-head .sub { font-size: var(--fs-meta); color: var(--rv-dim); }
+.bd-tag { font: 600 var(--fs-micro)/1.5 var(--mono); letter-spacing: 0.08em; padding: 1px 7px; border: 1px dashed var(--rv-line-2); border-radius: 3px; color: var(--rv-dim); }
+.bd-cols { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1.55fr) minmax(260px, 1fr); gap: 14px; }
+.bd-panel { background: var(--rv-hatch), var(--rv-bg-2); border: 1px dashed var(--rv-line-2); border-radius: 4px; padding: 13px 14px; display: flex; flex-direction: column; min-height: 0; }
+.bd-panel > h3 { font: 600 var(--fs-micro)/1.4 var(--mono); letter-spacing: 0.1em; color: var(--rv-dim); margin-bottom: 10px; display: flex; align-items: center; gap: 8px; }
+.bd-panel > h3 .sp { flex: 1; }
+.ledger { display: flex; flex-direction: column; gap: 7px; overflow-y: auto; padding-right: 2px; }
+.sp-row {
+  display: grid;
+  grid-template-columns: 30px minmax(0, 1.1fr) minmax(0, 1.3fr) auto;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 11px;
+  border: 1px solid var(--rv-line-2);
+  border-radius: 4px;
+  background: var(--rv-bg);
+  transition: opacity 0.3s ease, transform 0.3s ease, border-color 0.2s;
+}
+.sp-row .id { font: italic 15px/1 var(--font-display); color: var(--rv-ink); }
+.sp-row .nm { font-size: var(--fs-ui); color: var(--rv-ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sp-row .pg { font: var(--fs-micro)/1.5 var(--mono); color: var(--rv-dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sp-row .st { display: flex; align-items: center; gap: 6px; justify-content: flex-end; flex-wrap: wrap; }
+.sp-row.current { border-color: #fff; }
+.sp-row.protected { border-left: 3px solid #b9b2a2; }
+.sp-row.candidate { border-style: dashed; border-color: #fff; }
+.sp-row.recycled { opacity: 0.38; }
+.sp-row.recycled .nm { text-decoration: line-through; }
+.sp-row.gone { opacity: 0; transform: translateX(-10px); }
+.chip { font: var(--fs-micro)/1.5 var(--mono); padding: 1px 7px; border: 1px solid var(--rv-line-2); border-radius: 999px; color: var(--rv-dim); white-space: nowrap; }
+.chip.on { color: #fff; border-color: #fff; }
+.chip.run { color: #e2d9bd; border-color: #a39a7c; }
+.chip.wait { color: #e7d6b4; border-color: #a8936b; }
+.chip.idle { color: var(--rv-dim); }
+.chip.cur { color: #16130f; background: #d6d0c2; border-color: #d6d0c2; }
+.waterline { display: flex; align-items: center; gap: 10px; margin: 2px 0; color: var(--rv-dim); font: var(--fs-micro)/1.4 var(--mono); letter-spacing: 0.06em; }
+.waterline::before, .waterline::after { content: ""; flex: 1; border-top: 1px dashed #fff; opacity: 0.55; }
+.waterline b { color: #fff; font-weight: 600; }
+.over-note { font-size: var(--fs-micro); color: var(--rv-dim); padding: 0 2px; }
+.bd-actions { display: flex; flex-wrap: wrap; gap: 7px; margin-top: 11px; }
+.bd-explain { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 12px; }
+.bd-explain > div { border: 1px dashed var(--rv-line); border-radius: 4px; padding: 9px 10px; }
+.bd-explain h4 { font-size: var(--fs-ui); color: #fff; margin-bottom: 4px; font-weight: 650; }
+.bd-explain p { font-size: var(--fs-micro); color: var(--rv-dim); line-height: 1.6; }
+.bd-trace { display: flex; flex-direction: column; gap: 5px; overflow-y: auto; }
+.bd-rebuild { border: 1px dashed var(--rv-line-2); border-radius: 4px; padding: 10px; background: var(--rv-bg); font-size: var(--fs-micro); color: var(--rv-dim); line-height: 1.65; }
+.bd-rebuild b { color: #fff; }
+
+/* ============================================================
+   6. 设置 / 交互指南（模态）
+   ============================================================ */
+.modal-backdrop { position: absolute; inset: 0; z-index: 80; display: flex; align-items: center; justify-content: center; padding: 18px; background: rgba(0, 0, 0, 0.45); }
+.modal-backdrop[hidden] { display: none; }
+#settings-modal { width: 520px; max-width: 100%; max-height: calc(100% - 60px); background: var(--panel); color: var(--text); border: 1px solid var(--border); border-radius: 12px; box-shadow: 0 12px 48px var(--shadow); display: flex; flex-direction: column; overflow: hidden; }
+.settings-head { display: flex; align-items: center; justify-content: space-between; padding: 12px 14px; border-bottom: 1px solid var(--border-soft); font-weight: 600; color: var(--text-strong); }
+.settings-head button { border: 0; background: transparent; color: var(--muted); font-size: 16px; line-height: 1; padding: 2px 6px; border-radius: 5px; }
+.settings-head button:hover { background: var(--panel-2); color: var(--text); }
+.settings-tabs { display: flex; gap: 4px; padding: 8px 14px 0; border-bottom: 1px solid var(--border-soft); }
+.settings-tabs .tab { border: 0; background: transparent; color: var(--muted); font-size: var(--fs-ui); padding: 6px 10px; border-bottom: 2px solid transparent; }
+.settings-tabs .tab.active { color: var(--text-strong); border-bottom-color: var(--accent); }
+.settings-body { padding: 16px 16px 18px; overflow-y: auto; }
+.settings-pane { display: flex; flex-direction: column; gap: 16px; }
+.settings-pane section + section { border-top: 1px solid var(--border-soft); padding-top: 16px; }
+.settings-pane h3 { font-size: var(--fs-ui); font-weight: 600; color: var(--text-strong); margin-bottom: 4px; }
+.settings-note { color: var(--muted); font-size: var(--fs-meta); line-height: 1.6; }
+.settings-note.err { color: var(--err); }
+.switch-row { display: flex; align-items: flex-start; justify-content: space-between; gap: 18px; }
+.switch-row .copy { min-width: 0; }
+.sw { position: relative; width: 44px; height: 24px; flex: none; padding: 0; border: 1px solid var(--border); border-radius: 999px; background: var(--bg-soft); transition: border-color 0.16s, background 0.16s; }
+.sw::after { content: ""; position: absolute; top: 3px; left: 3px; width: 16px; height: 16px; border-radius: 50%; background: var(--muted); transition: transform 0.16s ease, background 0.16s; }
+.sw[aria-checked="true"] { background: var(--accent); border-color: var(--accent); }
+.sw[aria-checked="true"]::after { transform: translateX(20px); background: var(--accent-contrast); }
+.sysstate { display: flex; align-items: center; gap: 7px; margin-top: 8px; font-size: var(--fs-meta); color: var(--muted); }
+.sysstate::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--ok); }
+.sysstate[data-state="denied"]::before { background: var(--warn); }
+
+/* 交互指南（评审层模态） */
+#guide-backdrop { position: fixed; inset: 0; z-index: 100; display: flex; align-items: center; justify-content: center; padding: 24px; background: rgba(0, 0, 0, 0.62); }
+#guide-backdrop[hidden] { display: none; }
+#guide { width: 860px; max-width: 100%; max-height: calc(100% - 20px); display: flex; flex-direction: column; background: var(--rv-bg-2); color: var(--rv-ink); border: 1px dashed var(--rv-line-2); border-radius: 5px; box-shadow: 0 24px 70px rgba(0, 0, 0, 0.6); overflow: hidden; }
+#guide header { display: flex; align-items: center; gap: 10px; padding: 12px 16px; border-bottom: 1px dashed var(--rv-line); background: var(--rv-hatch); }
+#guide header h2 { font: 700 16px/1.4 var(--font-display); letter-spacing: 0.03em; color: #fff; }
+#guide header .sp { flex: 1; }
+#guide .g-body { overflow-y: auto; padding: 16px; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+#guide section { border: 1px dashed var(--rv-line); border-radius: 4px; padding: 12px 13px; }
+#guide section.wide { grid-column: 1 / -1; }
+#guide h3 { font: 600 var(--fs-micro)/1.4 var(--mono); letter-spacing: 0.1em; color: var(--rv-dim); margin-bottom: 9px; }
+#guide p, #guide li { font-size: var(--fs-meta); line-height: 1.7; color: var(--rv-ink); }
+#guide ul { padding-left: 17px; }
+#guide li { margin: 3px 0; }
+#guide b { color: #fff; font-weight: 650; }
+#guide code { font-family: var(--mono); font-size: var(--fs-micro); padding: 0 4px; border: 1px solid var(--rv-line); border-radius: 3px; color: #fff; }
+#guide table { width: 100%; border-collapse: collapse; font-size: var(--fs-meta); }
+#guide th, #guide td { text-align: left; padding: 5px 8px; border-bottom: 1px dashed var(--rv-line); vertical-align: top; }
+#guide th { font: 600 var(--fs-micro)/1.5 var(--mono); color: var(--rv-dim); letter-spacing: 0.06em; }
+
+/* ============================================================
+   7. 响应式：1440×900 优先，1024 宽仍可用
+   ============================================================ */
+@media (max-width: 1240px) {
+  #review-rail { width: 280px; }
+  .rv-field input[type="range"] { width: 70px; }
+  .rv-tab .name { display: none; }
+  .rv-tab .short { display: inline; }
+  .rv-tab .tag { display: none; }
+}
+@media (max-width: 1100px) {
+  #review-main { position: relative; }
+  #review-rail { position: absolute; top: 0; right: 0; bottom: 0; z-index: 70; box-shadow: -12px 0 40px rgba(0, 0, 0, 0.55); }
+  .rv-stamp .long { display: none; }
+}
+@media (max-width: 860px) {
+  .rv-tools .rv-field { display: none; }
+  .bd-cols { grid-template-columns: 1fr; }
+  #guide .g-body { grid-template-columns: 1fr; }
+}
+@media (max-width: 720px) {
+  #review-top { gap: 6px; padding: 6px 8px; }
+  .rv-tab { padding: 4px 7px; }
+  .rv-tab .name { display: none; }
+  #hint-last { display: none; }
+}
+</style>
+</head>
+<body>
+<!-- JS 异常兜底：评审时若脚本报错，这里会显示，避免「点了没反应」被误判为设计问题 -->
+<div id="err-overlay" hidden style="position:fixed;left:12px;bottom:48px;z-index:200;max-width:520px;padding:10px 12px;background:#2a1512;border:1px solid #9e675b;border-radius:4px;color:#f2ede1;font:11.5px/1.6 var(--mono);white-space:pre-wrap"></div>
+
+<!-- ======================= 评审台：顶栏 ======================= -->
+<header id="review-top" aria-label="评审控制器（非产品界面）">
+  <span class="rv-stamp">评审台<i class="long">· 非产品界面</i></span>
+  <div class="rv-tabs" role="tablist" aria-label="评审场景">
+    <button class="rv-tab" role="tab" data-scenario="1" aria-selected="true" title="场景 1 · 普通主模式"><span class="n">1</span><span class="name">普通主模式</span><span class="short">主模式</span></button>
+    <button class="rv-tab" role="tab" data-scenario="2" title="场景 2 · 长任务通知（需求 A）"><span class="n">2</span><span class="name">长任务通知</span><span class="short">通知</span><span class="tag">A</span></button>
+    <button class="rv-tab" role="tab" data-scenario="3" title="场景 3 · 多 Chat 浏览器隔离（需求 B）"><span class="n">3</span><span class="name">多 Chat 浏览器隔离</span><span class="short">隔离</span><span class="tag">B</span></button>
+    <button class="rv-tab" role="tab" data-scenario="4" title="场景 4 · 桌宠模式（需求 C）"><span class="n">4</span><span class="name">桌宠模式</span><span class="short">桌宠</span><span class="tag">C</span></button>
+    <button class="rv-tab" role="tab" data-scenario="5" title="场景 5 · 浏览器回收（需求 B）"><span class="n">5</span><span class="name">浏览器回收</span><span class="short">回收</span><span class="tag">B</span></button>
+  </div>
+  <span class="rv-spacer"></span>
+  <div class="rv-tools">
+    <label class="rv-field" title="模拟主窗 resize：桌宠位置按 Foundry 内容区重新计算">主窗宽
+      <input type="range" id="stage-w" min="760" max="1400" step="20" value="1080" aria-label="模拟主窗宽度" />
+      <output id="stage-w-out">1080</output>
+    </label>
+    <button class="rv-btn" id="rv-motion" aria-pressed="false" title="关闭持续动效（等同系统 reduced-motion）">减少动效</button>
+    <button class="rv-btn" id="rv-rail" aria-pressed="true" title="显示 / 隐藏右侧评审标注">标注</button>
+    <button class="rv-btn" id="rv-guide">交互指南</button>
+    <button class="rv-btn" id="rv-reset" title="把当前场景恢复到初始状态">重置场景</button>
+  </div>
+</header>
+
+<div id="review-main">
+  <!-- ======================= App 窗口（产品界面复刻） ======================= -->
+  <div id="stage-wrap">
+    <section id="stage" aria-label="ArcaneDesk 应用窗口（设计稿）">
+      <header class="app-header">
+        <button class="icon-btn" id="sessions-toggle" title="会话列表" aria-label="会话列表">☰</button>
+        <span class="brand"><span class="logo"><img src="logo-mark.png" alt="" draggable="false" /></span><span class="wordmark">ArcaneDesk</span></span>
+        <span class="identity" title="单一 Arcane 助手：备团与跑团已合并，不再有模式切换">Arcane 助手</span>
+        <span class="header-spacer"></span>
+        <button class="icon-btn" id="theme-toggle" title="切换月之暗面 / 月之亮面" aria-label="切换主题">☾</button>
+        <button class="icon-btn" id="settings-toggle" title="设置（模型与 provider）" aria-label="设置">⚙</button>
+        <span class="status-group">
+          <button class="indicator panel-toggle" id="toggle-panel" title="打开/关闭右侧面板" aria-pressed="false">
+            <span id="panel-dot" class="ind"></span><span class="ind-label">面板</span>
+          </button>
+          <!-- 内容切换：面板打开时显示；面板关闭或桌宠模式隐藏。真实实现是普通 HTML 按钮 -->
+          <span class="surface-ctl" id="surface-ctl">
+            <span class="surface-label" id="surface-label">内容</span>
+            <span class="surface-pill" id="surface-pill" data-surface="foundry" role="group" aria-labelledby="surface-label">
+              <i class="thumb" aria-hidden="true"></i>
+              <button type="button" data-surface="foundry" aria-pressed="true">Foundry</button>
+              <button type="button" data-surface="reader" aria-pressed="false">阅读器</button>
+            </span>
+            <span class="surface-compact">
+              <button type="button" class="surface-compact-btn" id="surface-compact-btn" aria-haspopup="menu" aria-expanded="false" title="右栏内容：Foundry 或阅读器">内容：<span id="surface-compact-cur">Foundry</span><span class="caret" aria-hidden="true">▾</span></button>
+              <span class="surface-menu" id="surface-menu" role="menu" hidden>
+                <button type="button" role="menuitemradio" data-surface="foundry" aria-checked="true">Foundry</button>
+                <button type="button" role="menuitemradio" data-surface="reader" aria-checked="false">阅读器</button>
+              </span>
+            </span>
+          </span>
+          <button class="pet-toggle" id="pet-toggle" title="桌宠模式：把 Foundry 铺满内容区，Chat 收成蓝色小人" aria-pressed="false">
+            <svg viewBox="0 0 96 64" aria-hidden="true"><path d="M2 58 A40 44 0 0 1 82 58 Z" fill="var(--pet)"/><rect x="35" y="35.5" width="8" height="12.5" rx="4" fill="#fff"/><rect x="52" y="35.5" width="8" height="12.5" rx="4" fill="#fff"/><rect x="70" y="6" width="15" height="15" rx="4" fill="var(--pet)"/></svg>
+            <span class="pet-toggle-label">桌宠</span>
+          </button>
+        </span>
+        <span class="win-btns">
+          <button id="win-max" title="最大化 / 还原主窗（模拟窗口几何变化）" aria-label="最大化或还原主窗">▢</button>
+        </span>
+      </header>
+
+      <div class="app-body" id="app-body">
+        <!-- 会话抽屉 -->
+        <aside id="session-drawer" aria-label="会话列表">
+          <div class="drawer-actions">
+            <button class="drawer-action" id="session-new" type="button">
+              <svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M12 8v8M8 12h8"/></svg>
+              <span>新会话</span>
+            </button>
+            <button class="drawer-action" id="drawer-pin" type="button" aria-pressed="false" title="钉住 / 取消钉住侧栏">
+              <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 3v6M8 9h8l-1 6H9zM12 15v6"/></svg>
+              <span>钉住侧栏</span>
+            </button>
+          </div>
+          <div class="nav-section-title">会话</div>
+          <div id="session-list"></div>
+          <div class="nav-section-title">活动</div>
+          <div id="activity-list"></div>
+          <button id="session-archives" type="button">已归档</button>
+        </aside>
+        <div id="drawer-backdrop"></div>
+
+        <!-- 对话列 -->
+        <div id="chat-col">
+          <main id="messages" class="messages" aria-live="polite" aria-label="对话"></main>
+          <div id="conv-task-status" class="status-line" role="status" hidden></div>
+          <footer class="composer-wrap" id="composer-wrap">
+            <div class="composer">
+              <textarea id="chat-input" rows="1" placeholder="和 Agent 对话…（可粘贴/拖入图片）" aria-label="给 Agent 发消息"></textarea>
+              <div class="composer-bar">
+                <button id="plus" title="添加图片" aria-label="添加图片">+</button>
+                <span class="sp"></span>
+                <button class="model" id="model-picker" title="切换模型">Kimi K2 · 思考</button>
+                <button class="mic" id="mic" title="按住说话（或按住 F9）" aria-label="按住说话">🎙</button>
+                <button class="stop" id="stop" title="中止当前任务" aria-label="中止当前任务">■</button>
+                <button class="send" id="send" title="发送（Enter）" aria-label="发送">↑</button>
+              </div>
+            </div>
+          </footer>
+        </div>
+
+        <div id="splitter" title="拖拽调整左右宽度" role="separator" aria-label="调整对话与 Foundry 宽度"></div>
+
+        <!-- 右侧：Foundry / 阅读器（真实产品里是原生 WebContentsView，这里用同尺寸 div 示意）。
+             内容切换已移到顶栏 status-group，这里只留页面自己的场景条。 -->
+        <div id="panel-col" hidden>
+          <div class="panel-surface" id="surface-foundry">
+            <div class="fv-bar">
+              <span class="scene" id="fv-scene">鸦巢酒馆 · 战斗</span>
+              <span class="turn" id="fv-turn">回合 3</span>
+              <span class="url" id="fv-url">127.0.0.1:30000/game/scenes/tavern</span>
+            </div>
+            <div class="fv-stage" id="fv-stage">
+              <img class="map" id="fv-map" src="tavern-map.webp" alt="鸦巢酒馆战斗地图（示意）" draggable="false" />
+              <div class="token-ring" id="fv-token" data-name="法师 艾莉娅" style="left:38%;top:46%"></div>
+            </div>
+            <div class="fv-foot">
+              <span class="k">缩放</span><span id="fv-zoom">120%</span>
+              <span class="k">视野</span><span id="fv-view">x 1180 · y 640</span>
+              <span class="sp"></span>
+              <span id="fv-viewid">view#A-01</span>
+            </div>
+          </div>
+          <div class="panel-surface" id="surface-reader" hidden>
+            <div class="fv-bar">
+              <span class="scene">第 3 章 NPC 清单.md</span>
+              <span class="url">本地 Markdown · 备团笔记</span>
+            </div>
+            <div class="reader" id="reader-body"></div>
+          </div>
+        </div>
+
+        <!-- 桌宠层（真实产品是独立透明 Pet 窗口，这里同层示意） -->
+        <div id="pet-layer" hidden>
+          <button id="pet" type="button" data-state="idle" aria-label="桌宠：单击轻聊，双击恢复完整对话，可拖动" aria-expanded="false" title="单击轻聊 · 双击恢复完整对话 · 拖动摆放">
+            <svg class="pet-svg" viewBox="0 0 96 64" preserveAspectRatio="xMidYMid meet" aria-hidden="true">
+              <ellipse class="pet-halo" cx="42" cy="38" rx="47" ry="31"/>
+              <ellipse class="pet-shadow" cx="42" cy="58.5" rx="33" ry="3.6"/>
+              <path class="pet-body" d="M2 58 A40 44 0 0 1 82 58 Z"/>
+              <rect class="pet-eye" x="35" y="35.5" width="8" height="12.5" rx="4"/>
+              <rect class="pet-eye" x="52" y="35.5" width="8" height="12.5" rx="4"/>
+              <rect class="pet-mote" x="70" y="6" width="15" height="15" rx="4"/>
+              <g class="pet-badge b-wait">
+                <rect x="1" y="6" width="19" height="19" rx="5.5" fill="var(--warn)" stroke="var(--panel)" stroke-width="1.6"/>
+                <text x="10.5" y="20" text-anchor="middle" font-size="13" font-weight="700" fill="#fff" font-family="var(--font-ui)">?</text>
+              </g>
+              <g class="pet-badge b-ok">
+                <rect x="1" y="6" width="19" height="19" rx="5.5" fill="var(--ok)" stroke="var(--panel)" stroke-width="1.6"/>
+                <path d="M5.5 15.8 l3.4 3.4 l6 -7" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+              </g>
+              <circle class="pet-badge b-err" cx="77" cy="22" r="6.5" fill="var(--err)" stroke="var(--panel)" stroke-width="1.6"/>
+            </svg>
+          </button>
+          <div id="pet-bubble" role="dialog" aria-label="轻量对话" hidden>
+            <span class="b-tail" aria-hidden="true"></span>
+            <div class="b-head">
+              <span class="b-session" id="b-session">A · 备团 · 施特拉德的诅咒</span>
+              <span class="state-chip ok b-state" id="b-state">空闲</span>
+              <span class="sp"></span>
+              <button class="b-btn ghost" id="b-dnd" type="button" aria-pressed="false" title="勿扰：只停掉桌宠自己的动效和提示聚合，不停任务">勿扰</button>
+              <button class="b-btn" id="b-expand" type="button" title="恢复完整分栏对话（不依赖双击）">展开完整对话 ↗</button>
+              <button class="b-btn ghost" id="b-close" type="button" aria-label="收起气泡">✕</button>
+            </div>
+            <div class="b-body" id="b-body" aria-live="polite"></div>
+            <div class="b-foot">
+              <textarea id="b-input" rows="1" placeholder="轻聊一句…（Enter 发送）" aria-label="轻聊输入"></textarea>
+              <button class="stop" id="b-stop" type="button" title="中止当前任务" hidden>■</button>
+              <button class="send" id="b-send" type="button" title="发送">↑</button>
+            </div>
+          </div>
+          <div class="pet-onboarding" id="pet-onboarding" hidden>
+            <button class="close" id="pet-onb-close" type="button" aria-label="关闭引导">✕</button>
+            <b>拖动摆放</b>，<b>单击</b>轻聊，<b>双击</b>返回完整对话。<br />
+            <span class="ver">onboardingVersion 1 · 仅首次显示</span>
+          </div>
+        </div>
+
+        <!-- 应用内 toast（跨会话长任务提示） -->
+        <div id="toast-stack" aria-live="polite" aria-label="任务提示"></div>
+
+        <!-- 设置（产品层模态） -->
+        <div id="settings-backdrop" class="modal-backdrop" hidden>
+          <div id="settings-modal" role="dialog" aria-modal="true" aria-label="设置">
+            <div class="settings-head"><span>设置</span><button id="settings-close" type="button" aria-label="关闭设置">×</button></div>
+            <div class="settings-tabs" role="tablist">
+              <button class="tab" role="tab" data-pane="pane-model">模型</button>
+              <button class="tab" role="tab" data-pane="pane-voice">语音</button>
+              <button class="tab" role="tab" data-pane="pane-search">联网搜索</button>
+              <button class="tab active" role="tab" data-pane="pane-general">通用</button>
+            </div>
+            <div class="settings-body">
+              <div class="settings-pane" id="pane-model" hidden>
+                <section><h3>默认模型</h3><p class="settings-note">本设计稿只演示「通用 → 任务通知」，模型页保持原样。</p></section>
+              </div>
+              <div class="settings-pane" id="pane-voice" hidden>
+                <section><h3>语音识别</h3><p class="settings-note">本设计稿不涉及语音，页面保持原样。</p></section>
+              </div>
+              <div class="settings-pane" id="pane-search" hidden>
+                <section><h3>联网搜索</h3><p class="settings-note">本设计稿不涉及搜索设置，页面保持原样。</p></section>
+              </div>
+              <div class="settings-pane" id="pane-general">
+                <section>
+                  <div class="switch-row">
+                    <div class="copy">
+                      <h3 id="notifications-title">任务通知</h3>
+                      <p class="settings-note">任务完成、失败或需要你回答时提醒你。应用不在前台时用系统通知；你在别的会话时用应用内提示。关掉后系统通知和跨会话提示都停，会话列表里的活动标记照常保留。</p>
+                    </div>
+                    <button class="sw" id="notifications-switch" type="button" role="switch" aria-checked="true" aria-labelledby="notifications-title"></button>
+                  </div>
+                  <div class="sysstate" id="notifications-status" data-state="ok" aria-live="polite">系统通知可用</div>
+                  <p class="settings-note" id="notifications-note" style="margin-top:6px"></p>
+                </section>
+                <section>
+                  <h3>界面语言</h3>
+                  <p class="settings-note">本设计稿只交付简体中文文案；PRD 要求 zh-CN / en-US 同步。</p>
+                </section>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ======================= 场景 5：浏览器空间水线台 ======================= -->
+    <section id="board" hidden aria-label="浏览器空间回收演示（评审演示台，非产品界面）">
+      <div class="bd-head">
+        <h2>整个 App 默认常驻 4 个页面</h2>
+        <span class="bd-tag">评审演示台 · 非产品界面</span>
+        <span class="sub">4 是整个 App 的回收水线，不是每个 Chat 4 个。Chat 数量和同时跑 web use 的 Chat 数量都不受 4 限制。</span>
+      </div>
+      <div class="bd-cols">
+        <div class="bd-panel">
+          <h3>常驻页面账本<span class="sp"></span><span id="bd-count">4 个页面 · 水线 4</span></h3>
+          <div class="ledger" id="ledger"></div>
+          <div class="bd-actions" id="bd-actions"></div>
+          <div class="bd-explain">
+            <div>
+              <h4>回收页面视图 ≠ 删除 Chat</h4>
+              <p>回收只销毁这个会话的页面视图、运行时和临时权限；<b>Chat、模型、任务记录和历史都留着</b>。切回该会话时按最后 URL 懒重建，页面重新加载，未提交的页面本地状态可能丢失。</p>
+            </div>
+            <div>
+              <h4>什么时候才会被回收</h4>
+              <p>同时满足四条：不是当前会话；没有运行 / 排队 / 等待回答 / 中止中的任务；没有工具操作、截图、加载、下载或媒体播放；最近 30 分钟没有工具调用、导航或交互。</p>
+            </div>
+          </div>
+        </div>
+        <div class="bd-panel">
+          <h3>判定轨迹</h3>
+          <div class="bd-trace" id="bd-trace"></div>
+          <h3 style="margin-top:14px">切回被回收的会话</h3>
+          <div class="bd-rebuild" id="bd-rebuild">点下面任意一行的「切回」查看重建结果。</div>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <!-- ======================= 评审台：右侧标注 ======================= -->
+  <aside id="review-rail" aria-label="评审标注（非产品界面）">
+    <div class="rv-sec">
+      <h3>当前场景</h3>
+      <p class="rv-note" id="rv-scenario-note"></p>
+    </div>
+    <div class="rv-sec">
+      <h3>评审控制器</h3>
+      <div class="rv-actions" id="rv-actions"></div>
+      <p class="rv-note" id="rv-actions-note" style="margin-top:8px"></p>
+    </div>
+    <div class="rv-sec">
+      <h3>状态读数</h3>
+      <dl class="rv-kv" id="rv-readout"></dl>
+    </div>
+    <div class="rv-sec">
+      <h3>事件轨迹</h3>
+      <div class="rv-trace" id="rv-trace"></div>
+    </div>
+  </aside>
+</div>
+
+<!-- ======================= 评审台：底部提示 ======================= -->
+<footer id="review-hint">
+  <span class="k">可操作</span>
+  <span id="hint-now"></span>
+  <span id="hint-last"></span>
+</footer>
+
+<!-- 模拟系统通知（评审层） -->
+<div id="sysnotif" hidden role="status">
+  <div class="cap"><span class="dot"></span>模拟系统通知 · 评审层（真实产品用 OS 原生通知）</div>
+  <div class="sys-body">
+    <span class="sys-ico" aria-hidden="true">✦</span>
+    <div style="min-width:0">
+      <div class="sys-title" id="sys-title"></div>
+      <div class="sys-text" id="sys-text"></div>
+    </div>
+  </div>
+  <div class="sys-actions">
+    <button type="button" id="sys-open">打开</button>
+    <button type="button" id="sys-dismiss">忽略</button>
+  </div>
+</div>
+
+<!-- 桌宠右键菜单（产品层） -->
+<div id="pet-menu" role="menu" hidden>
+  <button type="button" role="menuitem" data-act="expand">恢复完整 Chat</button>
+  <button type="button" role="menuitem" data-act="bubble">打开轻聊</button>
+  <button type="button" role="menuitem" data-act="dnd">勿扰<span class="chk" id="menu-dnd">关</span></button>
+  <span class="sep" aria-hidden="true"></span>
+  <button type="button" role="menuitem" data-act="exit">退出桌宠</button>
+</div>
+
+<!-- 交互指南（评审层模态） -->
+<div id="guide-backdrop" hidden>
+  <div id="guide" role="dialog" aria-modal="true" aria-label="交互指南">
+    <header>
+      <span class="rv-stamp">评审台</span>
+      <h2>交互指南</h2>
+      <span class="sp"></span>
+      <button class="rv-btn" id="guide-close">关闭（Esc）</button>
+    </header>
+    <div class="g-body">
+      <section class="wide">
+        <h3>怎么读这份稿子</h3>
+        <p>页面分两层：<b>评审台</b>（虚线框 + 斜纹底 + 等宽字，含顶栏场景、右侧标注、底部提示、场景 5 的账本、模拟系统通知）只给你操作用，<b>不是产品界面</b>；<b>App 窗口</b>（实线、纸墨配色、衬线标题）才是按现有 renderer 复刻的产品界面。产品界面里的每个按钮都有真实行为。</p>
+      </section>
+      <section>
+        <h3>桌宠手势仲裁（PRD 8.4）</h3>
+        <table>
+          <tr><th>动作</th><th>判定</th></tr>
+          <tr><td>按下移动 &lt; 4px</td><td>保持点击语义，不进入拖拽</td></tr>
+          <tr><td>移动 ≥ 4px</td><td>进入拖拽，保留按下点偏移；拖动中不写配置</td></tr>
+          <tr><td>拖拽松手</td><td>drag-end 才保存一次；500ms 内抑制普通点击</td></tr>
+          <tr><td>单击</td><td>延迟 260ms 等双击，超时后展开 / 收起轻聊</td></tr>
+          <tr><td>双击</td><td>取消单击计时器，直接恢复完整 Chat（不闪气泡）</td></tr>
+        </table>
+      </section>
+      <section>
+        <h3>键盘与显式出口</h3>
+        <ul>
+          <li><code>Esc</code> 收起气泡，不退出桌宠；再按一次关闭菜单 / 模态。</li>
+          <li><code>Ctrl/Cmd + Shift + D</code> 进入 / 退出桌宠（同一快捷键）。</li>
+          <li>气泡顶部常驻 <b>展开完整对话 ↗</b>；右键菜单、托盘模式项也能恢复。</li>
+          <li>桌宠聚焦时 <code>Enter</code> / <code>空格</code> 展开轻聊；焦点可见。</li>
+        </ul>
+      </section>
+      <section>
+        <h3>场景 1 · 普通主模式</h3>
+        <ul>
+          <li>顶栏右侧依次是 <b>面板</b>（开关右栏）· <b>内容</b>（右栏显示 Foundry 还是阅读器）· <b>桌宠</b>（进入带团视图）。</li>
+          <li>「内容」只在面板打开时出现；面板关闭或桌宠模式下隐藏；窄窗退成单个「内容：Foundry」下拉。</li>
+          <li>顶栏没有模式切换：备团与跑团已合并为单一 <b>Arcane 助手</b>，那里只是一个不可点击的身份标识。</li>
+          <li><code>☰</code> 打开会话抽屉切 A / B / C，抽屉可钉住。</li>
+          <li>拖动中间分隔条改分栏宽度；发消息会真的跑一条工具卡。</li>
+        </ul>
+      </section>
+      <section>
+        <h3>场景 2 · 长任务通知</h3>
+        <ul>
+          <li>右侧控制器让 A 完成 / 失败 / 等待回答；当前在 B 时弹应用内 toast。</li>
+          <li>点 toast 跳回 A 并定位；等待回答会定位到提问卡。</li>
+          <li>设置 → 通用 → <b>任务通知</b> 关掉后，系统通知和跨会话 toast 都停，活动标记仍在。</li>
+          <li>当前会话自己完成不弹 toast；同一任务同一终态只通知一次。</li>
+        </ul>
+      </section>
+      <section>
+        <h3>场景 3 · 多 Chat 浏览器隔离</h3>
+        <ul>
+          <li>让 A 在后台执行 web use：B 的右栏不会被打开，也不会被导航。</li>
+          <li>切回 A：页面现场（URL、缩放、选中 token、视图对象）保持。</li>
+          <li>B 可以有自己的面板状态（阅读器），与 A 互不串扰。</li>
+        </ul>
+      </section>
+      <section>
+        <h3>场景 4 · 桌宠模式</h3>
+        <ul>
+          <li>进入桌宠就是开始带团：<b>下方全屏 Foundry + 上方蓝色桌宠</b>。投影固定为当前 session 的 Foundry view，顶栏「内容」切换隐藏，<b>不提供文档 surface</b>。</li>
+          <li>退出时恢复进入前的 Foundry / 阅读器 surface，顶栏「内容」切换重新出现（可用「先切到阅读器再进桌宠」验证）。</li>
+          <li>面板未打开（没有活动的 Foundry 视图）时点「桌宠」只给引导，不自动导航。</li>
+          <li>蓝色小人可拖、单击、双击；拖动主窗宽度滑块后按内容区重新定位，位置在 drag-end 才写一次。</li>
+          <li>轻聊里发消息会进同一个会话；回完整 Chat 能看到同一条。</li>
+        </ul>
+      </section>
+      <section>
+        <h3>场景 5 · 浏览器回收</h3>
+        <ul>
+          <li>新建 E：只有空闲 35 分钟的 D 被回收。</li>
+          <li>把所有空间都设成受保护：允许暂时超额，等空闲到期再回收。</li>
+          <li>关闭面板只隐藏投影，不让未满 30 分钟的页面失效。</li>
+          <li>「删除 Chat」与「回收页面」是两件事。</li>
+        </ul>
+      </section>
+      <section class="wide">
+        <h3>评审控制器清单（都不是产品界面）</h3>
+        <p>顶栏场景页签 · 主窗宽度滑块 · 减少动效 · 标注开关 · 重置场景 · 右侧「评审控制器 / 状态读数 / 事件轨迹」· 底部可操作提示 · 场景 5 的账本 · 「模拟系统通知」卡片 · 本指南。产品首期没有回收水线设置页，所以场景 5 整块都是评审演示台。</p>
+      </section>
+    </div>
+  </div>
+</div>
+
+<script>
+(() => {
+"use strict";
+
+/* ============================================================
+   0. 小工具
+   ============================================================ */
+const $ = (sel, root = document) => root.querySelector(sel);
+const $$ = (sel, root = document) => Array.from(root.querySelectorAll(sel));
+const el = (tag, cls, text) => {
+  const n = document.createElement(tag);
+  if (cls) n.className = cls;
+  if (text != null) n.textContent = text;
+  return n;
+};
+const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+let uidN = 0;
+const uid = (p) => `${p}-${++uidN}`;
+const now = () => {
+  const d = new Date();
+  return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}:${String(d.getSeconds()).padStart(2, "0")}`;
+};
+const store = {
+  get(key) { try { return JSON.parse(localStorage.getItem(key) || "null"); } catch { return null; } },
+  set(key, val) { try { localStorage.setItem(key, JSON.stringify(val)); return true; } catch { return false; } },
+  del(key) { try { localStorage.removeItem(key); } catch { /* ignore */ } },
+};
+const timers = new Set();
+const later = (fn, ms) => { const t = setTimeout(() => { timers.delete(t); fn(); }, ms); timers.add(t); return t; };
+const clearTimers = () => { timers.forEach((t) => clearTimeout(t)); timers.clear(); };
+
+/* ============================================================
+   1. 种子数据：真实 D&D / Foundry 语境
+   ============================================================ */
+const READER_HTML = `
+<h1>第 3 章 · NPC 清单</h1>
+<div class="orn">✦</div>
+<p class="lede">备团笔记 · 写入世界日志前的草稿。来源：《施特拉德的诅咒》第 3 章正文 + Foundry 世界「施特拉德」。</p>
+<h2>鸦巢酒馆</h2>
+<ul>
+<li><b>店主 · 玛尔科</b> — 人类平民，守法中立。知道山道塌方的消息。</li>
+<li><b>酒保 · 无名</b> — 模板待定（见对话里的提问卡）。</li>
+<li><b>打手 ×3</b> — 世界日志只登记了 2 名，需核对。</li>
+</ul>
+<h2>待核冲突</h2>
+<ul>
+<li>第 3 章正文写「酒馆有 3 名打手」，日志里只有 2 名。</li>
+<li>「老兵」条目缺阵营。</li>
+</ul>
+<p class="lede">世界路径：<code>journal/施特拉德/第 3 章</code></p>`;
+
+const seedChats = () => ({
+  A: {
+    id: "A", title: "备团 · 施特拉德的诅咒", surface: "foundry", panelOpen: true,
+    page: { url: "127.0.0.1:30000/game/scenes/tavern", scene: "鸦巢酒馆 · 战斗", turn: "回合 3", zoom: "120%", view: "x 1180 · y 640", token: "法师 艾莉娅", viewId: "view#A-01", loads: 1 },
+    task: { id: "task-A", title: "整理第 3 章 NPC 与场景清单", state: "running", cardId: "a-card-4", notified: {} },
+    marker: "running", unread: false, queue: [],
+    msgs: [
+      { id: "a-1", role: "user", text: "把《施特拉德的诅咒》第 3 章的 NPC 整理成世界日志，鸦巢酒馆的店主和酒保也补上。" },
+      { id: "a-2", role: "assistant", text: "我先打开 Foundry 读世界，再逐条核对第 3 章正文。" },
+      { id: "a-card-1", role: "tool", tool: "foundry_open", arg: "http://127.0.0.1:30000/game", state: "ok", dur: "1.8s", out: "已登录 · 世界「施特拉德」· dnd5e 5.3.3", open: false },
+      { id: "a-card-2", role: "tool", tool: "world_status", arg: "", state: "ok", dur: "0.4s", out: "场景 6 · 日志 214 · 演员 96 · 战斗 1 进行中", open: false },
+      { id: "a-card-3", role: "tool", tool: "foundry_content_search", arg: "“curse of strahd chapter 3 npc”", state: "ok", dur: "2.1s", out: "命中 12 条 NPC 记录，3 条缺阵营，2 条与正文冲突", open: false },
+      { id: "a-3", role: "assistant", text: "找到 12 条 NPC 记录：3 条缺阵营、2 条与第 3 章正文冲突。我按正文修正冲突，缺阵营的先标注待补，然后逐条写日志。" },
+      { id: "a-card-4", role: "tool", tool: "foundry_actor_get", arg: "actor: 鸦巢酒馆店主 / 酒保 / 打手 ×3", state: "running", dur: "", out: "", open: true },
+    ],
+  },
+  B: {
+    // B 自己的浏览器空间：默认投影阅读器（本地 Markdown），切到 Foundry 时是自己的 view#B-01，不是 A 的页面
+    id: "B", title: "战斗 · 鸦巢酒馆", surface: "reader", panelOpen: false,
+    page: { url: "127.0.0.1:30000/game/combat/tavern", scene: "鸦巢酒馆 · 战斗", turn: "回合 3", zoom: "100%", view: "x 880 · y 520", token: "圣武士 雷恩", viewId: "view#B-01", loads: 1 },
+    task: null, marker: "none", unread: false, queue: [],
+    msgs: [
+      { id: "b-1", role: "user", text: "读一下战场态势，法师放完火球后轮到谁？" },
+      { id: "b-2", role: "assistant", text: "我读一下当前战斗。" },
+      { id: "b-card-1", role: "tool", tool: "foundry_play_context", arg: "", state: "ok", dur: "0.6s", out: "回合 3 · 当前：哥布林斥候（HP 12/21）· 下一位：圣武士 雷恩", open: false },
+      { id: "b-3", role: "assistant", text: "回合 3，当前是哥布林斥候。法师艾莉娅的火球术已结算：2 名豁免失败，伤害 28。\n· 哥布林斥候 12/21 HP，未受火焰伤害\n· 下一位：圣武士 雷恩\n要我直接执行斥候的移动 + 攻击吗？" },
+    ],
+  },
+  C: {
+    id: "C", title: "模组阅读 · 迷雾岛", surface: "foundry", panelOpen: false,
+    page: { url: "127.0.0.1:30000/game/compendium", scene: "迷雾岛 · 设定集", turn: "", zoom: "100%", view: "x 0 · y 0", token: "", viewId: "view#C-01", loads: 1 },
+    task: null, marker: "none", unread: false, queue: [],
+    msgs: [
+      { id: "c-1", role: "user", text: "把迷雾岛第 1 章的遭遇按难度排个序。" },
+      { id: "c-2", role: "assistant", text: "按 4 人 3 级队伍排：1) 码头伏击（简单）2) 灯塔幽灵（中等）3) 沉船祭坛（困难）。要我把每场的主要威胁列出来吗？" },
+    ],
+  },
+});
+
+const BOARD_SEED = () => ([
+  { id: "A", name: "A · 备团", page: "/game/journal", task: "running", idle: 0, current: true, ops: false, panelOpen: true, recycled: false, loads: 1, note: "" },
+  { id: "B", name: "B · 战斗", page: "/game/scenes/tavern", task: "waiting_user", idle: 2, current: false, ops: false, panelOpen: true, recycled: false, loads: 1, note: "" },
+  { id: "C", name: "C · 模组阅读", page: "/game/compendium", task: "idle", idle: 5, current: false, ops: false, panelOpen: true, recycled: false, loads: 1, note: "" },
+  { id: "D", name: "D · 世界构建", page: "/game/actors", task: "idle", idle: 35, current: false, ops: false, panelOpen: true, recycled: false, loads: 1, note: "" },
+]);
+
+/* ============================================================
+   2. 全局状态
+   ============================================================ */
+const S = {
+  scenario: 1,
+  theme: "dark",
+  motion: false,
+  notif: true,
+  sysState: "ok",
+  appBackground: false,
+  current: "A",
+  drawerPinned: false,
+  drawerOpen: false,
+  chats: seedChats(),
+  toasts: [],
+  split: 0.54,
+  stageW: 1080,
+  savedW: null,
+  trace: [],
+  lastAction: "",
+  settingsOpen: false,
+  pet: {
+    mode: "normal", session: "A", x: null, y: null, anchor: null,
+    bubble: false, dnd: false, state: "idle", writes: 0, suppressUntil: 0,
+    onboardingSeen: false, saved: null, dragCount: 0, clickCount: 0, dblCount: 0,
+  },
+  board: null,
+};
+
+const PET_W = 76, PET_H = 62;
+const UI_KEY = "arcanedesk.design.ui";
+
+/* ============================================================
+   3. 轨迹 / 提示 / 读数
+   ============================================================ */
+function trace(msg, opt = {}) {
+  S.trace.unshift({ t: now(), msg, dim: !!opt.dim, hit: !!opt.hit });
+  S.trace = S.trace.slice(0, 40);
+  renderTrace();
+}
+function act(text) { S.lastAction = text; const n = $("#hint-last"); if (n) n.textContent = `刚才：${text}`; }
+
+const SCENARIO_NOTE = {
+  1: "<b>场景 1 · 普通主模式。</b>左 Chat 右 Foundry 分栏；顶栏只有一个 <b>Arcane 助手</b>身份标识（备团与跑团已合并，没有模式切换），顶栏右侧依次是 <b>面板</b> · <b>内容</b>（Foundry / 阅读器，面板打开时才出现）· <b>桌宠</b>。<b>A / B 可切换</b>（☰ 抽屉或右侧控制器），拖动中间分隔条改宽度。",
+  2: "<b>场景 2 · 长任务通知。</b>A 的长任务在后台跑，你在 B 聊天。A 完成 / 失败 / 等待回答时出应用内 toast，点它跳回 A 并定位；设置里关掉「任务通知」后系统通知和跨会话 toast 都停，会话列表的活动标记照常保留。",
+  3: "<b>场景 3 · 多 Chat 浏览器隔离。</b>A 在自己的页面里后台执行 web use；B 的右栏不会被打开、也不会被导航。切回 A 时页面现场原样保留（不重新加载）。",
+  4: "<b>场景 4 · 桌宠模式。</b>从顶栏「桌宠」进入：<b>下方全屏 Foundry + 上方蓝色桌宠</b>，进入就是开始带团——投影固定为当前 session 的 Foundry view，顶栏「内容」切换隐藏，<b>不提供文档 surface</b>；退出时恢复进入前的 Foundry / 阅读器，顶栏「内容」切换重新出现。单击轻聊、双击或点「展开完整对话」恢复。",
+  5: "<b>场景 5 · 浏览器回收。</b>整个 App 默认常驻 4 个页面。超过水线时只回收「非当前 + 无任务 + 无工具活动 + 空闲满 30 分钟」的页面，按最久未活动排序；没有候选就暂时超额。",
+};
+
+const HINTS = {
+  1: () => (S.pet.mode !== "normal"
+    ? (S.pet.bubble ? "气泡里可发消息、答问题；Esc 收起；「展开完整对话」恢复。" : "单击小人轻聊，双击恢复；拖动小人换位置。")
+    : S.chats[S.current].panelOpen
+      ? "点顶栏「面板」关闭右栏、「内容」切 Foundry / 阅读器、「桌宠」进入带团视图；☰ 切换 A / B / C。"
+      : "点顶栏「面板」打开右栏，打开后可切 Foundry / 阅读器；「桌宠」需先打开面板；☰ 切换 A / B / C。"),
+  2: () => (S.appBackground ? "已模拟应用在后台：A 的终态会走系统通知（评审层卡片）。" : "右侧控制器让 A 完成 / 失败 / 等待回答；点 toast 跳回 A；⚙ 设置里关掉「任务通知」再试一次。"),
+  3: () => "右侧控制器让 A 后台执行 web use，观察 B 右栏是否被打开；然后切到 A 看页面现场是否保留。",
+  4: () => (S.pet.mode === "normal" ? "点顶栏「桌宠」进入桌宠模式（或右侧控制器）。" : (S.pet.bubble ? "气泡里可发消息、答问题；Esc 收起气泡；拖动小人换位置。" : "单击小人展开轻聊，双击恢复完整对话，也可以直接拖动它。")),
+  5: () => "点「新建 E」看回收判定；用「全部受保护」预设演示暂时超额；「时间快进」让空闲到期。",
+};
+
+function renderHint() {
+  $("#hint-now").textContent = HINTS[S.scenario]();
+  $("#rv-scenario-note").innerHTML = SCENARIO_NOTE[S.scenario];
+}
+
+/* ============================================================
+   4. 渲染：抽屉 / 对话 / 面板
+   ============================================================ */
+const MARK_LABEL = { running: "运行中", attention: "等待回答", failed: "失败", unread: "有未读", none: "" };
+const MARK_TITLE = { running: "任务运行中", attention: "等待你回答", failed: "任务失败", unread: "有未读结果", none: "" };
+const TASK_ZH = { running: "运行中", completed: "已完成", failed: "失败", waiting_user: "等待回答", stopped: "已中止" };
+const PET_ZH = { idle: "空闲", running: "运行中", waiting_user: "等待回答", completed: "完成", failed: "失败", dragging: "拖拽中" };
+
+function renderDrawer() {
+  const list = $("#session-list");
+  list.textContent = "";
+  Object.values(S.chats).forEach((chat) => {
+    const row = el("div", "session-item" + (chat.id === S.current ? " active" : ""));
+    const dot = el("span", "s-state");
+    dot.dataset.kind = chat.marker || "none";
+    dot.title = MARK_TITLE[chat.marker] || "";
+    const body = el("button", "s-body");
+    body.type = "button";
+    body.append(el("span", "s-title", chat.title), el("span", "s-meta", `${chat.panelOpen ? "面板开" : "面板关"} · ${chat.surface === "reader" ? "阅读器" : "Foundry"}${chat.task ? " · " + (TASK_ZH[chat.task.state] || chat.task.state) : ""}`));
+    body.addEventListener("click", () => switchChat(chat.id, "抽屉"));
+    const del = el("button", "s-del", "✕");
+    del.type = "button";
+    del.title = "删除会话（销毁它的页面视图）";
+    del.setAttribute("aria-label", `删除会话 ${chat.title}`);
+    del.addEventListener("click", (e) => { e.stopPropagation(); deleteChat(chat.id); });
+    row.append(dot, body, del);
+    list.append(row);
+  });
+
+  const act = $("#activity-list");
+  act.textContent = "";
+  const rows = Object.values(S.chats).filter((c) => c.marker && c.marker !== "none");
+  if (!rows.length) act.append(el("div", "rv-empty", "暂无跨会话活动"));
+  rows.forEach((chat) => {
+    const r = el("div", "activity-row");
+    const dot = el("span", "s-state");
+    dot.dataset.kind = chat.marker;
+    r.append(dot, el("b", null, chat.id), el("span", null, `${MARK_LABEL[chat.marker]} · ${chat.task ? chat.task.title : "—"}`));
+    act.append(r);
+  });
+
+  const drawer = $("#session-drawer");
+  drawer.hidden = S.pet.mode !== "normal";
+  drawer.classList.toggle("pinned", S.drawerPinned);
+  drawer.classList.toggle("open", S.drawerOpen && !S.drawerPinned);
+  $("#drawer-backdrop").classList.toggle("show", S.drawerOpen && !S.drawerPinned && S.pet.mode === "normal");
+  $("#drawer-pin").setAttribute("aria-pressed", String(S.drawerPinned));
+}
+
+function buildMsg(m) {
+  const node = el("div", "msg");
+  node.dataset.mid = m.id;
+  if (m.role === "user") {
+    node.classList.add("user");
+    node.textContent = m.text;
+  } else if (m.role === "assistant") {
+    node.classList.add("assistant");
+    const body = el("div", "body");
+    body.textContent = m.text;
+    node.append(body);
+  } else if (m.role === "system") {
+    node.classList.add("system");
+    node.textContent = m.text;
+  } else if (m.role === "tool") {
+    const card = el("div", "card " + (m.state === "running" ? "running" : m.state === "err" ? "err" : "ok") + (m.open ? " open" : ""));
+    card.setAttribute("role", "group");
+    const head = el("div", "head");
+    head.tabIndex = 0;
+    head.setAttribute("role", "button");
+    head.setAttribute("aria-expanded", String(!!m.open));
+    const dot = el("span", "dot");
+    const name = el("span", "tool-name", m.tool);
+    const arg = el("span", "arg-summary", m.arg || "");
+    const meta = el("span", "meta");
+    if (m.hidden) meta.append(el("span", "state-chip hidden-flag", "后台隐藏视图"));
+    if (m.dur) meta.append(el("span", "duration", m.dur));
+    const chip = el("span", "state-chip " + (m.state === "running" ? "running" : m.state === "err" ? "err" : "ok"),
+      m.state === "running" ? "运行中" : m.state === "err" ? "失败" : m.state === "stopped" ? "已中止" : "完成");
+    meta.append(chip, el("span", "chev", "▸"));
+    head.append(dot, name, arg, meta);
+    const body = el("div", "card-body");
+    body.append(el("div", "io-label", "输出"));
+    body.append(el("pre", null, m.out || "（执行中…）"));
+    const toggle = () => { m.open = !m.open; renderChat(); };
+    head.addEventListener("click", toggle);
+    head.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); toggle(); } });
+    card.append(head, body);
+    node.append(card);
+  } else if (m.role === "attention") {
+    const card = el("div", "card attention");
+    const head = el("div", "head");
+    head.append(el("span", "dot"), el("span", "tool-name", "需要你回答"), el("span", "arg-summary", m.title || ""));
+    const body = el("div", "att-body");
+    body.append(el("div", "q", m.question));
+    const ta = el("textarea");
+    ta.placeholder = "写下你的决定…";
+    ta.setAttribute("aria-label", "回答");
+    body.append(ta);
+    const actions = el("div", "actions");
+    const quick = el("button", null, "按「通用人类·平民」建卡");
+    quick.type = "button";
+    quick.addEventListener("click", () => answerAttention(m.id, "按「通用人类·平民」建卡"));
+    const submit = el("button", "primary", "提交回答");
+    submit.type = "button";
+    submit.addEventListener("click", () => answerAttention(m.id, ta.value.trim() || "（空回答）"));
+    actions.append(quick, submit);
+    card.append(head, body, actions);
+    node.append(card);
+  }
+  return node;
+}
+
+function renderChat() {
+  const chat = S.chats[S.current];
+  const box = $("#messages");
+  const existing = new Map($$("[data-mid]", box).map((n) => [n.dataset.mid, n]));
+  const wanted = new Set(chat.msgs.map((m) => m.id));
+  existing.forEach((n, id) => { if (!wanted.has(id)) n.remove(); });
+  chat.msgs.forEach((m) => {
+    const sig = JSON.stringify(m);
+    const old = existing.get(m.id);
+    if (!old) {
+      const node = buildMsg(m);
+      node.dataset.sig = sig;
+      box.append(node);
+    } else if (old.dataset.sig !== sig) {
+      const fresh = buildMsg(m);
+      fresh.dataset.sig = sig;
+      old.replaceWith(fresh);
+    }
+  });
+  if (!chat.msgs.length) {
+    const w = el("div", "msg system", "新会话 · 给我一个 Foundry 地址，我会自己打开面板、登录并读取世界。");
+    w.dataset.mid = "__welcome";
+    box.append(w);
+  }
+  const status = $("#conv-task-status");
+  if (chat.task && chat.task.state === "running") {
+    status.hidden = false;
+    status.className = "status-line";
+    status.textContent = `任务运行中 · ${chat.task.title}`;
+  } else if (chat.task && chat.task.state === "failed") {
+    status.hidden = false;
+    status.className = "status-line err";
+    status.textContent = `任务失败 · ${chat.task.title}`;
+  } else {
+    status.hidden = true;
+  }
+  const wrap = $("#composer-wrap");
+  wrap.classList.toggle("busy", !!(chat.task && chat.task.state === "running"));
+  renderQueue(chat);
+}
+
+function renderQueue(chat) {
+  let box = $("#queue-list");
+  if (!box) {
+    box = el("div");
+    box.id = "queue-list";
+    $("#composer-wrap").insertBefore(box, $("#composer-wrap").firstChild);
+  }
+  box.textContent = "";
+  chat.queue.forEach((text, i) => {
+    const row = el("div", "queue-row");
+    row.append(el("span", "queue-ord", String(i + 1)), el("span", "queue-text", text));
+    const now = el("button", null, "立即发送");
+    now.type = "button";
+    now.addEventListener("click", () => { chat.queue.splice(i, 1); sendMessage(chat.id, text, "queue"); });
+    const rm = el("button", null, "移除");
+    rm.type = "button";
+    rm.addEventListener("click", () => { chat.queue.splice(i, 1); renderQueue(chat); });
+    row.append(now, rm);
+    box.append(row);
+  });
+}
+
+function isHeaderTight() {
+  const chat = S.chats[S.current];
+  return S.stageW < 900 || (chat.panelOpen && S.stageW - Math.round(S.stageW * S.split) < 380);
+}
+
+/* 顶栏「内容」切换的两种形态（药丸 / 紧凑下拉）共用同一份会话 surface 状态 */
+function renderSurfaceControl(surface) {
+  const pill = $("#surface-pill");
+  pill.dataset.surface = surface;
+  pill.querySelectorAll("button").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.surface === surface)));
+  $("#surface-compact-cur").textContent = surface === "reader" ? "阅读器" : "Foundry";
+  $("#surface-menu").querySelectorAll("button").forEach((b) => b.setAttribute("aria-checked", String(b.dataset.surface === surface)));
+}
+function toggleSurfaceMenu(open) {
+  const menu = $("#surface-menu");
+  const next = open != null ? open : menu.hidden;
+  menu.hidden = !next;
+  $("#surface-compact-btn").setAttribute("aria-expanded", String(next));
+  if (next) { const cur = menu.querySelector("button[aria-checked='true']"); if (cur) cur.focus(); }
+}
+function closeSurfaceMenu() { const menu = $("#surface-menu"); if (menu && !menu.hidden) toggleSurfaceMenu(false); }
+
+function renderPanel() {
+  const chat = S.chats[S.current];
+  const col = $("#panel-col");
+  const body = $("#app-body");
+  const petFull = S.pet.mode !== "normal";
+  // 桌宠模式：进入就是开始带团 —— ActivePanelProjector 固定当前 session 的 Foundry view，
+  // 顶栏「内容」切换隐藏，不提供文档 surface。退出时投影回到该会话自己的 surface，切换控件重新出现。
+  const surface = petFull ? "foundry" : chat.surface;
+  const open = petFull || chat.panelOpen;
+  col.hidden = !open;
+  body.classList.toggle("with-panel", open);
+  const contentW = body.clientWidth - (S.drawerPinned && S.pet.mode === "normal" ? 264 : 0);
+  const panelW = petFull ? contentW : Math.round(contentW * S.split);
+  $("#stage").style.setProperty("--panel-w", open ? panelW + "px" : "0px");
+  $("#splitter").style.display = open && !petFull ? "block" : "none";
+  $("#toggle-panel").classList.toggle("open", open);
+  $("#toggle-panel").setAttribute("aria-pressed", String(open));
+  $("#panel-dot").classList.toggle("on", open);
+  // 顶栏「内容」切换：普通模式 + 面板打开才显示；面板关闭或桌宠模式隐藏
+  const ctl = $("#surface-ctl");
+  ctl.hidden = !open || petFull;
+  if (ctl.hidden) closeSurfaceMenu();
+  renderSurfaceControl(chat.surface);
+  if (!open) return;
+  const foundry = $("#surface-foundry");
+  const reader = $("#surface-reader");
+  foundry.hidden = surface !== "foundry";
+  reader.hidden = surface !== "reader";
+  if (surface === "foundry") {
+    $("#fv-scene").textContent = chat.page.scene;
+    $("#fv-turn").textContent = chat.page.turn;
+    $("#fv-url").textContent = chat.page.url;
+    $("#fv-zoom").textContent = chat.page.zoom;
+    $("#fv-view").textContent = chat.page.view;
+    $("#fv-viewid").textContent = `${chat.page.viewId} · 加载 ${chat.page.loads} 次`;
+    const token = $("#fv-token");
+    token.hidden = !chat.page.token;
+    token.dataset.name = chat.page.token;
+  }
+  $("#reader-body").innerHTML = READER_HTML;
+}
+
+function renderHeader() {
+  const chat = S.chats[S.current];
+  const stage = $("#stage");
+  const tight = isHeaderTight();
+  stage.classList.toggle("header-tight", tight);
+  const petBtn = $("#pet-toggle");
+  petBtn.classList.toggle("active", S.pet.mode !== "normal");
+  petBtn.setAttribute("aria-pressed", String(S.pet.mode !== "normal"));
+  const hasFoundry = chat.panelOpen;
+  petBtn.setAttribute("aria-disabled", String(!hasFoundry && S.pet.mode === "normal"));
+  $("#theme-toggle").textContent = S.theme === "dark" ? "☾" : "☀";
+  document.documentElement.dataset.theme = S.theme;
+  document.documentElement.dataset.motion = S.motion ? "reduce" : "";
+  $("#rv-motion").setAttribute("aria-pressed", String(S.motion));
+  $("#stage-w").value = S.stageW;
+  $("#stage-w-out").textContent = S.stageW;
+  stage.style.setProperty("--stage-w", S.stageW + "px");
+}
+
+/* ============================================================
+   5. 会话切换 / 删除
+   ============================================================ */
+function switchChat(id, source) {
+  const chat = S.chats[id];
+  if (!chat) return;
+  const prev = S.current;
+  S.current = id;
+  if (S.pet.mode !== "normal") S.pet.session = id;
+  chat.unread = false;
+  if (chat.marker === "unread") chat.marker = "none";
+  if (chat.task) chat.task.read = true;
+  chat.msgs.forEach((m) => { if (m.hidden) m.hidden = false; });
+  // NOT-022：任务已被读取后，旧通知不再跳转
+  S.toasts.forEach((t) => { if (t.chatId === id && !t.note) t.stale = true; });
+  if (prev !== id) {
+    trace(`切到 <b>${id}</b>（${source}）：只切浏览器投影，不导航、不刷新、不销毁；${id} 视图 <code>${chat.page.viewId}</code> 累计加载 ${chat.page.loads} 次`);
+  }
+  render();
+  scrollToBottom();
+  act(`切到会话 ${id}`);
+}
+function scrollToBottom() { const m = $("#messages"); m.scrollTop = m.scrollHeight; }
+
+function deleteChat(id) {
+  const chat = S.chats[id];
+  if (!chat) return;
+  delete S.chats[id];
+  S.toasts.forEach((t) => { if (t.chatId === id) t.stale = true; });
+  if (S.pet.session === id && S.pet.mode !== "normal") {
+    exitPet("当前会话被删除");
+  }
+  if (S.current === id) S.current = Object.keys(S.chats)[0] || null;
+  if (!S.current) {
+    S.chats = { N: { id: "N", title: "新会话", surface: "foundry", panelOpen: false, page: { url: "未打开", scene: "—", turn: "", zoom: "100%", view: "—", token: "", viewId: "view#N-01", loads: 0 }, task: null, marker: "none", unread: false, queue: [], msgs: [] } };
+    S.current = "N";
+  }
+  trace(`删除会话 <b>${id}</b>：立即销毁它的视图、运行时、监听器和临时权限（不受 30 分钟限制）；其他会话不受影响`);
+  act(`删除会话 ${id}`);
+  render();
+}
+
+function newChat() {
+  const id = "N" + (Object.keys(S.chats).filter((k) => k.startsWith("N")).length + 1);
+  S.chats[id] = { id, title: "新会话", surface: "foundry", panelOpen: false, page: { url: "未打开", scene: "—", turn: "", zoom: "100%", view: "—", token: "", viewId: `view#${id}-01`, loads: 0 }, task: null, marker: "none", unread: false, queue: [], msgs: [] };
+  trace(`新建会话 <b>${id}</b>：还没有浏览器空间（首次 web use 时懒创建）`);
+  switchChat(id, "新会话");
+}
+
+/* ============================================================
+   6. 任务终态与通知
+   ============================================================ */
+const STATE_LABEL = { completed: "完成", failed: "失败", waiting_user: "等待回答", running: "运行中" };
+
+function setTaskState(chatId, state) {
+  const chat = S.chats[chatId];
+  if (!chat || !chat.task) { trace(`<b>${chatId}</b> 当前没有任务`, { dim: true }); return; }
+  const task = chat.task;
+  if (task.state === state) {
+    trace(`${chatId} 已是「${STATE_LABEL[state]}」：同一任务同一终态只通知一次（NOT-006）`);
+    act(`${chatId} 重复终态：未重复通知`);
+    return;
+  }
+  task.state = state;
+  const card = chat.msgs.find((m) => m.id === task.cardId);
+  if (state === "completed") {
+    if (card) { card.state = "ok"; card.dur = card.dur || "6.2s"; card.out = "12 条 NPC 日志已写入 journal/施特拉德/第 3 章"; card.open = false; }
+    chat.msgs.push({ id: uid(chatId + "-m"), role: "assistant", text: "12 条 NPC 日志已写好：2 处冲突按第 3 章正文修正，3 条缺阵营的已标注待补。鸦巢酒馆的店主和酒保都补上了。" });
+  } else if (state === "failed") {
+    if (card) { card.state = "err"; card.dur = card.dur || "9.4s"; card.out = "Foundry 页面在 3 次重试后仍无响应（WebContents 崩溃）"; card.open = true; }
+    chat.msgs.push({ id: uid(chatId + "-m"), role: "system", text: "任务失败：页面无响应。可在对话里重试。" });
+  } else if (state === "waiting_user") {
+    if (card) { card.state = "ok"; card.dur = card.dur || "3.1s"; card.out = "读回 3 个演员，其中「酒保 · 无名」没有对应生物模板"; card.open = false; }
+    task.attId = uid(chatId + "-att");
+    chat.msgs.push({ id: task.attId, role: "attention", title: task.title, question: "「酒保 · 无名」在 5e 规则下没有对应生物模板。按「通用人类·平民」建卡，还是先留空？" });
+  }
+  const isCurrent = S.current === chatId;
+  chat.unread = !isCurrent;
+  chat.marker = isCurrent ? "none" : (state === "completed" ? "unread" : state === "failed" ? "failed" : "attention");
+  notify(chatId, state);
+  if (S.pet.mode !== "normal" && S.pet.session === chatId) syncPetState();
+  drainQueue(chatId);
+  render();
+  if (isCurrent) scrollToBottom();
+}
+
+function notify(chatId, state) {
+  const chat = S.chats[chatId];
+  const label = STATE_LABEL[state];
+  const isCurrent = S.current === chatId;
+  if (!S.notif) {
+    trace(`任务通知已关闭：不弹系统通知，也不弹跨会话 toast；<b>活动标记</b>（${chatId} · ${label}）照常保留`);
+    return;
+  }
+  if (S.appBackground) {
+    if (S.sysState === "ok") { showSysNotif(chatId, state); trace("应用不在前台：走<b>系统原生通知</b>（此处用评审层卡片模拟）"); }
+    else trace("系统通知被拒绝 / 不支持：不再重复请求权限，<b>应用内活动中心继续可用</b>");
+    return;
+  }
+  if (isCurrent) { trace(`当前会话的${label}不弹 toast（NOT-004）：沿用对话流、任务状态和未读标记`); return; }
+  pushToast(chatId, state);
+  trace(`应用在前台、事件属于非当前会话：显示<b>应用内 toast</b>（${chatId} · ${label}）`);
+}
+
+function pushToast(chatId, state) {
+  const chat = S.chats[chatId];
+  const task = chat.task;
+  const last = chat.msgs[chat.msgs.length - 1];
+  S.toasts.unshift({
+    id: uid("toast"), chatId, state,
+    title: task ? task.title : "",
+    sub: last && last.text ? last.text.replace(/\s+/g, " ").slice(0, 44) : "",
+    target: state === "waiting_user" ? task.attId : (last ? last.id : null),
+    stale: false, note: false,
+  });
+  S.toasts = S.toasts.slice(0, 3);
+  renderToasts();
+}
+
+function pushNote(text) {
+  const id = uid("note");
+  S.toasts.unshift({ id, note: true, title: text, sub: "", stale: false });
+  S.toasts = S.toasts.slice(0, 3);
+  renderToasts();
+  later(() => dismissToast(id), 6000);
+}
+
+function dismissToast(id) { S.toasts = S.toasts.filter((t) => t.id !== id); renderToasts(); }
+
+function renderToasts() {
+  const box = $("#toast-stack");
+  box.textContent = "";
+  S.toasts.forEach((t) => {
+    const node = el("div", "toast" + (t.stale ? " stale" : ""));
+    node.dataset.kind = t.note ? "note" : t.state;
+    const ico = el("span", "t-ico", t.note ? "✦" : t.state === "completed" ? "✓" : t.state === "failed" ? "!" : "?");
+    ico.setAttribute("aria-hidden", "true");
+    const main = el("button", "t-main");
+    main.type = "button";
+    const head = el("div", "t-head");
+    if (t.note) {
+      head.append(el("span", "t-session", "提示"));
+      main.append(head, el("div", "t-title", t.title));
+    } else {
+      head.append(el("span", "t-session", `${S.chats[t.chatId] ? S.chats[t.chatId].title : t.chatId + "（已删除）"}`));
+      head.append(el("span", "state-chip t-kind " + (t.state === "completed" ? "ok" : t.state === "failed" ? "err" : "waiting"), STATE_LABEL[t.state] + (t.stale ? " · 已读或已失效" : "")));
+      main.append(head, el("div", "t-title", t.title), el("div", "t-sub", t.sub));
+    }
+    main.addEventListener("click", () => (t.note ? dismissToast(t.id) : openTarget(t)));
+    const x = el("button", "t-x", "✕");
+    x.type = "button";
+    x.setAttribute("aria-label", "关闭提示");
+    x.addEventListener("click", (e) => { e.stopPropagation(); dismissToast(t.id); });
+    node.append(ico, main);
+    if (!t.note && !t.stale) node.append(el("span", "t-go", "查看"));
+    node.append(x);
+    box.append(node);
+  });
+}
+
+function openTarget(t) {
+  const chat = S.chats[t.chatId];
+  if (t.stale || !chat) {
+    trace("通知目标已失效（会话已删除或任务已被读取）：<b>不跳转过期目标</b>");
+    act("点了失效通知：未跳转");
+    dismissToast(t.id);
+    return;
+  }
+  if (S.pet.mode !== "normal") {
+    if (S.pet.session !== t.chatId) {
+      S.pet.session = t.chatId;
+      S.current = t.chatId;
+      trace(`桌宠模式下点击通知：先切换 Pet 绑定与 Chrome 投影到 <b>${t.chatId}</b>，再展开轻聊`);
+    } else {
+      trace("桌宠模式下点击通知：展开当前会话的轻聊并定位目标");
+    }
+    S.pet.bubble = true;
+    chat.unread = false;
+    if (chat.task) chat.task.read = true;
+    dismissToast(t.id);
+    render();
+    locateInBubble(t.target);
+    act("通知深链 → 轻聊定位");
+    return;
+  }
+  switchChat(t.chatId, "通知");
+  dismissToast(t.id);
+  locate(t.chatId, t.target);
+  act(`通知深链 → 切到 ${t.chatId} 并定位`);
+}
+
+function locate(chatId, msgId) {
+  const chat = S.chats[chatId];
+  if (!chat) return;
+  const node = $(`#messages [data-mid="${msgId}"]`);
+  if (!node) return;
+  node.scrollIntoView({ block: "center", behavior: S.motion ? "auto" : "smooth" });
+  node.classList.add("located");
+  later(() => node.classList.remove("located"), 2400);
+  const label = chat.task ? STATE_LABEL[chat.task.state] : "";
+  trace(`已定位到 ${chatId} 的${chat.task && chat.task.state === "waiting_user" ? "提问卡" : "最后一条回复"}（短暂标识任务终态：${label}）`, { hit: true });
+}
+
+function locateInBubble(msgId) {
+  const node = $(`#b-body [data-mid="${msgId}"]`);
+  if (!node) return;
+  node.scrollIntoView({ block: "center", behavior: S.motion ? "auto" : "smooth" });
+  node.classList.add("located");
+  later(() => node.classList.remove("located"), 2400);
+}
+
+function answerAttention(msgId, answer, source) {
+  const chat = S.chats[S.current];
+  const idx = chat.msgs.findIndex((m) => m.id === msgId);
+  if (idx < 0) return;
+  chat.msgs.splice(idx, 1);
+  chat.msgs.push({ id: uid(chat.id + "-m"), role: "user", text: answer });
+  chat.msgs.push({ id: uid(chat.id + "-m"), role: "assistant", text: `收到：${answer}。我按这个补齐模板，然后继续写剩下的日志。` });
+  if (chat.task) { chat.task.state = "running"; chat.task.attId = null; chat.task.cardId = null; }
+  chat.marker = S.current === chat.id ? "none" : "running";
+  trace(`<b>${chat.id}</b> 已回答提问（${source || "完整 Chat"}）：任务回到运行中`);
+  render();
+  scrollToBottom();
+  later(() => { if (chat.task && chat.task.state === "running") setTaskState(chat.id, "completed"); }, 1600);
+}
+
+function stopTask(chatId) {
+  const chat = S.chats[chatId];
+  if (!chat || !chat.task || chat.task.state !== "running") return;
+  chat.task.state = "stopped";
+  const card = chat.msgs.find((m) => m.id === chat.task.cardId);
+  if (card) { card.state = "stopped"; card.out = "已中止"; }
+  chat.marker = "none";
+  trace(`<b>${chatId}</b> 任务已中止：stopped 不主动通知（NOT-001）`);
+  if (S.pet.mode !== "normal" && S.pet.session === chatId) syncPetState();
+  drainQueue(chatId);
+  render();
+  act(`中止 ${chatId} 的任务`);
+}
+
+/* 共享会话命令：完整 Chat 与 Pet 走同一条链（PET-030 / AC-C06） */
+function sendMessage(chatId, text, source) {
+  const chat = S.chats[chatId];
+  if (!text.trim()) return;
+  if (chat.task && chat.task.state === "running") {
+    chat.queue.push(text);
+    trace(`<b>${chatId}</b> 任务进行中，消息进入队列`);
+    renderQueue(chat);
+    return;
+  }
+  chat.msgs.push({ id: uid(chatId + "-u"), role: "user", text });
+  const cardId = uid(chatId + "-card");
+  chat.msgs.push({ id: cardId, role: "tool", tool: source === "pet" ? "foundry_play_context" : "foundry_scene_get", arg: source === "pet" ? "轻聊 · 同一 sessionId" : "scene: 鸦巢酒馆", state: "running", dur: "", out: "", open: false });
+  chat.task = { id: uid("task"), title: text.slice(0, 20) + (text.length > 20 ? "…" : ""), state: "running", cardId, notified: {} };
+  chat.marker = S.current === chatId ? "none" : "running";
+  trace(`<b>${chatId}</b> 收到消息（来源：${source === "pet" ? "桌宠轻聊" : "完整 Chat"}）：同一个 sessionId / AgentHost / TaskCoordinator，不产生第二份会话`);
+  render();
+  if (S.current === chatId) scrollToBottom();
+  if (S.pet.mode !== "normal" && S.pet.session === chatId) syncPetState();
+  later(() => {
+    const c = S.chats[chatId];
+    if (!c || !c.task || c.task.cardId !== cardId) return;
+    const card = c.msgs.find((m) => m.id === cardId);
+    if (card) { card.state = "ok"; card.dur = "1.3s"; card.out = "已读取：鸦巢酒馆 · 4 名角色 · 回合 3"; }
+    c.msgs.push({ id: uid(chatId + "-m"), role: "assistant", text: "已处理。酒馆里现在有 4 名角色：法师艾莉娅、圣武士雷恩、哥布林斥候、店主玛尔科。需要我继续吗？" });
+    c.task.state = "completed";
+    c.marker = S.current === chatId ? "none" : "unread";
+    c.unread = S.current !== chatId;
+    trace(`<b>${chatId}</b> 的任务完成（来源 ${source === "pet" ? "桌宠" : "完整 Chat"}），结果回到同一个会话`);
+    if (S.pet.mode !== "normal" && S.pet.session === chatId) syncPetState();
+    drainQueue(chatId);
+    render();
+    if (S.current === chatId) scrollToBottom();
+  }, 1400);
+}
+
+function drainQueue(chatId) {
+  const chat = S.chats[chatId];
+  if (!chat || !chat.queue.length) return;
+  if (chat.task && chat.task.state === "running") return;
+  const next = chat.queue.shift();
+  later(() => sendMessage(chatId, next, "queue"), 120);
+}
+
+/* 模拟系统通知（评审层） */
+function showSysNotif(chatId, state) {
+  const chat = S.chats[chatId];
+  const node = $("#sysnotif");
+  $("#sys-title").textContent = `ArcaneDesk · ${chat.id} ${STATE_LABEL[state]}`;
+  $("#sys-text").textContent = chat.task ? chat.task.title : "";
+  node.dataset.chat = chatId;
+  node.dataset.state = state;
+  node.hidden = false;
+}
+function hideSysNotif() { $("#sysnotif").hidden = true; }
+
+/* ============================================================
+   7. 桌宠模式
+   ============================================================ */
+const petEl = () => $("#pet");
+
+function contentBox() {
+  const r = $("#app-body").getBoundingClientRect();
+  return { x: r.left, y: r.top, w: r.width, h: r.height };
+}
+const defaultAnchor = () => ({ mode: "inside", displayId: 1, corner: "rb", nx: 0.07, ny: 0.12 });
+
+function posFromAnchor(a) {
+  const c = contentBox();
+  if (!a || a.mode === "absolute") return { x: a ? a.x : 0, y: a ? a.y : 0 };
+  const cx = a.corner[0] === "r" ? c.w - a.nx * c.w : a.nx * c.w;
+  const cy = a.corner[1] === "b" ? c.h - a.ny * c.h : a.ny * c.h;
+  return { x: c.x + cx - PET_W / 2, y: c.y + cy - PET_H / 2 };
+}
+function anchorFromPos(x, y) {
+  const c = contentBox();
+  const cx = x + PET_W / 2 - c.x;
+  const cy = y + PET_H / 2 - c.y;
+  if (cx < 0 || cx > c.w || cy < 0 || cy > c.h) return { mode: "absolute", displayId: 1, x: Math.round(x), y: Math.round(y) };
+  const corner = (cx > c.w / 2 ? "r" : "l") + (cy > c.h / 2 ? "b" : "t");
+  return {
+    mode: "inside", displayId: 1, corner,
+    nx: +(corner[0] === "r" ? (c.w - cx) / c.w : cx / c.w).toFixed(4),
+    ny: +(corner[1] === "b" ? (c.h - cy) / c.h : cy / c.h).toFixed(4),
+  };
+}
+const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
+function nudge(x, y) {
+  const W = window.innerWidth, H = window.innerHeight;
+  const minX = -PET_W * 0.25, maxX = W - PET_W * 0.75;
+  const minY = -PET_H * 0.25, maxY = H - PET_H * 0.75;
+  const nx = clamp(x, minX, maxX), ny = clamp(y, minY, maxY);
+  return { x: nx, y: ny, nudged: nx !== x || ny !== y };
+}
+
+function applyPetPosition() {
+  if (!S.pet.anchor) S.pet.anchor = defaultAnchor();
+  let p = posFromAnchor(S.pet.anchor);
+  if (S.pet.anchor.mode === "absolute") {
+    const n = nudge(p.x, p.y);
+    if (n.nudged) {
+      S.pet.anchor = defaultAnchor();
+      p = posFromAnchor(S.pet.anchor);
+      trace("区外绝对坐标已失效（超出可用工作区）：<b>回退到当前 Foundry 右下角</b>");
+    }
+  }
+  S.pet.x = p.x;
+  S.pet.y = p.y;
+  applyPetTransform();
+  placeBubble();
+  placeOnboarding();
+}
+function applyPetTransform() {
+  const n = petEl();
+  if (!n) return;
+  n.style.transform = `translate(${Math.round(S.pet.x)}px, ${Math.round(S.pet.y)}px)`;
+}
+function placeOnboarding() {
+  const n = $("#pet-onboarding");
+  if (!n || n.hidden) return;
+  const c = contentBox();
+  n.style.left = Math.max(12, c.x + 14) + "px";
+  n.style.bottom = Math.max(12, window.innerHeight - (c.y + c.h) + 44) + "px";
+}
+
+function placeBubble() {
+  const b = $("#pet-bubble");
+  if (!b || b.hidden) return;
+  const W = window.innerWidth, H = window.innerHeight;
+  const bw = b.offsetWidth, bh = b.offsetHeight;
+  const gap = 12, pad = 10;
+  const cx = S.pet.x + PET_W / 2, cy = S.pet.y + PET_H / 2;
+  let place = "above";
+  let left = cx - bw / 2;
+  let top = S.pet.y - gap - bh;
+  if (top < pad) {
+    place = "below";
+    top = S.pet.y + PET_H + gap;
+    if (top + bh > H - pad) {
+      const leftRoom = S.pet.x - gap - bw;
+      const rightRoom = W - (S.pet.x + PET_W) - gap - bw;
+      if (leftRoom >= pad) { place = "left"; left = S.pet.x - gap - bw; top = clamp(cy - bh / 2, pad, H - bh - pad); }
+      else if (rightRoom >= pad) { place = "right"; left = S.pet.x + PET_W + gap; top = clamp(cy - bh / 2, pad, H - bh - pad); }
+      else { place = "below"; top = clamp(top, pad, H - bh - pad); }
+    }
+  }
+  left = clamp(left, pad, Math.max(pad, W - bw - pad));
+  top = clamp(top, pad, Math.max(pad, H - bh - pad));
+  b.dataset.place = place;
+  b.style.left = Math.round(left) + "px";
+  b.style.top = Math.round(top) + "px";
+  const tail = b.querySelector(".b-tail");
+  if (place === "above" || place === "below") {
+    tail.style.left = clamp(cx - left - 6, 16, bw - 28) + "px";
+    tail.style.top = "";
+  } else {
+    tail.style.top = clamp(cy - top - 6, 16, bh - 28) + "px";
+    tail.style.left = "";
+  }
+}
+
+function petStateOfChat(chatId) {
+  const chat = S.chats[chatId];
+  if (!chat || !chat.task) return "idle";
+  if (chat.task.state === "running") return "running";
+  if (chat.task.state === "waiting_user") return "waiting_user";
+  if (chat.task.state === "failed") return "failed";
+  if (chat.task.state === "completed") return "completed";
+  return "idle";
+}
+function setPetState(state) {
+  S.pet.state = state;
+  const n = petEl();
+  n.dataset.state = state;
+  n.classList.toggle("dnd", S.pet.dnd);
+  if (state === "completed") later(() => { if (S.pet.state === "completed") setPetState("idle"); }, 2600);
+}
+function syncPetState() {
+  const st = petStateOfChat(S.pet.session);
+  setPetState(st === "completed" ? "completed" : st);
+}
+
+function enterPet() {
+  const chat = S.chats[S.current];
+  if (!chat.panelOpen) {
+    pushNote("先打开面板，再进入桌宠模式（不会替你自动导航）。");
+    trace("当前会话没有活动的 Foundry 视图（面板未打开）：<b>只给引导，不自动导航</b>（PET-001）");
+    act("桌宠入口被拒：先打开面板");
+    return;
+  }
+  S.pet.saved = { session: S.current, split: S.split, panelOpen: chat.panelOpen, surface: chat.surface, stageW: S.stageW, drawerPinned: S.drawerPinned, drawerOpen: S.drawerOpen };
+  S.pet.mode = "collapsed";
+  S.pet.session = S.current;
+  S.pet.bubble = false;
+  S.drawerOpen = false;
+  const col = $("#chat-col");
+  col.inert = true;
+  col.setAttribute("aria-hidden", "true");
+  const from = chat.surface === "reader" ? "阅读器" : "Foundry";
+  trace(`进入桌宠模式（下方全屏 Foundry + 上方蓝色桌宠）：保存窗口几何 / 分栏宽度 / 进入前的 surface（${from}）；投影<b>固定为当前 session 的 Foundry view</b>，顶栏「内容」切换隐藏，<b>不提供文档 surface</b>；<b>Chat renderer 保持加载但不接收交互</b>；不重启 AgentHost、不新建会话`);
+  render();
+  applyPetPosition();
+  syncPetState();
+  renderRail();
+  if (!S.pet.onboardingSeen) { $("#pet-onboarding").hidden = false; placeOnboarding(); }
+  act("进入桌宠模式");
+}
+
+function exitPet(reason) {
+  if (S.pet.mode === "normal") return;
+  const saved = S.pet.saved || {};
+  const chat = S.chats[S.pet.session];
+  S.pet.mode = "normal";
+  S.pet.bubble = false;
+  S.current = S.pet.session && S.chats[S.pet.session] ? S.pet.session : S.current;
+  // 只有绑定会话没变过（没有经通知深链换绑）时，才还原进入前记下的面板状态与 surface
+  const sameSession = !!chat && saved.session === chat.id;
+  if (chat && sameSession) {
+    chat.panelOpen = saved.panelOpen != null ? saved.panelOpen : chat.panelOpen;
+    chat.surface = saved.surface || chat.surface;
+  }
+  if (saved.split) S.split = saved.split;
+  const col = $("#chat-col");
+  col.inert = false;
+  col.removeAttribute("aria-hidden");
+  $("#pet-layer").hidden = true;
+  $("#pet-bubble").hidden = true;
+  $("#pet-menu").hidden = true;
+  cancelClick();
+  const back = chat && chat.surface === "reader" ? "阅读器" : "Foundry";
+  trace(`退出桌宠（${reason}）：还原窗口几何与分栏宽度；${sameSession ? `恢复进入前的 surface（<b>${back}</b>）` : `投影回到 <b>${chat ? chat.id : "当前会话"}</b> 自己的 surface（<b>${back}</b>）`}，顶栏「内容」切换重新出现；<b>Chrome 不销毁，任务不中断</b>`);
+  render();
+  act(`退出桌宠（${reason}）`);
+}
+
+function toggleBubble(force) {
+  const next = force != null ? force : !S.pet.bubble;
+  S.pet.bubble = next;
+  const b = $("#pet-bubble");
+  b.hidden = !next;
+  petEl().setAttribute("aria-expanded", String(next));
+  if (next) {
+    renderBubble();
+    placeBubble();
+    later(() => $("#b-input").focus(), 0);
+  }
+  renderReadout();
+}
+
+function renderBubble() {
+  const chat = S.chats[S.pet.session];
+  if (!chat) return;
+  $("#b-session").textContent = `${chat.id} · ${chat.title}`;
+  const st = petStateOfChat(chat.id);
+  const chip = $("#b-state");
+  chip.className = "state-chip b-state " + (st === "running" ? "running" : st === "failed" ? "err" : st === "waiting_user" ? "waiting" : "ok");
+  chip.textContent = st === "running" ? "运行中" : st === "waiting_user" ? "等待回答" : st === "failed" ? "失败" : st === "completed" ? "完成" : "空闲";
+  const body = $("#b-body");
+  body.textContent = "";
+  const recent = chat.msgs.slice(-7);
+  recent.forEach((m) => {
+    if (m.role === "user" || m.role === "assistant" || m.role === "system") {
+      const n = el("div", "b-msg " + m.role, m.text);
+      n.dataset.mid = m.id;
+      body.append(n);
+    } else if (m.role === "tool") {
+      const n = el("button", "b-tool " + (m.state === "running" ? "running" : m.state === "err" ? "err" : "ok"));
+      n.type = "button";
+      n.title = "在完整 Chat 中定位这条工具卡";
+      n.append(el("span", "dot"), el("span", "name", m.tool), el("span", "arg", m.arg || m.out || ""), el("span", "go", "↗"));
+      n.addEventListener("click", () => { exitPet("工具详情"); locate(chat.id, m.id); });
+      body.append(n);
+    } else if (m.role === "attention") {
+      const n = el("div", "b-att");
+      n.dataset.mid = m.id;
+      n.append(el("div", "q", m.question));
+      const ta = el("textarea");
+      ta.placeholder = "写下你的决定…";
+      ta.setAttribute("aria-label", "回答");
+      const row = el("div", "row");
+      const quick = el("button", null, "按「通用人类·平民」建卡");
+      quick.type = "button";
+      quick.addEventListener("click", () => { answerAttention(m.id, "按「通用人类·平民」建卡", "桌宠轻聊"); renderBubble(); });
+      const submit = el("button", "primary", "提交");
+      submit.type = "button";
+      submit.addEventListener("click", () => { answerAttention(m.id, ta.value.trim() || "（空回答）", "桌宠轻聊"); renderBubble(); });
+      row.append(quick, submit);
+      n.append(ta, row);
+      body.append(n);
+    }
+  });
+  if (S.pet.complex) {
+    const n = el("div", "b-att");
+    n.append(el("div", "q", "需要选择屏幕来源（共享整屏 / 窗口）才能继续。"));
+    n.append(el("div", "hint", "操作系统级的选择器不放进轻聊（PET-034）。"));
+    const row = el("div", "row");
+    const back = el("button", "primary", "回完整 Chat 处理");
+    back.type = "button";
+    back.addEventListener("click", () => { S.pet.complex = false; exitPet("复杂系统选择器"); pushNote("已回到完整 Chat：屏幕来源选择器在这里处理。"); });
+    row.append(back);
+    n.append(row);
+    body.append(n);
+  }
+  body.scrollTop = body.scrollHeight;
+  $("#b-stop").hidden = !(chat.task && chat.task.state === "running");
+}
+
+/* 手势仲裁：4px 拖拽阈值 / 16ms 合帧 / drag-end 保存 / 260ms 单击 / 500ms 抑制 */
+let drag = null;
+let clickTimer = 0, tapCount = 0, lastTap = 0;
+
+function cancelClick() {
+  if (clickTimer) { clearTimeout(clickTimer); clickTimer = 0; }
+  tapCount = 0;
+  lastTap = 0;
+}
+function handleTap() {
+  if (performance.now() < S.pet.suppressUntil) { trace("拖拽后 500ms 内抑制普通点击（PET-022）"); return; }
+  const t = performance.now();
+  if (tapCount === 1 && t - lastTap < 260) {
+    cancelClick();
+    S.pet.dblCount++;
+    trace("双击：取消单击计时器，直接恢复完整 Chat（<b>不先闪气泡</b>）", { hit: true });
+    exitPet("双击");
+    return;
+  }
+  tapCount = 1;
+  lastTap = t;
+  clickTimer = setTimeout(() => {
+    clickTimer = 0;
+    tapCount = 0;
+    S.pet.clickCount++;
+    toggleBubble();
+    trace(`单击（等待 260ms 无双击）：${S.pet.bubble ? "展开" : "收起"}轻聊`);
+  }, 260);
+}
+
+function bindPet() {
+  const pet = petEl();
+  pet.addEventListener("pointerdown", (e) => {
+    if (e.button !== 0) return;
+    pet.setPointerCapture(e.pointerId);
+    const r = pet.getBoundingClientRect();
+    drag = { id: e.pointerId, sx: e.clientX, sy: e.clientY, ox: e.clientX - r.left, oy: e.clientY - r.top, px: S.pet.x, py: S.pet.y, moved: false, raf: 0, lastX: 0, lastY: 0 };
+  });
+  pet.addEventListener("pointermove", (e) => {
+    if (!drag || e.pointerId !== drag.id) return;
+    const dx = e.clientX - drag.sx, dy = e.clientY - drag.sy;
+    if (!drag.moved) {
+      if (Math.hypot(dx, dy) < 4) return;
+      drag.moved = true;
+      cancelClick();
+      setPetState("dragging");
+      pet.classList.add("dragging");
+      trace("移动超过 4px：进入拖拽，保留按下点偏移；<b>拖动过程不写配置</b>");
+    }
+    drag.lastX = e.clientX - drag.ox;
+    drag.lastY = e.clientY - drag.oy;
+    if (!drag.raf) {
+      drag.raf = requestAnimationFrame(() => {
+        if (!drag) return;
+        drag.raf = 0;
+        S.pet.x = drag.lastX;
+        S.pet.y = drag.lastY;
+        applyPetTransform();
+        placeBubble();
+      });
+    }
+  });
+  const end = (e) => {
+    if (!drag || e.pointerId !== drag.id) return;
+    const d = drag;
+    drag = null;
+    if (d.raf) cancelAnimationFrame(d.raf);
+    pet.classList.remove("dragging");
+    if (!d.moved) { handleTap(); return; }
+    const n = nudge(S.pet.x, S.pet.y);
+    if (n.nudged) { S.pet.x = n.x; S.pet.y = n.y; trace("超过自身 25% 被拖出工作区：<b>自动轻推回可见区域</b>"); }
+    S.pet.anchor = anchorFromPos(S.pet.x, S.pet.y);
+    persistPet();
+    S.pet.suppressUntil = performance.now() + 500;
+    S.pet.dragCount++;
+    applyPetTransform();
+    syncPetState();
+    placeBubble();
+    renderRail();
+    act("拖动结束：位置保存一次");
+  };
+  pet.addEventListener("pointerup", end);
+  pet.addEventListener("pointercancel", (e) => {
+    if (!drag || e.pointerId !== drag.id) return;
+    const d = drag;
+    drag = null;
+    if (d.raf) cancelAnimationFrame(d.raf);
+    cancelClick();
+    pet.classList.remove("dragging");
+    if (d.moved) {
+      S.pet.x = d.px;
+      S.pet.y = d.py;
+      applyPetTransform();
+      placeBubble();
+    }
+    syncPetState();
+  });
+  pet.addEventListener("click", (e) => { if (e.detail === 0) toggleBubble(); });
+  pet.addEventListener("contextmenu", (e) => { e.preventDefault(); openPetMenu(e.clientX, e.clientY); });
+}
+
+function persistPet() {
+  S.pet.writes++;
+  store.set(UI_KEY, { petAnchor: S.pet.anchor, onboardingVersion: 1 });
+  trace(`drag-end 写 <code>ui.json</code> 一次（累计 <b>${S.pet.writes}</b> 次）`);
+}
+
+function openPetMenu(x, y) {
+  const m = $("#pet-menu");
+  m.hidden = false;
+  m.style.left = Math.min(x, window.innerWidth - 190) + "px";
+  m.style.top = Math.min(y, window.innerHeight - 170) + "px";
+  $("#menu-dnd").textContent = S.pet.dnd ? "开" : "关";
+  const first = m.querySelector("button");
+  if (first) first.focus();
+}
+
+/* ============================================================
+   8. 场景 3：A 后台 web use（隐藏视图执行）
+   ============================================================ */
+function backgroundWebUse() {
+  const chat = S.chats.A;
+  chat.msgs.forEach((m) => { if (m.role === "tool" && m.state === "running") { m.state = "ok"; m.dur = m.dur || "3.0s"; m.out = m.out || "（上一轮任务已收尾）"; m.open = false; } });
+  const steps = [
+    { tool: "foundry_screenshot", arg: "scene: 鸦巢酒馆", out: "已截图 1280×720（后台节流已临时关闭）" },
+    { tool: "map_page_eval", arg: "canvas.tokens.placeables.map(t => t.actor?.name)", out: "法师艾莉娅 / 圣武士雷恩 / 哥布林斥候 / 店主玛尔科" },
+    { tool: "foundry_actor_get", arg: "actor: 哥布林斥候", out: "已定位到演员目录并选中哥布林斥候" },
+  ];
+  chat.task = { id: uid("task"), title: "后台 web use：核对酒馆演员", state: "running", cardId: null, notified: {} };
+  chat.marker = S.current === "A" ? "none" : "running";
+  steps.forEach((step, i) => {
+    later(() => {
+      const id = uid("A-card");
+      chat.task.cardId = id;
+      chat.msgs.push({ id, role: "tool", tool: step.tool, arg: step.arg, state: "running", dur: "", out: "", open: false, hidden: S.current !== "A" });
+      trace(`A 在<b>自己的隐藏视图</b>里执行 <code>${step.tool}</code>（结果标记 hidden: true）；B 的右栏<b>没有收到</b>任何打开或导航事件`);
+      render();
+      if (S.current === "A") scrollToBottom();
+    }, i * 700);
+    later(() => {
+      const card = chat.msgs.filter((x) => x.role === "tool").pop();
+      if (card) { card.state = "ok"; card.dur = "0.9s"; card.out = step.out; }
+      if (i === steps.length - 1) {
+        chat.page = { ...chat.page, url: "127.0.0.1:30000/game/actors?scene=tavern", scene: "演员目录 · 鸦巢酒馆", zoom: "140%", view: "x 620 · y 410", token: "哥布林斥候" };
+        chat.task.state = "completed";
+        chat.marker = S.current === "A" ? "none" : "unread";
+        chat.unread = S.current !== "A";
+        chat.msgs.push({ id: uid("A-m"), role: "assistant", text: "酒馆里 4 名角色已核对完，页面停在演员目录并选中哥布林斥候。" });
+        trace(`A 的页面在后台继续前进（URL 变为演员目录，视图仍是 <code>${chat.page.viewId}</code>，<b>没有重新加载</b>）`);
+        if (S.pet.mode !== "normal" && S.pet.session === "A") syncPetState();
+      }
+      render();
+      if (S.current === "A") scrollToBottom();
+    }, i * 700 + 560);
+  });
+  act("A 开始后台 web use");
+}
+
+function crashView(chatId) {
+  const chat = S.chats[chatId];
+  const n = Number(chat.page.viewId.split("-")[1]) + 1;
+  chat.page.viewId = `view#${chatId}-0${n}`;
+  chat.page.loads += 1;
+  trace(`<b>${chatId}</b> 的视图崩溃：只原位重建所属空间（<code>${chat.page.viewId}</code>，页面重新加载）；持久化权限选择与 Chat 历史保留，其他会话不受影响`);
+  render();
+  act(`${chatId} 视图崩溃并原位重建`);
+}
+
+/* ============================================================
+   9. 场景 5：浏览器空间水线台
+   ============================================================ */
+const WATER = 4;
+const TASK_LABEL = { running: "任务运行中", waiting_user: "等你回答", idle: "无任务" };
+
+function boardInit(preset) {
+  S.board = { spaces: BOARD_SEED(), log: [], rebuilt: null, preset };
+  if (preset === "protected") {
+    const d = S.board.spaces.find((s) => s.id === "D");
+    d.idle = 5;
+    S.board.spaces.find((s) => s.id === "C").idle = 5;
+  }
+  boardLog(`初始：A 运行中、B 等待回答、C 空闲 5 分钟、D 空闲 ${S.board.spaces.find((s) => s.id === "D").idle} 分钟`);
+  renderBoard();
+}
+function boardLog(msg, dim, hit) {
+  if (!S.board) return;
+  S.board.log.unshift({ t: now(), msg, dim: !!dim, hit: !!hit });
+  S.board.log = S.board.log.slice(0, 30);
+}
+function boardSpace(id) { return S.board.spaces.find((s) => s.id === id); }
+
+function runRecycle(reason) {
+  const b = S.board;
+  const live = b.spaces.filter((s) => !s.recycled);
+  boardLog(`— ${reason}：现有 ${live.length} 个页面，水线 ${WATER} —`);
+  if (live.length <= WATER) { boardLog("总数没有超过水线，不触发回收", true); renderBoard(); return; }
+  const cands = [];
+  live.forEach((s) => {
+    const why = [];
+    if (s.current) why.push("是当前会话");
+    if (s.task !== "idle") why.push(`有任务（${TASK_LABEL[s.task]}）`);
+    if (s.ops) why.push("有工具操作 / 截图 / 加载 / 下载");
+    if (s.idle < 30) why.push(`空闲 ${s.idle} 分钟，不足 30 分钟`);
+    if (why.length) boardLog(`${s.id} 不是候选：${why.join("；")}`, true);
+    else cands.push(s);
+  });
+  cands.sort((x, y) => y.idle - x.idle);
+  let n = live.length;
+  cands.forEach((s) => {
+    if (n <= WATER) return;
+    s.recycled = true;
+    s.note = "页面视图已回收";
+    n--;
+    boardLog(`回收 <b>${s.id}</b>（空闲 ${s.idle} 分钟，按 lastActivityAt 从最旧到最新）：销毁视图 / 运行时 / 监听器 / 临时权限；<b>Chat、模型、任务记录保留</b>`, false, true);
+  });
+  if (n > WATER) boardLog(`没有候选：<b>暂时保留 ${n} 个</b>（允许超过水线），等保护解除且空闲满 30 分钟后的下一次检查再收敛`);
+  renderBoard();
+}
+
+function boardNew() {
+  const b = S.board;
+  if (boardSpace("E")) { boardLog("E 已经存在了", true); renderBoard(); return; }
+  b.spaces.push({ id: "E", name: "E · 规则速查", page: "/game/rules", task: "running", idle: 0, current: false, ops: false, panelOpen: true, recycled: false, loads: 1, note: "" });
+  boardLog("新建 <b>E</b>：首次 web use 时懒创建浏览器空间（任务运行中）");
+  runRecycle("新建空间后总数超过水线");
+  act("新建 E");
+}
+function boardAdvance(min) {
+  S.board.spaces.forEach((s) => { if (s.task === "idle" && !s.ops) s.idle += min; });
+  boardLog(`时间快进 ${min} 分钟：无任务、无工具活动的页面空闲时长 +${min}`);
+  runRecycle("每 5 分钟定时检查");
+  act(`时间快进 ${min} 分钟`);
+}
+function boardEndTask(id) {
+  const s = boardSpace(id);
+  if (!s || s.task === "idle") return;
+  s.task = "idle";
+  boardLog(`<b>${id}</b> 的任务结束：保护解除，空闲计时从 0 开始`);
+  renderBoard();
+}
+function boardTogglePanel(id) {
+  const s = boardSpace(id);
+  s.panelOpen = !s.panelOpen;
+  boardLog(s.panelOpen ? `<b>${id}</b> 重新打开面板` : `<b>${id}</b> 关闭面板：只隐藏投影，页面和后台任务继续运行；<b>不会让未满 30 分钟的页面失效</b>`);
+  renderBoard();
+}
+function boardSwitch(id) {
+  const b = S.board;
+  const s = boardSpace(id);
+  b.spaces.forEach((x) => { x.current = false; });
+  s.current = true;
+  if (s.recycled) {
+    s.recycled = false;
+    s.loads += 1;
+    s.idle = 0;
+    b.rebuilt = { id, page: s.page, loads: s.loads };
+    boardLog(`切回 <b>${id}</b>：按最后 URL <code>${s.page}</code> 懒重建视图；页面重新加载（累计 ${s.loads} 次），未提交的页面本地状态可能丢失；Chat、模型和任务记录不变`);
+    runRecycle("重建后再次超过水线");
+  } else {
+    b.rebuilt = null;
+    boardLog(`切回 <b>${id}</b>：视图还在，<b>没有重建</b>（累计加载 ${s.loads} 次）`);
+  }
+  renderBoard();
+}
+function boardDelete(id) {
+  const b = S.board;
+  const s = boardSpace(id);
+  b.spaces = b.spaces.filter((x) => x.id !== id);
+  if (b.rebuilt && b.rebuilt.id === id) b.rebuilt = null;
+  boardLog(`删除 Chat <b>${id}</b>：立即销毁所属空间（视图 / 运行时 / 临时权限），<b>不受 30 分钟限制</b>，Chat 历史一并删除——这和「回收页面视图」不是一回事`, false, true);
+  renderBoard();
+  act(`删除 Chat ${id}`);
+}
+
+function renderBoard() {
+  const b = S.board;
+  if (!b) return;
+  const ledger = $("#ledger");
+  ledger.textContent = "";
+  const live = b.spaces.filter((s) => !s.recycled);
+  const dead = b.spaces.filter((s) => s.recycled);
+  const rowOf = (s) => {
+    const row = el("div", "sp-row" + (s.current ? " current" : "") + (s.task !== "idle" || s.ops || s.current ? " protected" : "") + (s.recycled ? " recycled" : ""));
+    row.append(el("span", "id", s.id));
+    const nm = el("div");
+    nm.append(el("div", "nm", s.name), el("div", "pg", s.page));
+    row.append(nm);
+    const st = el("div", "st");
+    if (s.current) st.append(el("span", "chip cur", "当前会话"));
+    st.append(el("span", "chip " + (s.task === "running" ? "run" : s.task === "waiting_user" ? "wait" : "idle"), TASK_LABEL[s.task]));
+    if (s.ops) st.append(el("span", "chip run", "工具操作中"));
+    st.append(el("span", "chip " + (s.idle >= 30 ? "on" : "idle"), `空闲 ${s.idle} 分钟`));
+    if (s.recycled) st.append(el("span", "chip", "页面视图已回收 · Chat 保留"));
+    row.append(st);
+    const acts = el("div", "st");
+    const mk = (label, fn, title) => {
+      const btn = el("button", "rv-btn small", label);
+      btn.type = "button";
+      if (title) btn.title = title;
+      btn.addEventListener("click", fn);
+      return btn;
+    };
+    acts.append(mk("切回", () => boardSwitch(s.id), "切到这个会话（被回收的会按最后 URL 懒重建）"));
+    if (s.task !== "idle") acts.append(mk("任务结束", () => boardEndTask(s.id), "解除任务保护"));
+    acts.append(mk(s.panelOpen ? "关闭面板" : "打开面板", () => boardTogglePanel(s.id), "关闭面板只隐藏投影"));
+    acts.append(mk("删除 Chat", () => boardDelete(s.id), "删除 Chat 会立即销毁所属空间"));
+    row.append(acts);
+    return row;
+  };
+  live.forEach((s, i) => {
+    ledger.append(rowOf(s));
+    if (i === WATER - 1 && live.length > WATER) {
+      const wl = el("div", "waterline");
+      wl.append(el("span", null, "水线"));
+      const b2 = el("b", null, `整个 App 常驻 ${WATER} 个页面`);
+      wl.append(b2);
+      ledger.append(wl);
+    }
+  });
+  if (live.length > WATER) {
+    ledger.append(el("div", "over-note", `超过水线的 ${live.length - WATER} 个页面暂时保留（允许超额）：只有同时满足全部候选条件的页面才会被回收。`));
+  }
+  if (dead.length) {
+    ledger.append(el("div", "over-note", "已回收（页面视图销毁，Chat 保留）："));
+    dead.forEach((s) => ledger.append(rowOf(s)));
+  }
+
+  const acts = $("#bd-actions");
+  acts.textContent = "";
+  const mk = (label, fn, title) => {
+    const btn = el("button", "rv-btn", label);
+    btn.type = "button";
+    if (title) btn.title = title;
+    btn.addEventListener("click", fn);
+    acts.append(btn);
+  };
+  mk("新建 E（发起 web use）", boardNew, "新建第 5 个空间，触发回收检查");
+  mk("时间快进 +5 分钟", () => boardAdvance(5), "空闲时长增加，模拟 5 分钟定时检查");
+  mk("立即检查", () => { runRecycle("手动触发检查"); act("立即检查"); }, "模拟每 5 分钟定时检查");
+  mk("预设：PRD 示例", () => { boardInit("prd"); act("载入 PRD 示例"); });
+  mk("预设：全部受保护", () => { boardInit("protected"); act("载入全部受保护"); }, "A 运行、B 等待、C 空闲 5、D 空闲 5：新建 E 后没有候选");
+  mk("让 B 回答", () => boardEndTask("B"));
+  mk("让 A 完成任务", () => boardEndTask("A"));
+
+  $("#bd-count").textContent = `${live.length} 个页面 · 水线 ${WATER}`;
+
+  const tr = $("#bd-trace");
+  tr.textContent = "";
+  b.log.forEach((e) => {
+    const row = el("div", "rv-ev" + (e.dim ? " dim" : "") + (e.hit ? " hit" : ""));
+    row.append(el("span", "t", e.t), el("span", "m"));
+    row.lastChild.innerHTML = e.msg;
+    tr.append(row);
+  });
+
+  const rb = $("#bd-rebuild");
+  if (b.rebuilt) {
+    rb.innerHTML = `<b>${b.rebuilt.id}</b> 按最后 URL <code>${b.rebuilt.page}</code> 懒重建：页面重新加载（累计 ${b.rebuilt.loads} 次）。<br/>未提交的页面本地状态可能丢失；Chat、模型、任务记录和持久化设置不变。`;
+  } else {
+    rb.textContent = "点任意一行的「切回」查看重建结果；被回收过的会话会按最后 URL 懒重建。";
+  }
+  renderRail();
+}
+
+/* ============================================================
+   10. 评审台：右侧标注
+   ============================================================ */
+function renderTrace() {
+  const box = $("#rv-trace");
+  if (!box) return;
+  box.textContent = "";
+  S.trace.forEach((e) => {
+    const row = el("div", "rv-ev" + (e.dim ? " dim" : "") + (e.hit ? " hit" : ""));
+    row.append(el("span", "t", e.t), el("span", "m"));
+    row.lastChild.innerHTML = e.msg;
+    box.append(row);
+  });
+  if (!S.trace.length) box.append(el("div", "rv-empty", "还没有事件"));
+}
+
+function railActions() {
+  const cur = S.current;
+  const list = [];
+  const add = (label, run, opt = {}) => list.push({ label, run, ...opt });
+  const toggleChat = (id) => () => switchChat(id, "控制器");
+
+  if (S.scenario === 1) {
+    ["A", "B", "C"].forEach((id) => add(`切到 ${id}`, toggleChat(id), { pressed: cur === id }));
+    add(S.chats[cur].panelOpen ? "关闭面板" : "打开面板", () => togglePanel());
+    add("窄窗 820", () => setStageW(820));
+    add("默认宽 1080", () => setStageW(1080));
+    add("进入桌宠", () => enterPet());
+  } else if (S.scenario === 2) {
+    add("A 任务完成", () => setTaskState("A", "completed"));
+    add("A 任务失败", () => setTaskState("A", "failed"));
+    add("A 等待回答", () => setTaskState("A", "waiting_user"));
+    add("A 重新跑一个任务", () => restartTaskA());
+    add("切到 A", toggleChat("A"), { pressed: cur === "A" });
+    add("切到 B", toggleChat("B"), { pressed: cur === "B" });
+    add("模拟应用在后台", () => { S.appBackground = !S.appBackground; trace(S.appBackground ? "已模拟应用<b>不在前台</b>：终态走系统通知" : "已恢复应用在前台：终态走应用内 toast"); render(); }, { pressed: S.appBackground });
+    add("打开设置（任务通知）", () => openSettings());
+    add("系统通知被拒绝", () => { S.sysState = S.sysState === "ok" ? "denied" : "ok"; trace(S.sysState === "denied" ? "已模拟系统通知<b>被拒绝</b>：设置页显示真实状态，应用内活动中心继续可用" : "系统通知恢复可用"); render(); }, { pressed: S.sysState === "denied" });
+    add("模拟过期通知", () => { S.toasts.unshift({ id: uid("toast"), chatId: "Z", state: "completed", title: "已删除会话的任务", sub: "目标会话已不存在", stale: true, note: false }); renderToasts(); trace("已放入一条<b>失效通知</b>：点它不会跳转到过期目标"); });
+  } else if (S.scenario === 3) {
+    add("A 后台执行 web use", () => backgroundWebUse());
+    add("切到 A", toggleChat("A"), { pressed: cur === "A" });
+    add("切到 B", toggleChat("B"), { pressed: cur === "B" });
+    add(S.chats.B.panelOpen ? "B 关闭自己的面板" : "B 打开自己的面板（阅读器）", () => { const b = S.chats.B; b.panelOpen = !b.panelOpen; b.surface = "reader"; trace(b.panelOpen ? "B 打开<b>自己</b>的面板（surface = 阅读器）：与 A 的 Foundry 页面互不串扰" : "B 收起自己的面板"); render(); });
+    add("关闭 A 的面板（只隐藏）", () => { const a = S.chats.A; a.panelOpen = !a.panelOpen; trace(a.panelOpen ? "A 重新打开面板" : "关闭 A 的面板：<b>只隐藏投影</b>，后台任务和页面继续运行；其他会话不受影响"); render(); });
+    add("A 视图崩溃", () => crashView("A"));
+  } else if (S.scenario === 4) {
+    if (S.pet.mode === "normal") {
+      add("进入桌宠", () => enterPet());
+      add(S.chats[cur].panelOpen ? "关闭面板" : "打开面板", () => togglePanel());
+      add("未打开面板时点桌宠", () => { S.chats[S.current].panelOpen = false; render(); enterPet(); });
+      add("先切到阅读器再进桌宠", () => { const c = S.chats[S.current]; c.surface = "reader"; c.panelOpen = true; render(); enterPet(); });
+    } else {
+      add("退出桌宠", () => exitPet("控制器"));
+      add("展开 / 收起轻聊", () => toggleBubble());
+    }
+    ["idle", "running", "waiting_user", "completed", "failed"].forEach((st) => {
+      const label = { idle: "空闲", running: "运行", waiting_user: "等待", completed: "完成", failed: "失败" }[st];
+      add(`状态：${label}`, () => { setPetState(st); trace(`强制桌宠状态 → <b>${label}</b>（评审用，覆盖真实任务状态）`); render(); }, { pressed: S.pet.state === st });
+    });
+    add("模拟：需要选择屏幕来源", () => { S.pet.complex = true; if (S.pet.mode === "normal") enterPet(); S.pet.bubble = true; render(); trace("轻聊遇到<b>操作系统级选择器</b>：气泡里只给「回完整 Chat 处理」"); });
+    add("模拟：当前会话完成通知", () => { const id = S.pet.mode !== "normal" ? S.pet.session : S.current; ensureTask(id); setTaskState(id, "completed"); });
+    add("模拟：当前会话等待回答", () => { const id = S.pet.mode !== "normal" ? S.pet.session : S.current; ensureTask(id); setTaskState(id, "waiting_user"); });
+    add("模拟：其他会话完成通知", () => { const id = S.pet.mode !== "normal" ? S.pet.session : S.current; const other = id === "A" ? "B" : "A"; ensureTask(other); setTaskState(other, "completed"); });
+    add("模拟 Pet 崩溃重建", () => { S.pet.x = null; applyPetPosition(); trace("Pet renderer 崩溃：按保存位置与当前 sessionId <b>重建并重新拉取会话快照</b>"); act("Pet 重建"); });
+    add("模拟重启（按 ui.json 恢复）", () => { const saved = store.get(UI_KEY); S.pet.anchor = saved && saved.petAnchor ? saved.petAnchor : defaultAnchor(); applyPetPosition(); trace(`重启后从 <code>ui.json</code> 恢复位置：<code>${JSON.stringify(S.pet.anchor)}</code>`); act("按 ui.json 恢复位置"); });
+    add("重置桌宠位置", () => { S.pet.anchor = defaultAnchor(); store.del(UI_KEY); applyPetPosition(); trace("已把桌宠放回默认右下角，并清掉保存的位置"); });
+  } else if (S.scenario === 5) {
+    add("新建 E", () => boardNew());
+    add("时间快进 +5 分钟", () => boardAdvance(5));
+    add("立即检查", () => runRecycle("手动触发检查"));
+    add("预设：PRD 示例", () => boardInit("prd"));
+    add("预设：全部受保护", () => boardInit("protected"));
+  }
+  return list;
+}
+
+function renderRail() {
+  const box = $("#rv-actions");
+  box.textContent = "";
+  railActions().forEach((a) => {
+    const btn = el("button", "rv-btn", a.label);
+    btn.type = "button";
+    if (a.pressed) btn.setAttribute("aria-pressed", "true");
+    btn.addEventListener("click", a.run);
+    box.append(btn);
+  });
+  $("#rv-actions-note").innerHTML = S.scenario === 5
+    ? "场景 5 的账本本身也是评审演示台；产品首期没有回收水线设置页。"
+    : "这些按钮只存在于设计稿里，用来触发状态；产品界面里的按钮都在 App 窗口内。";
+  renderReadout();
+}
+
+function renderReadout() {
+  const dl = $("#rv-readout");
+  dl.textContent = "";
+  const rows = [];
+  const cur = S.chats[S.current];
+  const petFull = S.pet.mode !== "normal";
+  rows.push(["当前会话", `${cur.id} · ${cur.title}`]);
+  rows.push(["任务通知", S.notif ? "开" : "关（系统 + 跨会话 toast 都停）", S.notif ? "on" : "off"]);
+  rows.push(["系统通知", S.sysState === "ok" ? "可用" : "被拒绝（不重复请求）", S.sysState === "ok" ? "on" : "off"]);
+  rows.push(["应用前台", S.appBackground ? "否（模拟后台）" : "是", S.appBackground ? "off" : "on"]);
+  rows.push(["投影 surface", petFull ? "Foundry（桌宠模式固定）" : cur.panelOpen ? (cur.surface === "reader" ? "阅读器" : "Foundry") : "（面板关闭）", petFull ? "on" : "off"]);
+  rows.push(["顶栏内容切换", petFull ? "隐藏（桌宠模式）" : !cur.panelOpen ? "隐藏（面板关闭）" : isHeaderTight() ? `紧凑下拉 · ${cur.surface === "reader" ? "阅读器" : "Foundry"}` : `药丸 · ${cur.surface === "reader" ? "阅读器" : "Foundry"}`, petFull || !cur.panelOpen ? "off" : "on"]);
+  if (S.scenario === 3 || S.scenario === 1) {
+    const a = S.chats.A, b = S.chats.B;
+    if (a) rows.push(["A 视图", `${a.page.viewId} · 累计加载 ${a.page.loads} 次`]);
+    if (a) rows.push(["A 页面", a.page.url]);
+    if (b) rows.push(["B 右栏", b.panelOpen ? `打开（${b.surface === "reader" ? "阅读器" : "Foundry"}）` : "收起 · 未收到 A 的打开事件", b.panelOpen ? "on" : "off"]);
+  }
+  if (S.scenario === 4 || petFull) {
+    rows.push(["桌宠模式", petFull ? (S.pet.bubble ? "轻聊展开" : "收起") : "普通", petFull ? "on" : "off"]);
+    rows.push(["桌宠状态", PET_ZH[S.pet.state] || S.pet.state]);
+    rows.push(["绑定会话", S.pet.session]);
+    rows.push(["位置锚点", S.pet.anchor ? JSON.stringify(S.pet.anchor) : "（默认右下角）"]);
+    rows.push(["ui.json 写入", `${S.pet.writes} 次（只在 drag-end）`]);
+    rows.push(["手势计数", `拖 ${S.pet.dragCount} · 单击 ${S.pet.clickCount} · 双击 ${S.pet.dblCount}`]);
+    rows.push(["勿扰", S.pet.dnd ? "开（只停桌宠动效与提示聚合）" : "关", S.pet.dnd ? "on" : "off"]);
+  }
+  if (S.scenario === 5 && S.board) {
+    const live = S.board.spaces.filter((s) => !s.recycled);
+    rows.push(["页面数", `${live.length} 个 · 水线 ${WATER}`, live.length > WATER ? "off" : "on"]);
+    rows.push(["已回收", S.board.spaces.filter((s) => s.recycled).map((s) => s.id).join(" ") || "无"]);
+  }
+  rows.forEach(([k, v, cls]) => {
+    dl.append(el("dt", null, k));
+    dl.append(el("dd", cls || "", v));
+  });
+}
+
+/* ============================================================
+   11. 场景装载
+   ============================================================ */
+function applyScenario(n) {
+  clearTimers();
+  S.scenario = n;
+  S.toasts = [];
+  S.appBackground = false;
+  S.sysState = "ok";
+  S.notif = true;
+  S.chats = seedChats();
+  S.current = "A";
+  S.split = 0.54;
+  S.drawerOpen = false;
+  S.drawerPinned = false;
+  S.settingsOpen = false;
+  S.trace = [];
+  hideSysNotif();
+  $("#settings-backdrop").hidden = true;
+  const keep = { anchor: S.pet.anchor, writes: S.pet.writes, seen: S.pet.onboardingSeen };
+  S.pet = { mode: "normal", session: "A", x: null, y: null, anchor: keep.anchor, bubble: false, dnd: false, state: "idle", writes: keep.writes, suppressUntil: 0, onboardingSeen: keep.seen, saved: null, dragCount: 0, clickCount: 0, dblCount: 0, complex: false };
+  const col = $("#chat-col");
+  col.inert = false;
+  col.removeAttribute("aria-hidden");
+  $("#pet-layer").hidden = true;
+  $("#pet-bubble").hidden = true;
+  $("#pet-menu").hidden = true;
+  $("#pet-onboarding").hidden = true;
+
+  if (n === 1 || n === 4) {
+    // 普通主模式 / 桌宠入口：A 没有在跑的长任务，输入框和轻聊都可以直接发消息
+    const a = S.chats.A;
+    a.task = null;
+    a.marker = "none";
+    const c = a.msgs.find((m) => m.id === "a-card-4");
+    if (c) { c.state = "ok"; c.dur = "4.2s"; c.out = "3 个演员已读回；「酒保 · 无名」模板待定"; c.open = false; }
+  }
+  if (n === 2) { S.current = "B"; S.drawerPinned = true; S.chats.B.panelOpen = false; }
+  if (n === 3) { S.current = "B"; S.drawerPinned = true; S.chats.B.panelOpen = false; }
+  if (n === 4) { S.current = "A"; S.chats.A.panelOpen = true; }
+  if (n === 5) boardInit("prd");
+
+  $$(".rv-tab").forEach((t) => t.setAttribute("aria-selected", String(Number(t.dataset.scenario) === n)));
+  trace(`场景 ${n} 已就绪（可点「重置场景」回到初始状态）`);
+  render();
+  scrollToBottom();
+  act(`进入场景 ${n}`);
+}
+
+function ensureTask(id) {
+  const chat = S.chats[id];
+  if (chat.task && chat.task.state === "running") return;
+  chat.msgs.forEach((m) => { if (m.role === "tool" && m.state === "running") { m.state = "ok"; m.dur = m.dur || "3.0s"; m.out = m.out || "（上一轮任务已收尾）"; m.open = false; } });
+  const cardId = uid(id + "-card");
+  chat.msgs.push({ id: cardId, role: "tool", tool: id === "A" ? "foundry_actor_get" : "foundry_scene_get", arg: id === "A" ? "actor: 鸦巢酒馆打手 ×3" : "scene: 鸦巢酒馆", state: "running", dur: "", out: "", open: true });
+  chat.task = { id: uid("task"), title: id === "A" ? "补齐鸦巢酒馆打手条目" : "核对战斗回合与威胁", state: "running", cardId, notified: {} };
+  chat.marker = S.current === id ? "none" : "running";
+  chat.unread = false;
+  trace(`<b>${id}</b> 发起一个长任务（后台运行中）`);
+  render();
+  if (S.current === id) scrollToBottom();
+}
+function restartTaskA() { ensureTask("A"); }
+
+/* ============================================================
+   12. 总渲染
+   ============================================================ */
+let bubbleSig = "";
+function render() {
+  const isBoard = S.scenario === 5;
+  $("#stage").hidden = isBoard;
+  $("#board").hidden = !isBoard;
+  renderHeader();
+  renderDrawer();
+  renderChat();
+  renderPanel();
+  renderToasts();
+  renderPetLayer();
+  renderRail();
+  renderTrace();
+  renderHint();
+  if (isBoard) renderBoard();
+}
+
+function renderPetLayer() {
+  const on = S.pet.mode !== "normal";
+  $("#pet-layer").hidden = !on;
+  $("#pet-bubble").hidden = !(on && S.pet.bubble);
+  petEl().setAttribute("aria-expanded", String(on && S.pet.bubble));
+  if (!on) { bubbleSig = ""; return; }
+  applyPetTransform();
+  placeOnboarding();
+  if (S.pet.bubble) {
+    const chat = S.chats[S.pet.session];
+    const sig = JSON.stringify([chat ? chat.msgs.slice(-7) : null, chat && chat.task ? chat.task.state : null, S.pet.complex]);
+    if (sig !== bubbleSig) { bubbleSig = sig; renderBubble(); }
+    placeBubble();
+  }
+}
+
+function setStageW(w) {
+  S.stageW = clamp(Math.round(w), 760, 1400);
+  fitStage();
+  render();
+  applyPetPosition();
+  trace(`主窗宽度 → ${S.stageW}px：桌宠按当前 Foundry 内容区<b>重新计算位置</b>（${S.pet.anchor ? S.pet.anchor.mode === "inside" ? "内容区内相对锚点" : "区外绝对坐标" : "默认"}）`);
+}
+
+/* 评审台可用宽度不够时把主窗宽收到可用范围，避免出现横向溢出 */
+function fitStage() {
+  const wrap = $("#stage-wrap");
+  const avail = Math.max(760, wrap.clientWidth - 28);
+  if (S.stageW > avail) S.stageW = Math.max(760, Math.floor(avail / 20) * 20);
+}
+
+function onResize() {
+  const narrow = window.innerWidth <= 1100;
+  if (narrow !== S.railNarrow) {
+    S.railNarrow = narrow;
+    $("#review-rail").hidden = narrow;
+    $("#rv-rail").setAttribute("aria-pressed", String(!narrow));
+  }
+  fitStage();
+  render();
+  applyPetPosition();
+}
+
+function togglePanel() {
+  const chat = S.chats[S.current];
+  if (S.pet.mode !== "normal" && chat.panelOpen) { exitPet("关闭面板"); return; }
+  chat.panelOpen = !chat.panelOpen;
+  trace(chat.panelOpen ? `打开 <b>${chat.id}</b> 的面板（surface = ${chat.surface === "reader" ? "阅读器" : "Foundry"}）` : `关闭 <b>${chat.id}</b> 的面板：只隐藏投影，页面和后台任务继续运行`);
+  render();
+  applyPetPosition();
+  act(chat.panelOpen ? "打开面板" : "关闭面板");
+}
+
+function openSettings() {
+  S.settingsOpen = true;
+  $("#settings-backdrop").hidden = false;
+  renderSettings();
+  $("#settings-close").focus();
+}
+function renderSettings() {
+  const sw = $("#notifications-switch");
+  sw.setAttribute("aria-checked", String(S.notif));
+  const st = $("#notifications-status");
+  st.dataset.state = S.sysState === "ok" ? "ok" : "denied";
+  st.textContent = S.sysState === "ok" ? "系统通知可用" : "系统通知被拒绝：不会再请求权限，应用内活动中心继续可用";
+  $("#notifications-note").textContent = S.notif
+    ? "当前：开启。应用不在前台时用系统通知；你在别的会话时用应用内提示。"
+    : "当前：关闭。系统通知和跨会话提示都停了；会话列表里的活动标记照常保留。";
+}
+
+/* ============================================================
+   13. 事件绑定
+   ============================================================ */
+let spDrag = null;
+let blurTimer = 0;
+const MODELS = ["Kimi K2 · 思考", "Kimi K2 · 快速", "GLM-4.6 · 思考"];
+let modelIdx = 0;
+
+function bind() {
+  // ---- 评审台 ----
+  $$(".rv-tab").forEach((t) => t.addEventListener("click", () => applyScenario(Number(t.dataset.scenario))));
+  $("#rv-reset").addEventListener("click", () => { applyScenario(S.scenario); act("已重置当前场景"); });
+  $("#rv-motion").addEventListener("click", () => {
+    S.motion = !S.motion;
+    renderHeader();
+    trace(S.motion ? "已开启<b>减少动效</b>：持续动效关闭，模式切换退化为即时显隐" : "已关闭减少动效");
+    act(S.motion ? "开启减少动效" : "关闭减少动效");
+  });
+  $("#rv-rail").addEventListener("click", () => {
+    const rail = $("#review-rail");
+    rail.hidden = !rail.hidden;
+    S.railNarrow = window.innerWidth <= 1100 ? !rail.hidden : S.railNarrow;
+    $("#rv-rail").setAttribute("aria-pressed", String(!rail.hidden));
+    fitStage();
+    render();
+    applyPetPosition();
+  });
+  $("#rv-guide").addEventListener("click", () => { $("#guide-backdrop").hidden = false; $("#guide-close").focus(); });
+  $("#guide-close").addEventListener("click", () => { $("#guide-backdrop").hidden = true; $("#rv-guide").focus(); });
+  $("#guide-backdrop").addEventListener("click", (e) => { if (e.target.id === "guide-backdrop") $("#guide-backdrop").hidden = true; });
+  const sw = $("#stage-w");
+  sw.addEventListener("input", () => { S.stageW = Number(sw.value); fitStage(); renderHeader(); renderPanel(); applyPetPosition(); });
+  sw.addEventListener("change", () => setStageW(Number(sw.value)));
+
+  // ---- 顶栏（产品） ----
+  $("#sessions-toggle").addEventListener("click", () => {
+    if (S.drawerPinned) { S.drawerPinned = false; S.drawerOpen = false; trace("取消钉住会话侧栏"); }
+    else S.drawerOpen = !S.drawerOpen;
+    render();
+  });
+  $("#theme-toggle").addEventListener("click", () => {
+    S.theme = S.theme === "dark" ? "light" : "dark";
+    renderHeader();
+    applyPetPosition();
+    act(S.theme === "dark" ? "切到月之暗面" : "切到月之亮面");
+  });
+  $("#settings-toggle").addEventListener("click", openSettings);
+  $("#settings-close").addEventListener("click", () => { $("#settings-backdrop").hidden = true; S.settingsOpen = false; $("#settings-toggle").focus(); });
+  $("#settings-backdrop").addEventListener("click", (e) => { if (e.target.id === "settings-backdrop") { $("#settings-backdrop").hidden = true; S.settingsOpen = false; } });
+  $$(".settings-tabs .tab").forEach((t) => t.addEventListener("click", () => {
+    $$(".settings-tabs .tab").forEach((x) => x.classList.toggle("active", x === t));
+    $$(".settings-pane").forEach((p) => { p.hidden = p.id !== t.dataset.pane; });
+  }));
+  $("#notifications-switch").addEventListener("click", () => {
+    S.notif = !S.notif;
+    trace(S.notif ? "任务通知<b>开启</b>：系统通知与跨会话 toast 恢复" : "任务通知<b>关闭</b>：系统通知与跨会话 toast 都停；<b>活动标记照常保留</b>");
+    renderSettings();
+    renderRail();
+    act(S.notif ? "打开任务通知" : "关闭任务通知");
+  });
+  $("#toggle-panel").addEventListener("click", togglePanel);
+  $("#pet-toggle").addEventListener("click", () => { if (S.pet.mode === "normal") enterPet(); else exitPet("顶栏按钮"); });
+  $("#win-max").addEventListener("click", () => { const max = S.stageW < 1380; setStageW(max ? 1400 : 1100); act(max ? "主窗最大化" : "主窗还原"); });
+
+  // ---- 抽屉 ----
+  $("#session-new").addEventListener("click", newChat);
+  $("#drawer-pin").addEventListener("click", () => {
+    S.drawerPinned = !S.drawerPinned;
+    S.drawerOpen = false;
+    trace(S.drawerPinned ? "会话侧栏已<b>钉住</b>" : "会话侧栏取消钉住");
+    render();
+  });
+  $("#session-archives").addEventListener("click", () => { pushNote("已归档：暂无会话。"); act("查看归档"); });
+  $("#drawer-backdrop").addEventListener("click", () => { S.drawerOpen = false; render(); });
+
+  // ---- 输入区 ----
+  const input = $("#chat-input");
+  const doSend = () => {
+    const text = input.value.trim();
+    if (!text) return;
+    input.value = "";
+    sendMessage(S.current, text, "chat");
+    act("从完整 Chat 发消息");
+  };
+  input.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); doSend(); } });
+  $("#send").addEventListener("click", doSend);
+  $("#stop").addEventListener("click", () => stopTask(S.current));
+  $("#plus").addEventListener("click", () => {
+    let strip = $("#attach-strip");
+    if (!strip) {
+      strip = el("div");
+      strip.id = "attach-strip";
+      strip.style.cssText = "display:flex;gap:6px;flex-wrap:wrap";
+      $(".composer").insertBefore(strip, $("#chat-input"));
+    }
+    const chip = el("span", "chip dir", "📎 鸦巢酒馆平面图.png");
+    chip.title = "点击移除";
+    chip.addEventListener("click", () => chip.remove());
+    strip.append(chip);
+    act("添加了一张图片");
+  });
+  $("#mic").addEventListener("click", () => {
+    const mic = $("#mic");
+    if (mic.classList.contains("recording")) return;
+    mic.classList.add("recording");
+    trace("按住说话 → 识别中…");
+    later(() => {
+      mic.classList.remove("recording");
+      const i = $("#chat-input");
+      i.value = (i.value ? i.value + " " : "") + "帮我把酒馆店主的日记补完";
+      i.focus();
+      act("语音已插入输入框");
+    }, 1200);
+  });
+  $("#model-picker").addEventListener("click", () => {
+    modelIdx = (modelIdx + 1) % MODELS.length;
+    $("#model-picker").textContent = MODELS[modelIdx];
+    trace(`切换模型 → <b>${MODELS[modelIdx]}</b>`);
+    act("切换模型");
+  });
+
+  // ---- 分隔条 ----
+  const sp = $("#splitter");
+  sp.addEventListener("pointerdown", (e) => {
+    sp.setPointerCapture(e.pointerId);
+    sp.classList.add("dragging");
+    spDrag = { id: e.pointerId };
+  });
+  sp.addEventListener("pointermove", (e) => {
+    if (!spDrag) return;
+    const body = $("#app-body").getBoundingClientRect();
+    const drawerW = S.drawerPinned && S.pet.mode === "normal" ? 264 : 0;
+    const avail = body.width - drawerW;
+    const x = e.clientX - body.left - drawerW;
+    S.split = clamp(x / avail, 0.3, 0.7);
+    renderPanel();
+  });
+  const endSplit = () => {
+    if (!spDrag) return;
+    spDrag = null;
+    sp.classList.remove("dragging");
+    trace(`分栏宽度 → 对话占 ${Math.round(S.split * 100)}%（进入桌宠前会记住这个宽度）`);
+    applyPetPosition();
+  };
+  sp.addEventListener("pointerup", endSplit);
+  sp.addEventListener("pointercancel", endSplit);
+
+  // ---- 顶栏「内容」切换（药丸 / 紧凑下拉共用） ----
+  const setSurface = (surface) => {
+    if (S.pet.mode !== "normal") return; // 桌宠模式下控件隐藏，不接受输入
+    const chat = S.chats[S.current];
+    if (chat.surface === surface) return;
+    chat.surface = surface;
+    trace(`顶栏「内容」→ <b>${surface === "reader" ? "阅读器（本地 Markdown）" : "Foundry"}</b>（当前会话）`);
+    render();
+    applyPetPosition();
+    act(`右栏内容切到${surface === "reader" ? "阅读器" : "Foundry"}`);
+  };
+  $$("#surface-pill button").forEach((b) => b.addEventListener("click", () => setSurface(b.dataset.surface)));
+  $$("#surface-menu button").forEach((b) => b.addEventListener("click", () => { setSurface(b.dataset.surface); toggleSurfaceMenu(false); }));
+  $("#surface-compact-btn").addEventListener("click", () => toggleSurfaceMenu());
+  document.addEventListener("pointerdown", (e) => {
+    const menu = $("#surface-menu");
+    if (!menu.hidden && !e.target.closest(".surface-compact")) toggleSurfaceMenu(false);
+  });
+
+  // ---- 模拟系统通知 ----
+  $("#sys-open").addEventListener("click", () => {
+    const n = $("#sysnotif");
+    const chatId = n.dataset.chat;
+    const state = n.dataset.state;
+    hideSysNotif();
+    const chat = S.chats[chatId];
+    if (!chat) { trace("系统通知的目标会话已删除：不跳转"); return; }
+    const last = chat.msgs[chat.msgs.length - 1];
+    openTarget({ chatId, state, target: state === "waiting_user" && chat.task ? chat.task.attId : last.id, stale: false });
+  });
+  $("#sys-dismiss").addEventListener("click", () => { hideSysNotif(); trace("系统通知被忽略"); });
+
+  // ---- 轻聊气泡 ----
+  $("#b-expand").addEventListener("click", () => exitPet("「展开完整对话」按钮"));
+  $("#b-close").addEventListener("click", () => toggleBubble(false));
+  $("#b-dnd").addEventListener("click", () => {
+    S.pet.dnd = !S.pet.dnd;
+    $("#b-dnd").setAttribute("aria-pressed", String(S.pet.dnd));
+    setPetState(S.pet.state);
+    trace(S.pet.dnd ? "勿扰<b>开</b>：只停桌宠自己的动效与提示聚合，<b>不停任务</b>，不改全局任务通知" : "勿扰<b>关</b>");
+    renderRail();
+  });
+  const petSend = () => {
+    const i = $("#b-input");
+    const text = i.value.trim();
+    if (!text) return;
+    i.value = "";
+    sendMessage(S.pet.session, text, "pet");
+    act("从轻聊发消息");
+  };
+  $("#b-send").addEventListener("click", petSend);
+  $("#b-input").addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); petSend(); } });
+  $("#b-stop").addEventListener("click", () => stopTask(S.pet.session));
+  $("#pet-onb-close").addEventListener("click", () => {
+    $("#pet-onboarding").hidden = true;
+    S.pet.onboardingSeen = true;
+    store.set(UI_KEY, { petAnchor: S.pet.anchor, onboardingVersion: 1 });
+    trace("引导已关闭（<code>onboardingVersion 1</code> 已记录，后续版本可再引导一次）");
+  });
+
+  // ---- 右键菜单 ----
+  $$("#pet-menu button").forEach((b) => b.addEventListener("click", () => {
+    const a = b.dataset.act;
+    $("#pet-menu").hidden = true;
+    if (a === "expand") exitPet("右键菜单 · 恢复完整 Chat");
+    else if (a === "bubble") toggleBubble(true);
+    else if (a === "dnd") $("#b-dnd").click();
+    else if (a === "exit") exitPet("右键菜单 · 退出桌宠");
+  }));
+  document.addEventListener("pointerdown", (e) => {
+    const menu = $("#pet-menu");
+    if (!menu.hidden && !e.target.closest("#pet-menu")) menu.hidden = true;
+  });
+
+  // ---- 键盘 ----
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") {
+      if (!$("#guide-backdrop").hidden) { $("#guide-backdrop").hidden = true; $("#rv-guide").focus(); return; }
+      if (!$("#surface-menu").hidden) { toggleSurfaceMenu(false); $("#surface-compact-btn").focus(); return; }
+      if (!$("#pet-menu").hidden) { $("#pet-menu").hidden = true; return; }
+      if (!$("#settings-backdrop").hidden) { $("#settings-backdrop").hidden = true; S.settingsOpen = false; return; }
+      if (S.pet.mode !== "normal" && S.pet.bubble) {
+        toggleBubble(false);
+        trace("Esc：<b>收起气泡，不退出桌宠</b>");
+        act("Esc 收起气泡");
+        return;
+      }
+    }
+    if ((e.ctrlKey || e.metaKey) && e.shiftKey && (e.key === "D" || e.key === "d")) {
+      e.preventDefault();
+      if (S.pet.mode === "normal") enterPet(); else exitPet("快捷键 Ctrl/Cmd+Shift+D");
+    }
+  });
+
+  // ---- 失焦收起气泡（延迟 200ms） ----
+  const scheduleClose = () => {
+    if (!S.pet.bubble) return;
+    clearTimeout(blurTimer);
+    blurTimer = setTimeout(() => {
+      if (S.pet.bubble && S.pet.mode !== "normal") {
+        toggleBubble(false);
+        trace("桌宠失焦 200ms 后<b>收起气泡</b>（显式恢复完整 Chat 不受此规则影响）");
+      }
+    }, 200);
+  };
+  window.addEventListener("blur", scheduleClose);
+  document.addEventListener("pointerdown", (e) => {
+    if (!S.pet.bubble) return;
+    if (e.target.closest("#pet, #pet-bubble, #pet-menu, #review-top, #review-rail, #review-hint, #sysnotif, #guide, #toast-stack, #settings-backdrop")) return;
+    scheduleClose();
+  });
+
+  window.addEventListener("resize", onResize);
+  $("#stage-wrap").addEventListener("scroll", () => { applyPetPosition(); });
+}
+
+/* ============================================================
+   14. 启动
+   ============================================================ */
+function init() {
+  window.addEventListener("error", (e) => {
+    const o = $("#err-overlay");
+    o.hidden = false;
+    o.textContent = "脚本错误：" + (e.message || e.error || "未知");
+  });
+  const saved = store.get(UI_KEY);
+  if (saved && saved.petAnchor) S.pet.anchor = saved.petAnchor;
+  if (saved && saved.onboardingVersion === 1) S.pet.onboardingSeen = true;
+  bindPet();
+  bind();
+  applyScenario(1);
+  onResize();
+}
+init();
+})();
+</script>
+</body>
+</html>
