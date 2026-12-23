@@ -357,23 +357,6 @@ button { cursor: pointer; }
 .brand .logo img { width: 100%; height: 100%; object-fit: contain; display: block; }
 :root:not([data-theme="light"]) .brand .logo img { filter: invert(0.88); }
 .header-spacer { flex: 1; }
-/* 身份标识：备团与跑团已合并为单一 Arcane 助手，这里只是标签，不是控件（不可点击、不可聚焦） */
-.identity {
-  display: inline-flex;
-  align-items: center;
-  flex: none;
-  height: 18px;
-  padding-left: 10px;
-  border-left: 1px solid var(--border-soft);
-  font-family: var(--font-display);
-  font-size: 12.5px;
-  letter-spacing: 0.06em;
-  color: var(--muted);
-  white-space: nowrap;
-  user-select: none;
-  cursor: default;
-}
-#stage.header-tight .identity { display: none; }
 .status-group { display: flex; gap: 10px; font-size: var(--fs-meta); color: var(--muted); align-items: center; flex: none; }
 .indicator { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
 .ind { width: 7px; height: 7px; border-radius: 50%; background: var(--faint); display: inline-block; transition: background 0.25s, box-shadow 0.25s; }
@@ -949,7 +932,6 @@ button { cursor: pointer; }
       <header class="app-header">
         <button class="icon-btn" id="sessions-toggle" title="会话列表" aria-label="会话列表">☰</button>
         <span class="brand"><span class="logo"><img src="logo-mark.png" alt="" draggable="false" /></span><span class="wordmark">ArcaneDesk</span></span>
-        <span class="identity" title="单一 Arcane 助手：备团与跑团已合并，不再有模式切换">Arcane 助手</span>
         <span class="header-spacer"></span>
         <button class="icon-btn" id="theme-toggle" title="切换月之暗面 / 月之亮面" aria-label="切换主题">☾</button>
         <button class="icon-btn" id="settings-toggle" title="设置（模型与 provider）" aria-label="设置">⚙</button>
@@ -1255,7 +1237,7 @@ button { cursor: pointer; }
         <ul>
           <li>顶栏右侧依次是 <b>面板</b>（开关右栏）· <b>VTT / 文档</b>（切换右栏）· <b>桌宠</b>（进入带团视图）。</li>
           <li>切换丸只在面板打开时出现；面板关闭或桌宠模式下隐藏；窄窗退成单个 VTT 下拉。</li>
-          <li>顶栏没有模式切换：备团与跑团已合并为单一 <b>Arcane 助手</b>，那里只是一个不可点击的身份标识。</li>
+          <li>顶栏没有模式切换或额外身份标签，只保留 ArcaneDesk 品牌。</li>
           <li><code>☰</code> 打开会话抽屉切 A / B / C，抽屉可钉住。</li>
           <li>拖动中间分隔条改分栏宽度；发消息会真的跑一条工具卡。</li>
         </ul>
@@ -1444,7 +1426,7 @@ function trace(msg, opt = {}) {
 function act(text) { S.lastAction = text; const n = $("#hint-last"); if (n) n.textContent = `刚才：${text}`; }
 
 const SCENARIO_NOTE = {
-  1: "<b>场景 1 · 普通主模式。</b>左 Chat 右 Foundry 分栏；顶栏只有一个 <b>Arcane 助手</b>身份标识（备团与跑团已合并，没有模式切换），顶栏右侧依次是 <b>面板</b> · <b>VTT / 文档</b>（面板打开时才出现）· <b>桌宠</b>。<b>A / B 可切换</b>（☰ 抽屉或右侧控制器），拖动中间分隔条改宽度。",
+  1: "<b>场景 1 · 普通主模式。</b>左 Chat 右 Foundry 分栏；顶栏只保留 ArcaneDesk 品牌，没有模式切换或额外身份标签；顶栏右侧依次是 <b>面板</b> · <b>VTT / 文档</b>（面板打开时才出现）· <b>桌宠</b>。<b>A / B 可切换</b>（☰ 抽屉或右侧控制器），拖动中间分隔条改宽度。",
   2: "<b>场景 2 · 长任务通知。</b>A 的长任务在后台跑，你在 B 聊天。A 完成 / 失败 / 等待回答时出应用内 toast，点它跳回 A 并定位；设置里关掉「任务通知」后系统通知和跨会话 toast 都停，会话列表的活动标记照常保留。",
   3: "<b>场景 3 · 多 Chat 浏览器隔离。</b>A 在自己的页面里后台执行 web use；B 的右栏不会被打开、也不会被导航。切回 A 时页面现场原样保留（不重新加载）。",
   4: "<b>场景 4 · 桌宠模式。</b>从顶栏「桌宠」进入：<b>下方全屏 Foundry + 上方蓝色桌宠</b>，进入就是开始带团——投影固定为当前 session 的 Foundry view，顶栏 VTT / 文档切换隐藏，<b>不提供文档 surface</b>；退出时恢复进入前的 VTT / 文档，顶栏 VTT / 文档切换重新出现。单击轻聊、双击或点「展开完整对话」恢复。",
