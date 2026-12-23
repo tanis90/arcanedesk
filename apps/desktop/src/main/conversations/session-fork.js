@@ -1,4 +1,6 @@
+import { mkdirSync } from "node:fs";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
+import { readUnifiedStoredSession, sessionDirForMode } from "../session-mode.js";
 
 const fail = (code, message) => Object.assign(new Error(message), { code });
 
@@ -18,4 +20,18 @@ export function forkStoredSession({ sourcePath, cwd, sessionDir }) {
     // 原始信息保留在 message 文本里。
     throw fail("SESSION_FORK_FAILED", error.message);
   }
+}
+
+
+/**
+ * 统一库存分叉：来源可以是 prep 或历史 combat，新文件一律落在 prep 目录；
+ * forkFrom 保留来源 marker 与 parentSession 谱系，历史原文件不改写。
+ * @param {{sourcePath: string, cwd: string, agentDir: string}} target
+ * @returns {{id: string, path: string}}
+ */
+export function forkUnifiedStoredSession({ sourcePath, cwd, agentDir }) {
+  readUnifiedStoredSession({ agentDir, sessionPath: sourcePath });
+  const sessionDir = sessionDirForMode(agentDir, "prep");
+  try { mkdirSync(sessionDir, { recursive: true }); } catch { /* forkStoredSession normalizes fs errors */ }
+  return forkStoredSession({ sourcePath, cwd, sessionDir });
 }

@@ -10,6 +10,7 @@ import {
   validateRuntimeMetadata,
 } from "../scripts/desktop-release-metadata.mjs";
 import { exactDirectories, packagedLayout, requiredFiles, verifyPackagedApp } from "../scripts/verify-package.mjs";
+import { runDistWithRetry } from "../scripts/dist.mjs";
 
 const artifact = (file) => ({ file, sha256: "a".repeat(64) });
 
@@ -102,6 +103,30 @@ test("packaged app verifier requires the builder source attach and compendium di
   assert.equal(requiredFiles.includes("skills/prep/arcane-compendium-discovery/SKILL.md"), true);
   assert.equal(exactDirectories.get("skills/prep").includes("arcane-builder-source-attach"), true);
   assert.equal(exactDirectories.get("skills/prep").includes("arcane-compendium-discovery"), true);
+});
+
+test("packaged app verifier requires Pet runtime files", () => {
+  const files = [
+    "src/main/preload-pet.cjs",
+    "src/main/pet-integration.js",
+    "src/main/pet-mode-controller.js",
+    "src/main/pet-window.js",
+    "src/renderer/pet.html",
+    "src/renderer/pet.js",
+    "src/renderer/pet.css",
+    "src/renderer/pet-renderer-utils.js",
+  ];
+  for (const file of files) {
+    assert.equal(packagedLayout("cn").required.includes(file), true, file);
+    assert.equal(packagedLayout("intl").required.includes(file), true, file);
+  }
+});
+
+test("verifyPackagedApp rejects a package missing the Pet preload", (t) => {
+  const { appRoot, data } = stagePackagedApp(t, "cn");
+  fs.rmSync(path.join(appRoot, "src", "main", "preload-pet.cjs"));
+  const result = verifyPackagedApp(appRoot, { electronRuntime: data.electronRuntime });
+  assert.match(result.errors.join("\n"), /missing required file: src\/main\/preload-pet\.cjs/);
 });
 
 test("old Pi content fails even when all expected files exist", () => {
@@ -199,10 +224,11 @@ test("intl packaged layout requires the english system prompts baseline", () => 
     ["desktop-release.json", "mtcompat-surface.json", "region.json", "renderer-assets", "system-prompts-intl"],
   );
   assert.equal(layout.exact.has("generated/skills-intl"), false);
-  assert.deepEqual(layout.exact.get("generated/system-prompts-intl"), ["combat.md", "prep.md"]);
+  assert.deepEqual(layout.exact.get("generated/system-prompts-intl"), ["combat.md", "prep.md", "unified.md"]);
   for (const rel of [
     "generated/system-prompts-intl/combat.md",
     "generated/system-prompts-intl/prep.md",
+    "generated/system-prompts-intl/unified.md",
   ]) {
     assert.equal(layout.required.includes(rel), true, rel);
   }
@@ -216,6 +242,18 @@ test("cn packaged layout keeps the base generated contract", () => {
   assert.equal(layout.required.includes("generated/system-prompts-intl/combat.md"), false);
   assert.equal(layout.required.includes("generated/app-update.yml"), false);
   assert.equal(layout.required.includes("node_modules/electron-updater/out/main.js"), true);
+});
+
+test("cn and intl packaged layouts both require the unified system prompt", () => {
+  assert.equal(requiredFiles.includes("system-prompts/unified.md"), true);
+  assert.deepEqual(exactDirectories.get("system-prompts"), ["combat.md", "prep.md", "unified.md"]);
+  const cn = packagedLayout("cn");
+  assert.equal(cn.required.includes("system-prompts/unified.md"), true);
+  assert.equal(cn.required.includes("generated/system-prompts-intl/unified.md"), false);
+  const intl = packagedLayout("intl");
+  assert.equal(intl.required.includes("system-prompts/unified.md"), true);
+  assert.equal(intl.required.includes("generated/system-prompts-intl/unified.md"), true);
+  assert.equal(intl.exact.get("generated/system-prompts-intl").includes("unified.md"), true);
 });
 
 test("verifyPackagedApp accepts a fully staged intl package (P1 regression)", (t) => {
@@ -258,4 +296,39 @@ test("verifyPackagedApp rejects a package missing resources root app-update.yml"
   fs.rmSync(path.join(path.dirname(appRoot), "app-update.yml"));
   const result = verifyPackagedApp(appRoot, { electronRuntime: data.electronRuntime });
   assert.match(result.errors.join("\n"), /missing required file: app-update\.yml \(resources root\)/);
+});
+
+test("dist retry recovers from a transient filesystem error and cleans only the generated output", () => {
+  let calls = 0, cleanups = 0;
+  const delays = [];
+  const result = runDistWithRetry({
+    args: ["--dir"],
+    spawn: () => ({ status: ++calls === 1 ? 1 : 0, stderr: calls === 1 ? "EPERM: operation not permitted" : "" }),
+    clean: () => { cleanups += 1; },
+    wait: ms => delays.push(ms),
+  });
+  assert.equal(result.status, 0);
+  assert.equal(calls, 2);
+  assert.equal(cleanups, 1);
+  assert.deepEqual(delays, [2000]);
+});
+
+test("dist retry stops on a real build error and respects the attempt limit", () => {
+  let fatalCalls = 0;
+  const fatal = runDistWithRetry({
+    args: ["--dir"],
+    spawn: () => { fatalCalls += 1; return { status: 1, stderr: "Error: missing module" }; },
+    wait: () => { throw new Error("must not wait for a real build error"); },
+  });
+  assert.equal(fatal.status, 1);
+  assert.equal(fatalCalls, 1);
+
+  let transientCalls = 0;
+  const result = runDistWithRetry({
+    args: ["--dir"],
+    spawn: () => ({ status: 1, stderr: ++transientCalls === 1 ? "UNKNOWN: unknown error, open 'ArcaneDesk.exe'" : "EPERM" }),
+    wait: () => {},
+  });
+  assert.equal(result.status, 1);
+  assert.equal(transientCalls, 3);
 });

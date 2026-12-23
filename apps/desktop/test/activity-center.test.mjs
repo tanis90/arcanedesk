@@ -178,3 +178,107 @@ test("legacy activity data keeps only interruption identities and drops old noti
     assert.deepEqual(JSON.parse(readFileSync(file,"utf8")), [{sessionId:"A", mode:"prep", name:"A", path:null, taskId:"a"}]);
   } finally { rmSync(dir, {recursive:true, force:true}); }
 });
+
+test("terminal notices carry a stable replyKey that matches live keys and legacy history pagination", async () => {
+  const { findReplyAnchor } = await import("../src/main/conversations/notification-routing.js");
+  const f = fixture();
+  f.send("A", { type: "task_state", task: { id: "a", state: "running" } });
+  f.send("A", { type: "message", role: "assistant", key: "message:live-1", text: "reply" });
+  f.send("A", { type: "task_state", task: { id: "a", state: "completed" } });
+  assert.equal(f.notices[0].replyKey, "message:live-1");
+  assert.equal(f.notices[0].target.replyKey, "message:live-1");
+  assert.equal(f.center.noticeRecord("A", "task:a:completed").replyKey, "message:live-1");
+  const history = [
+    { key: "message:live-1", legacyKey: "assistant:100", text: "reply" },
+    { key: "entry:old", legacyKey: "assistant:200", text: "older" },
+  ];
+  assert.equal(findReplyAnchor(history, f.notices[0].replyKey)?.key, "message:live-1");
+  f.send("A", { type: "task_state", task: { id: "b", state: "running" } });
+  f.send("A", { type: "task_state", task: { id: "b", state: "failed" } });
+  assert.equal(f.notices[1].replyKey, null);
+  assert.equal(f.notices[1].target.replyKey, null);
+  assert.equal(findReplyAnchor(history, f.notices[1].replyKey), null);
+  f.send("A", { type: "task_state", task: { id: "c", state: "running" } });
+  f.send("A", { type: "message", role: "assistant", key: "assistant:300", text: "legacy" });
+  f.send("A", { type: "task_state", task: { id: "c", state: "completed" } });
+  const legacyHistory = [{ key: "entry:id", legacyKey: "assistant:300", text: "legacy" }];
+  assert.equal(findReplyAnchor(legacyHistory, f.notices[2].replyKey)?.legacyKey, "assistant:300");
+  f.center.flush();
+});
+
+test("opened, answered, approval resolution, new task and deletion invalidate notice records", () => {
+  const f = fixture();
+  f.send("A", { type: "task_state", task: { id: "a", state: "running" } });
+  f.send("A", { type: "message", role: "assistant", key: "assistant:1", text: "done" });
+  f.send("A", { type: "task_state", task: { id: "a", state: "completed" } });
+  f.send("A", { type: "attention", attention: { id: "q1", state: "pending" } });
+  f.send("A", { type: "approval_request", approvalId: "p1" });
+  const terminal = f.center.get("A").terminalNotice;
+  assert.equal(terminal.target.replyKey, "assistant:1");
+  f.read("A");
+  const openedTerminal = f.center.get("A").terminalNotice;
+  assert.equal(openedTerminal.clickable, false);
+  assert.equal(openedTerminal.target.replyKey, "assistant:1");
+  assert.equal(f.center.noticeRecord("A", "question:q1").clickable, false);
+  f.send("A", { type: "attendance", attention: { id: "q1", state: "pending" } });
+  f.send("A", { type: "attention", attention: { id: "q1", state: "answered" } });
+  assert.equal(f.center.noticeRecord("A", "question:q1"), null);
+  f.send("A", { type: "approval_resolved", approvalId: "p1" });
+  assert.equal(f.center.noticeRecord("A", "approval:p1"), null);
+  f.send("A", { type: "task_state", task: { id: "b", state: "running" } });
+  assert.equal(f.center.get("A").terminalNotice, null);
+  assert.equal(f.center.noticeRecord("A", "task:a:completed"), null);
+  const before = f.notices.length;
+  f.center.remove("A");
+  assert.equal(f.center.get("A"), null);
+  f.send("A", { type: "task_state", task: { id: "z", state: "completed" } });
+  assert.equal(f.notices.length, before + 1);
+  f.center.flush();
+});
+
+test("notice dedupe and notice records are capacity bounded", async () => {
+  const { ACTIVITY_LIMITS } = await import("../src/main/conversations/activity-center.js");
+  const f = fixture();
+  for (let i = 0; i < 1100; i++) {
+    f.send("A", { type: "task_state", task: { id: `t${i}`, state: "running" } });
+    f.send("A", { type: "task_state", task: { id: `t${i}`, state: "completed" } });
+  }
+  assert.equal(f.center.notices.size <= ACTIVITY_LIMITS.notices, true);
+  assert.equal(f.center.noticeRecords.size <= ACTIVITY_LIMITS.noticeRecords, true);
+  assert.equal(f.center.notices.has("A:task:t0:completed"), false);
+  assert.equal(f.center.get("A").terminalNotice.taskId, "t1099");
+  assert.equal(f.center.notices.has("A:task:t1099:completed"), true);
+  f.center.flush();
+});
+
+test("reconcile updates live state without overwriting unread terminal notices and survives host eviction", () => {
+  const described = new Map([["A", { name: "A", mode: "prep", path: "A.jsonl" }]]);
+  const notices = [], updates = [];
+  const center = new ActivityCenter({ describe: id => described.get(id) ?? null, foreground: () => false,
+    emit: e => updates.push(e), notify: n => notices.push(n) });
+  const projection = new SessionProjection({ sessionId: "A", epoch: "boot-1" });
+  const send = payload => { const event = projection.publish(payload); center.observe(event); return event; };
+  send({ type: "task_state", task: { id: "a", state: "running" } });
+  send({ type: "message", role: "assistant", key: "assistant:42", text: "final" });
+  const done = send({ type: "task_state", task: { id: "a", state: "completed" } });
+  assert.equal(notices.length, 1);
+  center.reconcile({ session: { id: "A", name: "A" }, task: { id: "a", state: "completed" },
+    inFlight: { runtimeEpoch: "boot-1", seq: done.seq } }, "prep");
+  assert.equal(center.get("A").terminalNotice.clickable, true);
+  assert.equal(center.get("A").terminalNotice.target.replyKey, "assistant:42");
+  center.reconcile({ session: { id: "A", name: "A" }, task: null,
+    inFlight: { runtimeEpoch: "boot-1", seq: done.seq + 1 } }, "prep");
+  assert.equal(center.get("A").state, "idle");
+  assert.equal(center.get("A").unread, true);
+  assert.equal(center.get("A").terminalNotice.clickable, true);
+  assert.equal(center.get("A").terminalNotice.target.replyKey, "assistant:42");
+  assert.equal(notices.length, 1);
+  described.clear();
+  center.observe({ sessionId: "A", runtimeEpoch: "boot-1", seq: done.seq + 2, type: "message_delta", text: "late" });
+  assert.equal(center.get("A").available, true);
+  center.reconcile({ session: { id: "A", name: "A" }, task: { id: "b", state: "running" },
+    inFlight: { runtimeEpoch: "boot-1", seq: done.seq + 3 } }, "prep");
+  assert.equal(center.get("A").terminalNotice, null);
+  assert.equal(center.noticeRecord("A", "task:a:completed"), null);
+  center.flush();
+});

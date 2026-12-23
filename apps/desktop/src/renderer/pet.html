@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="zh-CN" data-role="icon">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; script-src 'self'">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Arcane Pet</title>
+  <script src="theme-init.js"></script>
+  <link rel="stylesheet" href="pet.css">
+  <script src="pet-renderer-utils.js" defer></script>
+  <script src="pet.js" defer></script>
+</head>
+<body>
+  <div id="app">
+    <div id="icon-view" class="icon-view" hidden>
+      <button id="pet-button" class="pet-button" type="button" data-state="idle" aria-expanded="false" aria-haspopup="dialog">
+        <svg class="pet-svg" viewBox="0 0 96 80" preserveAspectRatio="xMidYMid meet" aria-hidden="true" focusable="false">
+          <ellipse class="pet-halo" cx="48" cy="44" rx="43" ry="33"></ellipse>
+          <ellipse class="pet-shadow" cx="48" cy="71" rx="30" ry="4"></ellipse>
+          <path class="pet-body" d="M12 64 C8 45 20 24 44 18 C63 13 84 24 86 46 C88 61 78 68 64 68 L24 68 C18 68 14 67 12 64 Z"></path>
+          <rect class="pet-eye pet-eye-l" x="35" y="38" width="9" height="14" rx="4.5"></rect>
+          <rect class="pet-eye pet-eye-r" x="53" y="38" width="9" height="14" rx="4.5"></rect>
+          <rect class="pet-mote" x="74" y="8" width="14" height="14" rx="4"></rect>
+          <g class="pet-badge b-wait">
+            <rect x="2" y="8" width="20" height="20" rx="6" class="badge-wait-bg"></rect>
+            <text x="12" y="22.5" text-anchor="middle" class="badge-mark">?</text>
+          </g>
+          <g class="pet-badge b-ok">
+            <rect x="2" y="8" width="20" height="20" rx="6" class="badge-ok-bg"></rect>
+            <path d="M6.5 18.2 l3.5 3.5 l6.4 -7.2" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"></path>
+          </g>
+          <circle class="pet-badge b-err" cx="79" cy="25" r="6.5"></circle>
+        </svg>
+        <span id="dnd-badge" class="badge-pill dnd-pill" hidden></span>
+        <span id="notif-dot" class="notif-dot" hidden></span>
+        <span id="onboarding-dot" class="onboarding-dot" hidden>?</span>
+      </button>
+      <span id="icon-live" class="sr-only" role="status" aria-live="polite"></span>
+    </div>
+
+    <div id="popover-view" class="popover-view" hidden>
+      <section id="popover" class="bubble" role="dialog" aria-labelledby="b-session">
+        <span class="b-tail" aria-hidden="true"></span>
+        <header class="b-head">
+          <div class="b-title-wrap">
+            <span id="b-session" class="b-session"></span>
+            <select id="b-session-switch" class="b-session-switch" hidden></select>
+          </div>
+          <span id="b-state" class="state-chip b-state" data-state="idle"></span>
+          <span class="sp"></span>
+          <button id="b-pin" class="b-btn ghost" type="button" aria-pressed="false"></button>
+          <button id="b-dnd" class="b-btn ghost" type="button" aria-pressed="false"></button>
+          <button id="b-menu" class="b-btn ghost" type="button" aria-haspopup="menu" aria-expanded="false">⋯</button>
+          <button id="b-expand" class="b-btn" type="button"></button>
+          <button id="b-close" class="b-btn ghost" type="button">✕</button>
+        </header>
+
+        <div id="foundry-status" class="foundry-status" role="status" hidden></div>
+        <div id="b-toasts" class="b-toasts" aria-live="polite" hidden></div>
+
+        <div id="b-onboarding" class="pet-onboarding" role="note" hidden>
+          <button id="b-onb-ack" class="b-onb-ack" type="button"></button>
+          <p id="b-onb-text" class="b-onb-text"></p>
+          <p id="b-onb-version" class="b-onb-version"></p>
+        </div>
+
+        <div id="b-body" class="b-body" aria-live="polite"></div>
+
+        <div id="b-attach-strip" class="b-attach-strip" hidden></div>
+
+        <footer class="b-foot">
+          <input id="b-file" type="file" accept="image/*" multiple hidden>
+          <button id="b-plus" class="plus" type="button">+</button>
+          <textarea id="b-input" rows="1"></textarea>
+          <button id="b-stop" class="stop" type="button" hidden>■</button>
+          <button id="b-send" class="send" type="button">↑</button>
+        </footer>
+        <div id="b-error" class="b-error" role="alert" hidden></div>
+      </section>
+    </div>
+
+    <div id="pet-menu" class="pet-menu" role="menu" aria-label="Pet menu" hidden>
+      <button type="button" role="menuitem" data-action="restore"></button>
+      <button type="button" role="menuitem" data-action="chat"></button>
+      <button type="button" role="menuitem" data-action="dnd" aria-checked="false"></button>
+      <div class="sep" role="separator"></div>
+      <button type="button" role="menuitem" data-action="exit"></button>
+    </div>
+  </div>
+</body>
+</html>

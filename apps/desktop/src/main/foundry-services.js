@@ -11,42 +11,328 @@ const aliases = Object.freeze({
   "concentration": "concentrating",
 });
 
+const normalizeWorld = world => {
+  if (typeof world?.origin !== "string" || !world.origin || typeof world.id !== "string" || !world.id) return null;
+  return { origin: world.origin, id: world.id };
+};
+
+const normalizeSelection = selection => Array.isArray(selection)
+  ? [...new Set(selection.filter(uuid => typeof uuid === "string" && uuid))]
+  : [];
+
+function classifyConditionTarget(target) {
+  if (!target || typeof target !== "object") return null;
+  if (target.kind === "actor") return typeof target.actorUuid === "string" && target.actorUuid ? "prep" : null;
+  if (target.kind === "token") return typeof target.tokenUuid === "string" && target.tokenUuid ? "combat" : null;
+  if (target.kind === "selected") return "combat";
+  if (target.kind === "name") {
+    if (typeof target.name !== "string" || !target.name) return null;
+    if (target.scope === "actors") return "prep";
+    if (target.scope === "focus") return "combat";
+    return null;
+  }
+  return null;
+}
+
+/**
+ * Derive the SDK runtime mode from the targets themselves. World-document targets
+ * (actor, name scope=actors) use prep; live targets (token, selected, name scope=focus)
+ * use combat. Mixed, empty, unknown or incomplete targets are rejected before dispatch.
+ */
+export function deriveConditionsSetMode(targets) {
+  if (!Array.isArray(targets) || targets.length === 0) {
+    return { ok: false, code: "INPUT_INVALID", message: "targets must contain at least one world-document or live target" };
+  }
+  let mode = null;
+  for (const target of targets) {
+    const classified = classifyConditionTarget(target);
+    if (!classified) {
+      return { ok: false, code: "INPUT_INVALID", message: "Unknown or incomplete target; use actor, token, selected, or name with scope actors|focus" };
+    }
+    if (mode && mode !== classified) {
+      return { ok: false, code: "INPUT_INVALID", message: "targets mix world-document targets (actor / name scope=actors) and live targets (token / selected / name scope=focus); split them into separate calls" };
+    }
+    mode = classified;
+  }
+  return { ok: true, mode };
+}
+
+/**
+ * Credentials tied to one session's browser page generation. Inject the same store
+ * into a rebuilt host to keep static/readRef/turn handles while the page generation is
+ * unchanged; navigation, reload, crash or reclamation changes the generation and clears them.
+ */
+export class FoundryCredentialStore {
+  constructor({ sessionId = null, browserGeneration = null, staticSnapshot = null, turnSnapshot = null, readRefs = null } = {}) {
+    this.sessionId = sessionId;
+    this.browserGeneration = browserGeneration;
+    this.staticSnapshot = staticSnapshot;
+    this.turnSnapshot = turnSnapshot;
+    this.readRefs = readRefs instanceof Map ? readRefs : new Map(Object.entries(readRefs ?? {}));
+  }
+
+  setGeneration(generation) {
+    if (generation === this.browserGeneration) return false;
+    this.browserGeneration = generation;
+    this.clear();
+    return true;
+  }
+
+  clear() {
+    this.staticSnapshot = null;
+    this.turnSnapshot = null;
+    this.readRefs = new Map();
+  }
+
+  invalidate() {
+    this.clear();
+  }
+
+  getReadRef(ref) {
+    return this.readRefs.get(ref) ?? null;
+  }
+
+  putReadRef(ref, state) {
+    this.readRefs.set(ref, state);
+    return ref;
+  }
+
+  deleteReadRef(ref) {
+    return this.readRefs.delete(ref);
+  }
+}
+
+/**
+ * Adapts BrowserSessionManager's per-generation credentials facade
+ * (binding.credentials()) to the FoundryServices credential store interface.
+ * Nothing is stored on the binding itself: every access resolves the current
+ * bound generation's manager-owned slot, so host rebuilds on the same page
+ * generation reuse static/turn/readRef handles and stale generations fail closed.
+ */
+export class BrowserBindingCredentialStore {
+  constructor({ sessionId = null, getBinding = () => null } = {}) {
+    this.sessionId = sessionId;
+    this.getBinding = getBinding;
+  }
+
+  _binding() {
+    try { return this.getBinding?.() ?? null; } catch { return null; }
+  }
+
+  _facade() {
+    const binding = this._binding();
+    if (!binding || typeof binding.credentials !== "function") return null;
+    try { return binding.credentials() ?? null; } catch { return null; }
+  }
+
+  get browserGeneration() {
+    const binding = this._binding();
+    return binding?.generation ?? this._facade()?.generation ?? null;
+  }
+
+  setGeneration() { return false; }
+
+  get staticSnapshot() {
+    const facet = this._facade();
+    if (!facet) return null;
+    if (typeof facet.get === "function") return facet.get()?.staticSnapshot ?? null;
+    return facet.staticSnapshot ?? null;
+  }
+
+  set staticSnapshot(value) {
+    const facet = this._facade();
+    if (!facet) return;
+    if (typeof facet.setStaticSnapshot === "function") facet.setStaticSnapshot(value);
+    else facet.staticSnapshot = value;
+  }
+
+  get turnSnapshot() {
+    const facet = this._facade();
+    if (!facet) return null;
+    if (typeof facet.get === "function") return facet.get()?.turnSnapshot ?? null;
+    return facet.turnSnapshot ?? null;
+  }
+
+  set turnSnapshot(value) {
+    const facet = this._facade();
+    if (!facet) return;
+    if (typeof facet.setTurnSnapshot === "function") facet.setTurnSnapshot(value);
+    else facet.turnSnapshot = value;
+  }
+
+  get readRefs() {
+    const facet = this._facade();
+    if (!facet) return new Map();
+    if (typeof facet.get === "function") return facet.get()?.readRefs ?? new Map();
+    return facet.readRefs ?? new Map();
+  }
+
+  getReadRef(ref) {
+    const facet = this._facade();
+    if (!facet) return null;
+    if (typeof facet.getReadRef === "function") return facet.getReadRef(ref);
+    if (typeof facet.get === "function") return facet.get()?.readRefs?.get(ref) ?? null;
+    return facet.readRefs?.get?.(ref) ?? null;
+  }
+
+  putReadRef(ref, state) {
+    const facet = this._facade();
+    if (!facet) return ref;
+    if (typeof facet.putReadRef === "function") facet.putReadRef(ref, state);
+    else if (typeof facet.get === "function") facet.get()?.readRefs?.set(ref, state);
+    else facet.readRefs?.set?.(ref, state);
+    return ref;
+  }
+
+  deleteReadRef(ref) {
+    const facet = this._facade();
+    if (!facet) return false;
+    if (typeof facet.deleteReadRef === "function") return facet.deleteReadRef(ref);
+    if (typeof facet.get === "function") return facet.get()?.readRefs?.delete(ref) ?? false;
+    return facet.readRefs?.delete?.(ref) ?? false;
+  }
+
+  clear() {
+    const facet = this._facade();
+    if (!facet) return;
+    if (typeof facet.clear === "function") facet.clear();
+    else if (typeof facet.invalidate === "function") facet.invalidate();
+  }
+
+  invalidate() {
+    this.clear();
+  }
+}
+
 /** Per-session handles; the host supplies the shared page lease and runtime. */
 export class FoundryServices {
-  constructor({ sessionId, directory, mode, withPage, call, getCwd = null, withAssets = null, decodeImage = null }) {
+  constructor({ sessionId, directory, mode, withPage, call, getCwd = null, withAssets = null, decodeImage = null,
+    credentialStore = null, getBrowserGeneration = null, captureWorld = null, bindInputWorld = null }) {
     this.mode = mode;
+    this.sessionId = sessionId;
     this.withPage = withPage;
     this.call = call;
     this.getCwd = getCwd;
     this.withAssets = withAssets;
     this.decodeImage = decodeImage;
     this.store = new FoundryOperationStore({ directory, sessionId });
-    this.staticSnapshot = null;
-    this.turnSnapshot = null;
-    this.readRefs = new Map();
+    if (credentialStore && credentialStore.sessionId && sessionId && credentialStore.sessionId !== sessionId) {
+      throw new Error("FOUNDRY_CREDENTIAL_STORE_MISMATCH: credentials belong to another session");
+    }
+    this.credentialStore = credentialStore ?? new FoundryCredentialStore({ sessionId });
+    if (!this.credentialStore.sessionId) this.credentialStore.sessionId = sessionId;
+    this.getBrowserGeneration = getBrowserGeneration;
+    this.captureWorld = captureWorld;
+    this.bindInputWorld = bindInputWorld;
+    this._lateWorlds = new Map();
+    this._syncGeneration();
+  }
+
+  _syncGeneration() {
+    if (typeof this.getBrowserGeneration !== "function") return this.credentialStore;
+    if (typeof this.credentialStore.setGeneration === "function") this.credentialStore.setGeneration(this.getBrowserGeneration());
+    return this.credentialStore;
+  }
+
+  _getReadRef(readRef) {
+    if (typeof this.credentialStore.getReadRef === "function") return this.credentialStore.getReadRef(readRef);
+    return this.credentialStore.readRefs?.get?.(readRef) ?? null;
+  }
+
+  _putReadRef(readRef, state) {
+    if (typeof this.credentialStore.putReadRef === "function") return this.credentialStore.putReadRef(readRef, state);
+    this.credentialStore.readRefs?.set?.(readRef, state);
+    return readRef;
+  }
+
+  get staticSnapshot() { this._syncGeneration(); return this.credentialStore.staticSnapshot; }
+  set staticSnapshot(value) { this._syncGeneration(); this.credentialStore.staticSnapshot = value; }
+  get turnSnapshot() { this._syncGeneration(); return this.credentialStore.turnSnapshot; }
+  set turnSnapshot(value) { this._syncGeneration(); this.credentialStore.turnSnapshot = value; }
+  get readRefs() { this._syncGeneration(); return this.credentialStore.readRefs; }
+
+  /**
+   * Resolve world + frozen selection for a write. Selection only ever comes from the
+   * submit-time capture; when no ready page existed at submit, the first ready page in
+   * this input may bind its world once. A conflicting world is refused before dispatch.
+   */
+  async _resolveWriteContext(binding) {
+    let metadata = null;
+    try { metadata = await binding?.metadata; } catch { metadata = null; }
+    const selectedTokenUuids = normalizeSelection(metadata?.selectedTokenUuids);
+    const capturedWorld = normalizeWorld(metadata?.world);
+    const key = binding?.inputId ?? binding?.taskId ?? null;
+    let live = null;
+    const captureLive = async () => {
+      if (live) return live;
+      try { live = normalizeWorld(await this.captureWorld?.()); } catch { live = null; }
+      return live;
+    };
+    const confirmLateWorld = async bound => {
+      if (!key || !this._lateWorlds.has(key) || typeof this.captureWorld !== "function") return null;
+      const current = await captureLive();
+      if (current && (current.origin !== bound.origin || current.id !== bound.id)) {
+        return { world: null, selectedTokenUuids, error: { code: "WORLD_CONFLICT",
+          message: "The ready page is now in a different world; start a new instruction for that world." } };
+      }
+      return null;
+    };
+    if (capturedWorld) {
+      const conflict = await confirmLateWorld(capturedWorld);
+      if (conflict) return conflict;
+      return { world: capturedWorld, selectedTokenUuids, error: null };
+    }
+    if (key && this._lateWorlds.has(key)) {
+      const bound = this._lateWorlds.get(key);
+      const conflict = await confirmLateWorld(bound);
+      if (conflict) return conflict;
+      return { world: bound, selectedTokenUuids, error: null };
+    }
+    live = await captureLive();
+    if (!live) {
+      return { world: null, selectedTokenUuids, error: { code: "INPUT_WORLD_UNAVAILABLE",
+        message: "No ready world is bound to this input yet. Wait for the Foundry page to finish loading, then retry this same input." } };
+    }
+    if (binding?.inputId && typeof this.bindInputWorld === "function") {
+      let bound;
+      try { bound = await this.bindInputWorld(binding.inputId, live); }
+      catch (error) { bound = { ok: false, code: error?.code ?? "WORLD_BIND_FAILED" }; }
+      if (bound && bound.ok === false) {
+        return { world: null, selectedTokenUuids, error: { code: bound.code ?? "WORLD_CONFLICT",
+          message: "This input is already bound to a different world; start a new instruction for another world." } };
+      }
+      live = normalizeWorld(bound?.world) ?? live;
+    }
+    if (key) this._lateWorlds.set(key, live);
+    return { world: live, selectedTokenUuids, error: null };
   }
 
   async readStatic(signal) {
+    this._syncGeneration();
+    const generation = this.credentialStore.browserGeneration;
     return this.withPage(signal, async () => {
       const data = await this.call("staticContext", {}, { signal, executionTimeoutMs: 30_000 });
-      this.staticSnapshot = structuredClone(data);
-      this.turnSnapshot = null;
+      this._syncGeneration();
+      if (generation == null || this.credentialStore.browserGeneration === generation) {
+        this.credentialStore.staticSnapshot = structuredClone(data);
+        this.credentialStore.turnSnapshot = null;
+      }
       return data;
     });
   }
 
   async contentSearch(params, signal) {
-    if (this.mode !== "prep") throw new Error("MODE_FORBIDDEN: content tools are prep-only");
+    if (this.mode !== "prep") throw new Error("MODE_FORBIDDEN: Content tools are unavailable in this session");
     return this.withPage(signal, () => this.call("contentSearch", params, { signal, executionTimeoutMs: 30_000 }));
   }
 
   async advancementPlan(params, signal) {
-    if (this.mode !== "prep") throw new Error("MODE_FORBIDDEN: content tools are prep-only");
+    if (this.mode !== "prep") throw new Error("MODE_FORBIDDEN: Content tools are unavailable in this session");
     return this.withPage(signal, () => this.call("advancementPlan", params, { signal, executionTimeoutMs: 30_000 }));
   }
 
   async compendiumBrowse(params, signal) {
-    if (this.mode !== "prep") throw new Error("MODE_FORBIDDEN: content tools are prep-only");
+    if (this.mode !== "prep") throw new Error("MODE_FORBIDDEN: Content tools are unavailable in this session");
     return this.withPage(signal, () => this.call("compendiumBrowse", params, { signal, executionTimeoutMs: 30_000 }));
   }
 
@@ -59,11 +345,16 @@ export class FoundryServices {
   }
 
   async readContent(action, params, signal) {
-    if (this.mode !== "prep") throw new Error("MODE_FORBIDDEN: Actor editing is prep-only");
+    if (this.mode !== "prep") throw new Error("MODE_FORBIDDEN: Content reading is unavailable in this session");
+    this._syncGeneration();
+    const generation = this.credentialStore.browserGeneration;
     return this.withPage(signal, async () => {
       const { readState, ...data } = await this.call(action, params, { signal, executionTimeoutMs: 30_000 });
       const readRef = randomUUID();
-      this.readRefs.set(readRef, structuredClone(readState));
+      this._syncGeneration();
+      if (generation == null || this.credentialStore.browserGeneration === generation) {
+        this._putReadRef(readRef, structuredClone(readState));
+      }
       return { ...data, readRef };
     });
   }
@@ -78,17 +369,19 @@ export class FoundryServices {
 
   async writeContent(action, params, binding, toolCallId, signal) {
     const reject = (code, message) => ({ status: "rejected", code, message });
-    if (this.mode !== "prep" || !["actorCreate", "actorEdit", "actorGrantItems", "actorAdvance", "sceneApply", "imageApply"].includes(action)) return reject("MODE_FORBIDDEN", "Content editing is prep-only");
+    if (this.mode !== "prep" || !["actorCreate", "actorEdit", "actorGrantItems", "actorAdvance", "sceneApply", "imageApply"].includes(action)) return reject("MODE_FORBIDDEN", "Content editing is unavailable in this session");
+    this._syncGeneration();
     const replay = this.store.replay({ taskId: binding.taskId, toolCallId, action, input: params });
     if (replay) return replay;
     const { readRef, ...values } = params;
-    const readState = readRef ? this.readRefs.get(readRef) : null;
+    const readState = readRef ? this._getReadRef(readRef) : null;
     const sceneAction = action === "sceneApply";
     const creating = action === "imageApply" || action === "actorCreate" || (sceneAction && params.operation === "create");
     const identityKey = sceneAction ? "sceneUuid" : "actorUuid";
     if (!creating && (!readState || !params[identityKey] || readState[identityKey] !== params[identityKey])) return reject("READ_REF_INVALID", "Read this document in the current session first");
-    const metadata = await binding.metadata;
-    if (!metadata?.world) return reject("INPUT_WORLD_UNAVAILABLE", "Connect and submit an instruction in a ready world");
+    const resolved = await this._resolveWriteContext(binding);
+    if (resolved.error) return reject(resolved.error.code, resolved.error.message);
+    const metadata = { world: resolved.world };
     const args = { ...values, world: metadata.world, ...(readState ? { readState } : {}) };
     const image = sceneAction ? values.scene?.background : ["actorCreate", "imageApply"].includes(action) ? values.image : values.changes?.image;
     const local = image && "sourcePath" in image;
@@ -135,7 +428,8 @@ export class FoundryServices {
    */
   async importScene(params, binding, toolCallId, signal) {
     const reject = (code, message) => ({ status: "rejected", code, message });
-    if (this.mode !== "prep") return reject("MODE_FORBIDDEN", "Scene import is prep-only");
+    if (this.mode !== "prep") return reject("MODE_FORBIDDEN", "Scene import is unavailable in this session");
+    this._syncGeneration();
     const replay = this.store.replay({ taskId: binding.taskId, toolCallId, action: "sceneImport", input: params });
     if (replay) return replay;
     const creating = params?.operation === "create";
@@ -152,11 +446,12 @@ export class FoundryServices {
       return reject("INPUT_INVALID", "name is only supported when creating a Scene from a pure image");
     if (format !== "image" && params.grid !== undefined)
       return reject("INPUT_INVALID", "grid is only supported with a pure image source");
-    const readState = creating ? null : this.readRefs.get(params.readRef);
+    const readState = creating ? null : this._getReadRef(params.readRef);
     if (!creating && (!readState || readState.sceneUuid !== params.sceneUuid))
       return reject("READ_REF_INVALID", "Read this scene in the current session first");
-    const metadata = await binding.metadata;
-    if (!metadata?.world) return reject("INPUT_WORLD_UNAVAILABLE", "Connect and submit an instruction in a ready world");
+    const resolved = await this._resolveWriteContext(binding);
+    if (resolved.error) return reject(resolved.error.code, resolved.error.message);
+    const metadata = { world: resolved.world };
     const cwd = this.getCwd?.();
     if (!cwd) return reject("CAPABILITY_UNAVAILABLE", "The prep directory is unavailable");
     if (params.backgroundSourcePath !== undefined && typeof params.backgroundSourcePath !== "string")
@@ -202,16 +497,21 @@ export class FoundryServices {
 
   /** @param {{view?: "current" | "turn" | "operation", operationRef?: string}} [params] @param {AbortSignal} [signal] */
   async readPlay({ view = "current", operationRef } = {}, signal) {
+    this._syncGeneration();
     if (view === "operation") {
       const result = this.store.lookup(operationRef);
       return result ?? { status: "rejected", code: "OPERATION_NOT_FOUND", message: "Unknown operation in this session" };
     }
+    const generation = this.credentialStore.browserGeneration;
     return this.withPage(signal, async () => {
       const data = await this.call("playContext", {}, { signal, executionTimeoutMs: 30_000 });
-      if (view === "turn") this.turnSnapshot = structuredClone(data);
-      const valid = !!this.staticSnapshot && data.contextRef === this.staticSnapshot.contextRef;
+      this._syncGeneration();
+      if (view === "turn" && (generation == null || this.credentialStore.browserGeneration === generation)) {
+        this.credentialStore.turnSnapshot = structuredClone(data);
+      }
+      const valid = !!this.credentialStore.staticSnapshot && data.contextRef === this.credentialStore.staticSnapshot.contextRef;
       const combatants = data.combatants.map(token => {
-        const definitions = valid ? this.staticSnapshot.combatants.find(value => value.tokenUuid === token.tokenUuid)?.actions ?? [] : [];
+        const definitions = valid ? this.credentialStore.staticSnapshot.combatants.find(value => value.tokenUuid === token.tokenUuid)?.actions ?? [] : [];
         const available = new Set(token.availableActionIds ?? []);
         return { ...token, availableActionIds: definitions.filter(action => action.resolution === "narrative"
           ? action.resource?.kind === "none" || Number(token.resources?.[action.resource?.key] ?? 0) > 0
@@ -222,14 +522,20 @@ export class FoundryServices {
   }
 
   async setConditions(params, binding, toolCallId, signal) {
+    this._syncGeneration();
+    const derived = deriveConditionsSetMode(params?.targets);
+    if (!derived.ok) return { status: "rejected", code: derived.code, message: derived.message };
+    if (!Array.isArray(params?.conditions) || params.conditions.length === 0) {
+      return { status: "rejected", code: "INPUT_INVALID", message: "conditions must contain at least one condition" };
+    }
     const replay = this.store.replay({ taskId: binding.taskId, toolCallId, action: "conditionsSet", input: params });
     if (replay) return replay;
-    const metadata = await binding.metadata;
-    if (!metadata?.world) return { status: "rejected", code: "INPUT_WORLD_UNAVAILABLE",
-      message: "No ready world was bound when this message was submitted. Connect and submit a new instruction." };
+    const resolved = await this._resolveWriteContext(binding);
+    if (resolved.error) return { status: "rejected", code: resolved.error.code, message: resolved.error.message };
+    const metadata = { world: resolved.world, selectedTokenUuids: resolved.selectedTokenUuids };
     const args = { targets: params.targets,
       conditions: params.conditions.map(condition => ({ ...condition, key: aliases[condition.key] ?? condition.key })),
-      mode: this.mode, world: metadata.world, selectedTokenUuids: metadata.selectedTokenUuids ?? [] };
+      mode: derived.mode, world: metadata.world, selectedTokenUuids: metadata.selectedTokenUuids };
     return this.withPage(signal, async () => {
       if (signal?.aborted) return { status: "rejected", code: "ABORTED", message: "Cancelled before dispatch" };
       return this.store.execute({ taskId: binding.taskId, toolCallId, world: metadata.world,
@@ -238,10 +544,11 @@ export class FoundryServices {
   }
 
   async executeAction(params, binding, toolCallId, signal) {
+    this._syncGeneration();
     const replay = this.store.replay({ taskId: binding.taskId, toolCallId, action: "executeAction", input: params });
     if (replay) return replay;
     // Snapshot handles before awaits; later reads/steering cannot replace this call's provenance.
-    const snapshot = this.staticSnapshot, turn = this.turnSnapshot;
+    const snapshot = this.credentialStore.staticSnapshot, turn = this.credentialStore.turnSnapshot;
     const reject = (code, message) => ({ status: "rejected", code, message });
     if (!snapshot) return reject("STATIC_CONTEXT_REQUIRED", "Read static context once before using abilities");
     const specs = params.actions ?? (params.actionRef ? [params] : []);
@@ -259,8 +566,9 @@ export class FoundryServices {
         actorUuid: token.actorUuid, itemId: action.itemId, activityId: action.activityId,
         ...(spec.targetTokenUuids ? { targetTokenUuids: spec.targetTokenUuids } : {}), ...(spec.input ? { input: spec.input } : {}) });
     }
-    const metadata = await binding.metadata;
-    if (!metadata?.world) return reject("INPUT_WORLD_UNAVAILABLE", "Connect and submit an instruction in a ready world");
+    const resolved = await this._resolveWriteContext(binding);
+    if (resolved.error) return reject(resolved.error.code, resolved.error.message);
+    const metadata = { world: resolved.world };
     if (snapshot.scope.combatId && (!turn || turn.contextRef !== snapshot.contextRef)) {
       return reject("TURN_CONTEXT_REQUIRED", "Read current turn state before this combat action");
     }
@@ -271,7 +579,7 @@ export class FoundryServices {
       const result = await this.store.execute({ taskId: binding.taskId, toolCallId, world: metadata.world,
         action: "executeAction", args, input: params }, () => this.call("executeAction", args, { signal, executionTimeoutMs: 120_000 }));
       // Every combat execution needs a new turn read, including a failed or interrupted one.
-      if (snapshot.scope.combatId) this.turnSnapshot = null;
+      if (snapshot.scope.combatId) this.credentialStore.turnSnapshot = null;
       return result;
     });
   }

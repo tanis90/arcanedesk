@@ -22,10 +22,8 @@ module.exports = async ({ window, evaluate, ui, until, project }) => {
   writeNote("huge.md", `${"# 超大\n\n"}${"x".repeat(2 * 1024 * 1024 + 4096)}\n`);
 
   // 右屏的 surface view:按 URL 认,不靠生产代码开测试口子(spec §8 只暴露 foundryView)。
-  // 悬浮切换器(panel-switch.html)是常驻 chrome,不是 surface,不算进来——否则 foundry()
-  // 会把它认错(URL 非空且不含 md-reader.html),assertOneVisible 也会数出第二个可见 view。
   const views = () => window.contentView.children.filter((view) =>
-    !view.webContents?.isDestroyed() && !urlOf(view).includes("panel-switch.html"));
+    !view.webContents?.isDestroyed());
   const urlOf = (view) => (view.webContents?.isDestroyed() ? "" : view.webContents.getURL());
   const dumpViews = () => window.contentView.children.map((view) => ({
     destroyed: view.webContents?.isDestroyed() ?? true,
@@ -137,9 +135,11 @@ module.exports = async ({ window, evaluate, ui, until, project }) => {
     assert.ok(foundry(), "READER_F keeps the Foundry view alive (§3.5 invariant 2)");
     assert.equal(foundry().getVisible(), false, "the hidden Foundry view must not stay visible");
     assert.equal(assertOneVisible("READER_F"), 1);
-    // 悬浮切换丸压在标题栏拖拽带上:缺口必须保持 no-drag,否则 Windows 窗口级
-    // 拖拽命中(HTCAPTION)先于药丸 view 吞掉点击,药丸永远点不动。
-    await ui('getComputedStyle(document.getElementById("panel-switch-notch")).getPropertyValue("-webkit-app-region") === "no-drag"');
+    // 真实顶栏的 Foundry/阅读器与紧凑切换控件在 frameless 标题栏带内:按钮必须保持 no-drag,
+    // 否则 Windows 窗口级拖拽命中(HTCAPTION)会先吞掉点击。
+    await ui('!document.getElementById("surface-ctl").hidden && document.getElementById("surface-pill")?.dataset.surface === "reader"');
+    await ui('getComputedStyle(document.querySelector("#surface-pill button")).getPropertyValue("-webkit-app-region") === "no-drag"');
+    assert.equal(await evaluate('Boolean(document.getElementById("surface-compact-btn"))'), true, "compact surface toggle exists in the real topbar");
 
     // ---------- ③ 切 FVTT:只做显隐,绝不重载 FVTT ----------
     await evaluate('window.arcane.switchPanelSurface("foundry")');

@@ -143,14 +143,19 @@ test("update pill stays hidden without a newer version", () => {
   assert.match(html, /\.update-pill\[hidden\]\s*\{\s*display:\s*none;/);
 });
 
-test("first launch paints prep mode with a light theme before async startup", () => {
+test("first launch paints the unified full-width header layout with a light theme before async startup", () => {
   const html = readFileSync(path.join(appRoot, "src/renderer/index.html"), "utf8");
   const themeInit = readFileSync(path.join(appRoot, "src/renderer/theme-init.js"), "utf8");
   const main = readFileSync(path.join(appRoot, "src/main/main.js"), "utf8");
   // 空会话首帧即主页布局:home class 直接烙进 HTML,不必等 chat.js 起步再居中
   assert.match(html, /<body data-mode="prep" class="home">/);
-  assert.match(html, /class="seg active" id="mode-seg-prep"/);
-  assert.doesNotMatch(html, /class="seg active" id="mode-seg-combat"/);
+  // M0:顶栏全宽,模式切换控件与样式移除;下方左栏通过 app-body 让出右屏面板宽度
+  assert.match(html, /<header class="chat-header">/);
+  assert.match(html, /<div id="app-body" class="app-body">/);
+  assert.match(html, /id="surface-ctl"/);
+  assert.match(html, /id="pet-toggle"/);
+  assert.doesNotMatch(html, /id="mode-switch"|id="mode-seg-prep"|id="mode-seg-combat"|class="seg-switch"/);
+  assert.doesNotMatch(html, /\.seg-switch/);
   assert.match(themeInit, /theme\s*=\s*"light";/);
   assert.match(main, /return readUiState\(\)\.theme === "dark" \? "dark" : "light";/);
 });
@@ -336,9 +341,9 @@ test("agent system prompts carry a reply-language directive for en-US UI", () =>
   assert.equal(languageDirectiveForLocale(null), null);
   assert.equal(languageDirectiveForLocale(undefined), null);
   const main = readFileSync(path.join(appRoot, "src/main/main.js"), "utf8");
-  const hostInits = main.match(/new AgentHost\(\{/g) ?? [];
+  const hostInits = main.match(/new AgentHost\(/g) ?? [];
   const localeWiring = main.match(/getLocale: resolveLocale/g) ?? [];
-  assert.ok(hostInits.length >= 2 && localeWiring.length >= hostInits.length,
+  assert.ok(hostInits.length >= 1 && localeWiring.length >= hostInits.length,
     "every AgentHost must receive getLocale: resolveLocale");
   const agentHost = readFileSync(path.join(appRoot, "src/main/agent-host.js"), "utf8");
   assert.match(agentHost, /systemPromptOverride: \(\) => \[withMtcompatSurfaceSegment\(baseSystemPrompt, this\.surfaceSegment\(\)\), languageDirective\]/);

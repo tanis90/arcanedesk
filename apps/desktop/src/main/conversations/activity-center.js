@@ -1,14 +1,16 @@
 import { readFileSync } from "node:fs";
 import { replaceFile } from "../atomic-file.js";
 import { randomUUID } from "node:crypto";
+import { buildNoticeTarget, replyAnchorFromEvent } from "./notification-routing.js";
 
 const activeStates = new Set(["running", "queued", "waiting_user", "stopping"]);
 const noticeStates = new Set(["completed", "failed"]);
 const contentEvents = new Set(["message_delta", "message", "tool_start", "tool_end", "auto_retry_start", "auto_retry_end"]);
+export const ACTIVITY_LIMITS = Object.freeze({ notices: 1024, noticeRecords: 256 });
 
 function initialRow(sessionId, mode, now) {
   return { sessionId, mode, name: "", path: null, state: "idle", taskId: null,
-    unread: false, cursor: null, attentionIds: [], updatedAt: now, available: true };
+    unread: false, cursor: null, attentionIds: [], replyKey: null, updatedAt: now, available: true };
 }
 
 /** Derived activity only: this module never starts, stops or changes a task. */
@@ -19,7 +21,9 @@ export class ActivityCenter {
   constructor({ file, describe = () => null, emit = () => {}, notify = () => {}, now = Date.now,
     delayMs = 100, persist, foreground = () => false, log = () => {} } = {}) {
     this.foreground = foreground;
-    this.notices = new Set();
+    this.notices = new Map();
+    this.noticeRecords = new Map();
+    this.terminalNotices = new Map();
     this.savedSummary = null;
     this.describe = describe;
     this.emit = emit;
@@ -58,8 +62,12 @@ export class ActivityCenter {
 
   publicRow(row) {
     const { cursor, ...summary } = row;
+    const terminal = this.terminalNotices.get(row.sessionId) ?? null;
     return structuredClone({ ...summary,
-      needsAttention: row.attentionIds.length > 0 || row.state === "waiting_user" });
+      needsAttention: row.attentionIds.length > 0 || row.state === "waiting_user",
+      terminalNotice: terminal ? { sessionId: terminal.sessionId, taskId: terminal.taskId, kind: terminal.kind,
+        replyKey: terminal.replyKey ?? null, target: terminal.target ? { ...terminal.target } : null,
+        clickable: Boolean(terminal.clickable) } : null });
   }
 
   snapshot() {
@@ -72,31 +80,102 @@ export class ActivityCenter {
     return row ? this.publicRow(row) : null;
   }
 
+  noticeRecord(sessionId, key) {
+    const record = this.noticeRecords.get(`${sessionId}:${key}`);
+    return record ? structuredClone(record) : null;
+  }
+
+  rememberNotice(sessionId, key) {
+    const full = `${sessionId}:${key}`;
+    if (this.notices.has(full)) return false;
+    this.notices.set(full, sessionId);
+    while (this.notices.size > ACTIVITY_LIMITS.notices) {
+      this.notices.delete(this.notices.keys().next().value);
+    }
+    return true;
+  }
+
+  rememberSilently(sessionId, key) {
+    if (this.notices.has(`${sessionId}:${key}`)) return;
+    this.notices.set(`${sessionId}:${key}`, sessionId);
+    while (this.notices.size > ACTIVITY_LIMITS.notices) {
+      this.notices.delete(this.notices.keys().next().value);
+    }
+  }
+
+  recordNotice(notice) {
+    const record = { sessionId: notice.sessionId, taskId: notice.taskId ?? null, kind: notice.kind, key: notice.key,
+      replyKey: notice.replyKey ?? null, target: notice.target ? { ...notice.target } : buildNoticeTarget(notice),
+      clickable: true };
+    const full = `${notice.sessionId}:${notice.key}`;
+    this.noticeRecords.delete(full);
+    this.noticeRecords.set(full, record);
+    if (noticeStates.has(notice.kind)) this.terminalNotices.set(notice.sessionId, record);
+    while (this.noticeRecords.size > ACTIVITY_LIMITS.noticeRecords) {
+      const oldestKey = this.noticeRecords.keys().next().value;
+      const oldest = this.noticeRecords.get(oldestKey);
+      this.noticeRecords.delete(oldestKey);
+      if (oldest && this.terminalNotices.get(oldest.sessionId) === oldest) this.terminalNotices.delete(oldest.sessionId);
+    }
+    return record;
+  }
+
+  invalidateNotice(sessionId, key) {
+    const full = `${sessionId}:${key}`;
+    const record = this.noticeRecords.get(full);
+    if (record) { record.clickable = false; record.target = null; }
+    this.noticeRecords.delete(full);
+    const terminal = this.terminalNotices.get(sessionId);
+    if (terminal && terminal.key === key) this.terminalNotices.delete(sessionId);
+  }
+
+  clearSessionNotices(sessionId) {
+    for (const [key, record] of this.noticeRecords) {
+      if (record.sessionId === sessionId) this.noticeRecords.delete(key);
+    }
+    this.terminalNotices.delete(sessionId);
+  }
+
   /** Install an authoritative live host snapshot without replaying notifications. */
   reconcile(payload, mode) {
-    const { session, task, inFlight } = payload;
+    const { session, task, inFlight } = payload ?? {};
     if (!session?.id || !inFlight?.runtimeEpoch || !["prep", "combat"].includes(mode)) return;
     let row = this.rows.get(session.id);
     if (!row && !task) return;
     if (!row) { row = initialRow(session.id, mode, this.now()); this.rows.set(session.id, row); }
     if (row.cursor?.runtimeEpoch === inFlight.runtimeEpoch && row.cursor.seq > inFlight.seq) return;
     row.cursor = { runtimeEpoch: inFlight.runtimeEpoch, seq: inFlight.seq };
+    const previousTaskId = row.taskId;
+    const nextTaskId = task?.id ?? null;
+    if (nextTaskId) {
+      const knownTasks = new Set([previousTaskId, ...[...this.noticeRecords.values()]
+        .filter(record => record.sessionId === session.id && record.taskId)
+        .map(record => record.taskId)].filter(Boolean));
+      if ([...knownTasks].some(taskId => taskId !== nextTaskId)) {
+        this.clearSessionNotices(session.id);
+        row.replyKey = null;
+      }
+    }
     const state = task?.state ?? (row.state === "interrupted" ? "interrupted" : "idle");
-    if (row.taskId !== (task?.id ?? null) || row.state !== state) {
-      row.unread ||= !this.foreground(session.id);
+    const taskChanged = row.taskId !== nextTaskId;
+    const stateChanged = row.state !== state;
+    if (taskChanged || stateChanged) {
+      const newTask = Boolean(nextTaskId) && nextTaskId !== previousTaskId;
+      const visibleActivity = newTask || !["idle", "interrupted"].includes(state);
+      if (visibleActivity) row.unread ||= !this.foreground(session.id);
       row.updatedAt = this.now();
     }
-    row.taskId = task?.id ?? null;
+    row.taskId = nextTaskId;
     row.state = state;
     row.waitingFor = task?.waitingFor ?? null;
     row.available = true;
-    row.name = String(session.name ?? "");
-    row.path = session.path ?? null;
+    row.name = String(session.name ?? row.name ?? "");
+    row.path = session.path ?? row.path ?? null;
     row.attentionIds = (payload.attentions ?? []).filter(a => a.state === "pending").map(a => `question:${a.id}`)
       .concat((payload.approvals ?? []).map(a => `approval:${a.approvalId}`));
     const silentKeys = [...row.attentionIds];
     if (noticeStates.has(state)) silentKeys.push(`task:${row.taskId}:${state}`);
-    for (const key of silentKeys) this.notices.add(session.id + ":" + key);
+    for (const key of silentKeys) this.rememberSilently(session.id, key);
     this.saveSummary();
     this.dirty.add(session.id);
     this.schedule();
@@ -106,7 +185,11 @@ export class ActivityCenter {
   observe(event) {
     const { sessionId, runtimeEpoch, seq } = event;
     if (!sessionId || !runtimeEpoch || !Number.isSafeInteger(seq) || seq < 1) return;
-    const metadata = this.describe(sessionId);
+    let metadata = this.describe(sessionId);
+    if (!metadata) {
+      const existing = this.rows.get(sessionId);
+      if (existing) metadata = { mode: existing.mode, name: existing.name, path: existing.path };
+    }
     if (!metadata || !["combat", "prep"].includes(metadata.mode)) return;
     let row = this.rows.get(sessionId);
     if (!row) {
@@ -115,13 +198,20 @@ export class ActivityCenter {
     }
     if (row.cursor?.runtimeEpoch === runtimeEpoch && seq <= row.cursor.seq) return;
     row.cursor = { runtimeEpoch, seq };
-    row.name = String(metadata.name ?? "");
-    row.path = metadata.path ?? null;
+    row.name = String(metadata.name ?? row.name ?? "");
+    row.path = metadata.path ?? row.path ?? null;
     row.available = true;
     let meaningful = contentEvents.has(event.type) && !(event.type === "message" && event.role === "user");
     let notice = null;
     if (event.type === "task_state" && event.task) {
-      meaningful = row.taskId !== event.task.id || row.state !== event.task.state || JSON.stringify(row.waitingFor ?? null) !== JSON.stringify(event.task.waitingFor ?? null);
+      const taskChanged = row.taskId !== event.task.id;
+      if (taskChanged) {
+        this.clearSessionNotices(sessionId);
+        row.replyKey = null;
+        row.attentionIds = [];
+      }
+      meaningful = taskChanged || row.state !== event.task.state
+        || JSON.stringify(row.waitingFor ?? null) !== JSON.stringify(event.task.waitingFor ?? null);
       row.taskId = event.task.id;
       row.state = event.task.state;
       row.waitingFor = event.task.waitingFor ?? null;
@@ -135,6 +225,8 @@ export class ActivityCenter {
       if (pending) {
         row.attentionIds.push(key);
         notice = { key, kind: "waiting_user", attentionId: event.attention.id };
+      } else {
+        this.invalidateNotice(sessionId, key);
       }
     } else if (event.type === "approval_request") {
       const key = `approval:${event.approvalId}`;
@@ -145,15 +237,26 @@ export class ActivityCenter {
       const key = `approval:${event.approvalId}`;
       meaningful = row.attentionIds.includes(key);
       row.attentionIds = row.attentionIds.filter(id => id !== key);
+      this.invalidateNotice(sessionId, key);
+    } else if (event.type === "message") {
+      const anchor = replyAnchorFromEvent(event);
+      if (anchor) row.replyKey = anchor;
     }
     if (meaningful) {
       row.unread ||= !this.foreground(sessionId);
       row.updatedAt = this.now();
     }
     this.dirty.add(sessionId);
-    if (notice && !this.notices.has(sessionId + ":" + notice.key)) {
-      this.notices.add(sessionId + ":" + notice.key);
-      this.notify({ ...notice, sessionId, taskId: event.taskId ?? row.taskId, mode: row.mode, name: row.name });
+    if (notice && this.rememberNotice(sessionId, notice.key)) {
+      const taskId = event.taskId ?? row.taskId;
+      /** @type {Record<string, any>} */
+      const enriched = { key: notice.key, kind: notice.kind, sessionId, taskId, mode: row.mode, name: row.name };
+      if (notice.attentionId) enriched.attentionId = notice.attentionId;
+      if (notice.approvalId) enriched.approvalId = notice.approvalId;
+      if (noticeStates.has(notice.kind)) enriched.replyKey = row.replyKey ?? null;
+      enriched.target = buildNoticeTarget(enriched);
+      this.recordNotice(enriched);
+      this.notify(enriched);
     }
     if (event.type === "task_state") this.saveSummary();
     this.schedule();
@@ -161,10 +264,22 @@ export class ActivityCenter {
 
   opened(sessionId) {
     const row = this.rows.get(sessionId);
-    if (row?.unread) {
-      row.unread = false;
-      this.dirty.add(sessionId);
-      this.flush();
+    let changed = false;
+    if (row) {
+      if (row.unread) {
+        row.unread = false;
+        changed = true;
+      }
+      for (const record of this.noticeRecords.values()) {
+        if (record.sessionId === sessionId && record.clickable) {
+          record.clickable = false;
+          changed = true;
+        }
+      }
+      if (changed) {
+        this.dirty.add(sessionId);
+        this.flush();
+      }
     }
     return { ok: true };
   }
@@ -189,6 +304,10 @@ export class ActivityCenter {
   remove(sessionId) {
     this.rows.delete(sessionId);
     this.dirty.delete(sessionId);
+    for (const [key, owner] of this.notices) {
+      if (owner === sessionId) this.notices.delete(key);
+    }
+    this.clearSessionNotices(sessionId);
     this.saveSummary();
     this.flush();
     this.publish({ type: "activity_removed", sessionId });

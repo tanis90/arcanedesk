@@ -20,11 +20,11 @@ contextBridge.exposeInMainWorld("arcane", {
     taskId: context?.taskId,
     commandId: context?.commandId,
   }),
-  /** Slash 候选:app 命令 + 当前会话的 skills / prompt 模板(按活动模式路由)。 */
+  /** Slash 候选:app 命令 + 当前会话的 skills / prompt 模板。 */
   listSlash: (context) => invoke("slash:list", context),
   /** Abort the currently running agent turn. */
   abort: (context) => invoke("chat:abort", context),
-  /** 排队输入操作(备团):action = "cancel"(删除/编辑召回) | "steer"(立即发送)。 */
+  /** 排队输入操作:action = "cancel"(删除/编辑召回) | "steer"(立即发送)。 */
   updateQueuedInput: (context, inputId, action) => invoke("chat:queued-input", {
     inputId,
     action,
@@ -33,17 +33,17 @@ contextBridge.exposeInMainWorld("arcane", {
     sessionId: context?.sessionId,
     taskId: context?.taskId,
   }),
-  /** Manually open/close the Foundry panel (same path as the agent's foundry_open). */
-  openPanel: () => invoke("panel:open"),
-  closePanel: () => invoke("panel:close"),
+  /** Manually open/close the Foundry panel for the current/selected session. */
+  openPanel: (context) => invoke("panel:open", context),
+  closePanel: (context) => invoke("panel:close", context),
   /** 当前面板档位快照:{ type, profileId, url, displayName };后续变化经 onEvent 的 panel_profile 推送。 */
   panelProfile: () => invoke("panel:get-profile"),
   /** F5: reload the right-pane surface (Foundry page, or re-read the open note). */
-  reloadPanel: () => invoke("panel:reload"),
-  /** Switch the right pane between the existing Foundry page and the open note. */
-  switchPanelSurface: (target) => invoke("panel:switch", target),
+  reloadPanel: (context) => invoke("panel:reload", context),
+  /** Switch the right pane between Foundry and the reader for the selected session. */
+  switchPanelSurface: (target, context) => invoke("panel:switch", target, context),
   /** Open a Markdown note in the right-pane reader. Path validation happens in main. */
-  openMdReader: (path) => invoke("md-reader:open", path),
+  openMdReader: (path, context) => invoke("md-reader:open", path, context),
   sessionIdentities: () => invoke("sessions:identities"),
   /** Sync the chat column width during splitter drags (throttled by renderer). */
   setChatWidth: (px) => invoke("panel:set-chat-width", px),
@@ -55,7 +55,7 @@ contextBridge.exposeInMainWorld("arcane", {
   /** 界面语言:pref = "auto" | "zh-CN" | "en-US";auto = 每次启动跟随系统。 */
   setLocale: (pref) => invoke("ui:locale", pref),
   getLocalePref: () => invoke("ui:get-locale"),
-  /** Mode switch: combat (战斗) / prep (备团); both agent hosts stay resident. */
+  /** Compatibility snapshot; M0 unified assistant keeps mode fixed and mode:set is a no-op. */
   getMode: () => invoke("mode:get"),
   setMode: (mode) => invoke("mode:set", mode),
   /** Prep mode working directory (cwd anchor: tools, skills scan, session bucket). */
@@ -79,6 +79,10 @@ contextBridge.exposeInMainWorld("arcane", {
   getDesktopNotifications: () => invoke("notifications:get"),
   setDesktopNotifications: (enabled) => invoke("notifications:set", enabled),
   takeNotificationTarget: () => invoke("notifications:take-target"),
+  /** Validate and claim an in-app toast in main before the deep link is emitted. */
+  clickToast: (id) => invoke("notifications:click-toast", id),
+  dismissToast: (id) => invoke("notifications:dismiss-toast", id),
+  requeueNotificationTarget: (target) => invoke("notifications:requeue-target", target),
   activityOpened: (sessionId) => invoke("activity:opened", sessionId),
   respondToTask: (request) => invoke("tasks:respond", request),
   newSession: (context) => invoke("sessions:new", context),
@@ -154,8 +158,10 @@ contextBridge.exposeInMainWorld("arcane", {
   /** macOS 首次录音前申请麦克风系统权限;其他平台恒 { ok: true }。 */
   ensureMicAccess: () => invoke("voice:ensure-mic"),
   /** Respond to a pending write-approval card. */
-  respondApproval: (approvalId, approved) =>
-    invoke("approval:respond", { approvalId, approved }),
+  respondApproval: (approvalId, approved, context) =>
+    invoke("approval:respond", { approvalId, approved, sessionId: context?.sessionId, generation: context?.generation }),
+  /** Reserved Pet mode toggle; main owns window/projection and reports state via pet_mode events. */
+  togglePetMode: (context) => invoke("pet:toggle", context),
   /** Subscribe to agent and panel events; returns an unsubscribe fn. */
   onEvent: (callback) => {
     const listener = (_event, payload) => callback(payload);

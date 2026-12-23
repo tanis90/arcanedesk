@@ -1,9 +1,12 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { SessionRegistry } from "../src/main/conversations/session-registry.js";
+import { listUnifiedStoredSessions } from "../src/main/conversations/session-catalog.js";
+import { SessionNavigation } from "../src/main/conversations/session-navigation.js";
+import { sessionDirForMode } from "../src/main/session-mode.js";
 import { AgentHost } from "../src/main/agent-host.js";
 import { ModeHostController } from "../src/main/mode-host-controller.js";
-import { readFileSync, mkdtempSync, writeFileSync, existsSync } from "node:fs";
+import { readFileSync, mkdtempSync, writeFileSync, existsSync, mkdirSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import vm from "node:vm";
@@ -23,14 +26,16 @@ function harness(root = null) {
     const events = [];
     const host = new AgentHost({ sendToRenderer: e => events.push(e), log: () => {} });
     const gate = deferred();
-    host.start = async ({ sessionPath } = {}) => {
+    /** @param {{sessionPath?: string}} [options] */
+    const start = async ({ sessionPath } = {}) => {
       if (root && sessionPath && !existsSync(sessionPath)) throw Object.assign(new Error("missing"), { code: "ENOENT" });
       const name = `session-${++count}`;
       const id = sessionPath ?? (root ? path.join(root, name) : name);
       host.sessionManager = { getSessionId: () => id, getSessionFile: () => id,
         getSessionName: () => "test" };
-      host.session = { messages: [], prompt: () => gate.promise, abort: async () => gate.resolve(), dispose() {} };
+      host.session = /** @type {any} */ ({ messages: [], prompt: () => gate.promise, abort: async () => gate.resolve(), dispose() {} });
     };
+    host.start = /** @type {any} */ (start);
     host.listSessions = async () => [];
     if (root) host.openSessionManager = () => {};
     created.push({ host, gate, events });
@@ -74,6 +79,23 @@ test("deletion blocks input and reopening, waits for stop, coalesces retries and
   assert.equal(aborts, 1); assert.equal(existsSync(file), false); assert.equal(a.session, null);
   assert.equal(registry.activeHost, b); assert.equal(registry.get(a.describeCurrent().id), undefined);
   await assert.rejects(registry.select(file), { code: "ENOENT" });
+});
+
+test("deleting the selected session emits the replacement with its activation generation", async () => {
+  const root = mkdtempSync(path.join(os.tmpdir(), "arcane-delete-generation-"));
+  const { registry, created } = harness(root);
+  let generation = 0;
+  registry.setActivation(host => { host.generation = ++generation; });
+  const first = await registry.start();
+  writeFileSync(first.describeCurrent().path, "first");
+  const selected = await registry.select(null, true);
+  writeFileSync(selected.describeCurrent().path, "selected");
+  assert.equal((await registry.deleteSession(selected.describeCurrent().path)).ok, true);
+  assert.equal(created.length, 3);
+  assert.equal(registry.activeHost, created[2].host);
+  const event = created[2].events.find(value => value.type === "session_switched");
+  assert.equal(event.generation, 3);
+  assert.equal(event.generation, registry.activeHost.generation);
 });
 
 test("deletion during historical loading retires the uninstalled host before removing the file", async () => {
@@ -266,4 +288,97 @@ test("a fresh session inherits the model of the session the user is leaving", as
   assert.deepEqual((await registry.select(null, true)).inheritModelRef, { providerId: "deepseek", modelId: "deepseek-flash" });
   // 打开已有会话不走继承:它恢复自己的模型
   assert.equal((await registry.select("session-opened", false)).inheritModelRef, null);
+});
+
+
+test("activation callback receives unified host transitions and skipped for non-activating loads", async () => {
+  const { registry, created } = harness();
+  const activations = [];
+  registry.setActivation(async (host, context) => activations.push({ host, previous: context.previous, fresh: context.fresh }));
+  const a = await registry.start();
+  assert.equal(activations.length, 1);
+  assert.equal(activations[0].host, a);
+  assert.equal(activations[0].previous, null);
+  const b = await registry.select(null, true);
+  assert.equal(activations.length, 2);
+  assert.equal(activations[1].host, b);
+  assert.equal(activations[1].previous, a);
+  assert.equal(activations[1].fresh, true);
+  assert.equal(await registry.select(a.describeCurrent().path), a);
+  assert.equal(activations.length, 3);
+  assert.equal(activations[2].previous, b);
+  assert.equal(await registry.select(b.describeCurrent().path), b);
+  assert.equal(activations.length, 4);
+  assert.equal(activations[3].previous, a);
+
+  a.canEvict = () => true;
+  a.persistForEviction = () => {};
+  a.lastUsedAt = 0;
+  const aId = a.describeCurrent().id;
+  const originalPath = a.describeCurrent().path;
+  assert.deepEqual(registry.prune({ now: Date.now() + 600_000, idleMs: 1, keepIdle: 0 }), [aId]);
+  assert.equal(registry.evicted.get(aId), originalPath, "evicted keeps the original path");
+  const beforeLoad = activations.length;
+  const loaded = await registry.getOrLoad(aId);
+  assert.notEqual(loaded, a);
+  assert.equal(loaded.describeCurrent().path, originalPath);
+  assert.equal(activations.length, beforeLoad, "command target loading never navigates or activates");
+  assert.equal(registry.activeHost, b);
+  assert.equal(created.length, 3);
+});
+
+test("unified inventory errors are exposed and empty-session navigation metadata is preserved", async () => {
+  const errors = [{ code: "SESSION_ID_DUPLICATE", id: "dup", path: "dup.jsonl" }];
+  const navigation = { get: id => id === "a" ? { customTitle: "空会话", lastPanelUrl: "https://vtt.example/game" } : {} };
+  const registry = new SessionRegistry({
+    navigation,
+    createHost: () => assert.fail("list must not initialize a host"),
+    listStored: async () => ({
+      sessions: [{ id: "a", path: "a.jsonl", cwd: "", name: "", firstMessage: "", firstMessageI18n: "sessions.unsaved",
+        messageCount: 0, modified: 1, sourceMode: "prep", directory: "prep" }],
+      errors,
+    }),
+  });
+  const rows = await registry.listSessions();
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].customTitle, "空会话");
+  assert.equal(rows[0].name, "空会话");
+  assert.equal(rows[0].lastPanelUrl, "https://vtt.example/game");
+  assert.equal(rows[0].sourceMode, "prep");
+  assert.equal(rows[0].firstMessageI18n, "sessions.unsaved");
+  assert.deepEqual(registry.storageErrors(), errors);
+});
+
+
+test("unified inventory drives navigation archive and targeted deletion for historical combat sessions", async () => {
+  const root = mkdtempSync(path.join(os.tmpdir(), "arcane-unified-registry-"));
+  const prepDir = sessionDirForMode(root, "prep"), combatDir = sessionDirForMode(root, "combat");
+  mkdirSync(prepDir, { recursive: true }); mkdirSync(combatDir, { recursive: true });
+  const combatFile = path.join(combatDir, "old.jsonl");
+  writeFileSync(combatFile, [
+    { type: "session", id: "combat-1", cwd: root },
+    { type: "custom", customType: "arcane.session", data: { mode: "combat", schemaVersion: 1 } },
+    { type: "message", message: { role: "user", content: "历史战斗" } },
+  ].map(row => JSON.stringify(row)).join("\n") + "\n");
+  const navigation = new SessionNavigation({ file: path.join(root, "session-navigation.json") });
+  const cleaned = [];
+  const registry = new SessionRegistry({
+    listStored: () => listUnifiedStoredSessions(root),
+    navigation,
+    cleanup: id => cleaned.push(id),
+    createHost: () => assert.fail("must not start a host"),
+  });
+  registry.activeHost = { openSessionManager: () => ({ getSessionId: () => "combat-1" }) };
+  const [row] = await registry.listSessions();
+  assert.equal(row.id, "combat-1");
+  assert.equal(row.sourceMode, "combat");
+  assert.equal(row.firstMessage, "历史战斗");
+
+  navigation.mutate(row.id, "archive", null, {});
+  assert.ok((await registry.listSessions()).find(item => item.id === row.id).archivedAt > 0);
+
+  const result = await registry.deleteSession(row.path);
+  assert.equal(result.ok, true);
+  assert.equal(existsSync(combatFile), false);
+  assert.deepEqual(cleaned, ["combat-1"]);
 });

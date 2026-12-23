@@ -15,7 +15,8 @@ const child=spawn(executable,[`--user-data-dir=${scratch}`,`--remote-debugging-p
 let appLog=""; child.stdout.on("data",chunk=>{appLog+=chunk;});child.stderr.on("data",chunk=>{appLog+=chunk;});
 let exited=false;child.on("exit",()=>{exited=true;}); let socket;
 const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
-async function until(check){const end=Date.now()+45000;while(Date.now()<end){if(await check())return;await sleep(80);}throw Error("Packaged startup timed out");}
+const startTimeoutMs=Number(process.env.ARCANE_SMOKE_TIMEOUT_MS ?? 45000);
+async function until(check){const end=Date.now()+startTimeoutMs;while(Date.now()<end){if(await check())return;await sleep(80);}throw Error("Packaged startup timed out");}
 try {
  let target;
  await until(async()=>{try{target=(await (await fetch(`http://127.0.0.1:${port}/json/list`)).json()).find(tab=>tab.type==="page" && tab.url.split("?")[0].endsWith("/index.html"));return Boolean(target);}catch{return false;}});
@@ -26,11 +27,14 @@ try {
  const call=(method,params={})=>new Promise((resolve,reject)=>{const id=++serial;pending.set(id,{resolve,reject});socket.send(JSON.stringify({id,method,params}));});
  const evaluate=async expression=>{const r=await call("Runtime.evaluate",{expression,awaitPromise:true,returnByValue:true});if(r.exceptionDetails)throw Error(r.exceptionDetails.text);return r.result.value;};
  await until(async()=>{try{return await evaluate('typeof selectedSessionId !== "undefined" && workspaceReady.has(selectedSessionId) && !restoringView');}catch{return false;}});
- await evaluate('switchMode("combat")');
- await evaluate('switchMode("prep")');
- await until(async()=>await evaluate('currentMode === "prep" && workspaceReady.has(selectedSessionId)'));
+ await evaluate('window.arcane.setMode("prep")');
+ await until(async()=>await evaluate('currentMode === "prep" && modeContext().mode === "prep" && workspaceReady.has(selectedSessionId)'));
  assert.equal(await evaluate('!!document.getElementById("chat-input") && !document.getElementById("shutdown-status")'),true);
- assert.ok(existsSync(path.join(scratch,"config/ui.json")),"packaged app must use the isolated userData profile");
+ const previousTheme=await evaluate('document.documentElement.dataset.theme');
+ const changed=await evaluate(`window.arcane.setTheme(${JSON.stringify(previousTheme === "dark" ? "light" : "dark")})`);
+ assert.equal(changed?.ok,true);
+ await evaluate(`window.arcane.setTheme(${JSON.stringify(previousTheme)})`);
+ assert.ok(existsSync(path.join(scratch,"config/ui.json")),"packaged app must persist UI preferences in the isolated userData profile");
  if(process.argv[4]) {
    assert.equal(await evaluate('(async()=>{const access=await window.arcane.getModelAccess(modeContext());return access.model?.providerId === "alibaba-token-plan" && access.model?.modelId === "qwen3.7-plus" && !access.missingKey;})()'),true,"trial model and protected credential must be usable");
  }

@@ -1,9 +1,14 @@
 import assert from "node:assert/strict";
-import { readFileSync, mkdtempSync, rmSync } from "node:fs";
+import { EventEmitter } from "node:events";
+import { existsSync, mkdirSync, readFileSync, writeFileSync, mkdtempSync, rmSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { after } from "node:test";
-import { activeToolNames } from "../src/main/foundry-tool-policy.js";
+import { ModelRuntime, SessionManager } from "@earendil-works/pi-coding-agent";
+import { BrowserSessionManager } from "../src/main/browser-session-manager.js";
+import { FoundryCredentialStore } from "../src/main/foundry-services.js";
+import { sessionDirForMode, readSessionMode } from "../src/main/session-mode.js";
+import { activeToolNames, activeToolNamesForProfile } from "../src/main/foundry-tool-policy.js";
 const scratch = mkdtempSync(path.join(os.tmpdir(), "arcane-host-tools-"));
 after(() => rmSync(scratch, { recursive: true, force: true }));
 import test from "node:test";
@@ -258,7 +263,7 @@ test("prep mode exposes the Foundry panel, screenshot and page eval custom tools
 
   assert.ok(tools.has("foundry_screenshot"));
   assert.ok(activeToolNames("prep").includes("foundry_conditions_set"));
-  assert.equal(activeToolNames("prep").includes("foundry_execute_action"), false);
+  assert.equal(activeToolNames("prep").includes("foundry_execute_action"), true);
   assert.match(tools.get("foundry_screenshot").description, /current visible viewport/);
   assert.match(tools.get("foundry_screenshot").description, /never captures the desktop/);
   assert.match(tools.get("browser_evaluate").description, /MAY read or change the current world/);
@@ -412,7 +417,7 @@ test("tool images stay in the model transcript instead of crossing renderer IPC"
 test("attack-roll guidance preserves explicit DM and per-action scope", () => {
   const { tools } = buildHarness();
   const tool = tools.get("foundry_execute_action");
-  const prompt = readFileSync(new URL("../system-prompts/combat.md", import.meta.url), "utf8");
+  const prompt = readFileSync(new URL("../system-prompts/unified.md", import.meta.url), "utf8");
   assert.match(tool.promptGuidelines.join("\n"), /scope it per action/);
   assert.match(prompt, /input\.optional/);
   assert.match(prompt, /"normal"[^\n]*与省略等价/);
@@ -602,9 +607,9 @@ test("A3 无面板兜底：runtime 缺席时失败文本仍可读，不抛", asy
   assert.match(result.content[0].text, /runtime is unavailable/);
 });
 
-test("prep preamble forces reading the matching skill before install actions", () => {
+test("unified preamble forces reading the matching skill before install actions", () => {
   const preamble = readFileSync(
-    new URL("../system-prompts/prep.md", import.meta.url),
+    new URL("../system-prompts/unified.md", import.meta.url),
     "utf8"
   );
   assert.ok(preamble.includes("必须先 read 对应 skill 的 SKILL.md 全文"));
@@ -614,10 +619,12 @@ test("prep preamble forces reading the matching skill before install actions", (
 
 test("both modes and locales pin ArcaneMap as the first-party VTT with the main entry", () => {
   for (const file of [
+    "../system-prompts/unified.md",
     "../system-prompts/prep.md",
     "../system-prompts/combat.md",
     "../system-prompts-intl/prep.md",
     "../system-prompts-intl/combat.md",
+    "../system-prompts-intl/unified.md",
   ]) {
     const prompt = readFileSync(new URL(file, import.meta.url), "utf8");
     assert.ok(prompt.includes('foundry_open({url:"https://arcanemap.com/"})'), file);
@@ -625,11 +632,478 @@ test("both modes and locales pin ArcaneMap as the first-party VTT with the main 
   }
 });
 
-test("prep preamble prefers mermaid diagrams rendered in chat", () => {
+test("unified preamble prefers mermaid diagrams rendered in chat", () => {
   const preamble = readFileSync(
-    new URL("../system-prompts/prep.md", import.meta.url),
+    new URL("../system-prompts/unified.md", import.meta.url),
     "utf8"
   );
   assert.ok(preamble.includes("```mermaid"));
   assert.ok(preamble.includes("不要生成图片文件"));
+});
+
+test("unified default profile keeps builtins, skills, fence and followUp even with legacy keys", () => {
+  const defaults = new AgentHost({ log() {} });
+  assert.equal(defaults.profile.mode, "prep");
+  assert.equal(defaults.profile.builtinTools, true);
+  assert.equal(defaults.profile.systemPrompt, "append");
+  assert.equal(defaults.profile.fence, true);
+  assert.equal(defaults.profile.streamingInput, "followUp");
+  const legacy = new AgentHost({ log() {}, profile: { mode: "combat", builtinTools: false, systemPrompt: "combat", fence: false, streamingInput: "steer" } });
+  assert.deepEqual(legacy.profile, defaults.profile);
+});
+
+test("unified prompt covers live play, world/live targets, eval fallback discipline and has no hardcoded names", () => {
+  const prompt = readFileSync(new URL("../system-prompts/unified.md", import.meta.url), "utf8");
+  for (const phrase of ["foundry_static_context", "foundry_play_context(view=turn)", "foundry_execute_action",
+    "declaredRiders", "activeBuffRiderIds", "resolution=narrative", "partial", "indeterminate",
+    "scope=actors", "scope=focus", "固定为用户提交时的选择", "game.ready && game.user.isGM"]) {
+    assert.ok(prompt.includes(phrase), phrase);
+  }
+  assert.equal(prompt.includes("切到跑团模式"), false);
+  assert.equal(prompt.includes("切跑团"), false);
+  for (const name of ["阿弗林", "格蕾斯", "汉娜", "阿拉米尔"]) assert.equal(prompt.includes(name), false, name);
+  assert.match(prompt, /结构化工具优先/);
+  assert.match(prompt, /写前确认目标/);
+  assert.match(prompt, /不要重复写入|避免重复写入/);
+});
+
+test("eval tools keep full fallback capability with prompt-only discipline and no tool-level bans", () => {
+  const { host } = buildHarness();
+  const tools = new Map(host.buildTools().map(tool => [tool.name, tool]));
+  const evaluate = tools.get("browser_evaluate");
+  const pageEval = tools.get("map_page_eval");
+  assert.equal(activeToolNames("prep").includes("browser_evaluate"), true);
+  assert.equal(activeToolNamesForProfile("prep", "mtcompat").includes("map_page_eval"), true);
+  assert.match(evaluate.description, /fallback/i);
+  assert.match(evaluate.description, /never blindly replay|do not retry blindly/i);
+  assert.doesNotMatch(evaluate.description, /Do not perform live combat actions/);
+  assert.match(pageEval.description, /prefer typed actions, eval is the fallback/);
+  assert.match(pageEval.promptGuidelines.join("\n"), /never blind replay/i);
+});
+
+test("conditions_set description uses world-document and live target wording", () => {
+  const { tools } = buildHarness();
+  const description = tools.get("foundry_conditions_set").description;
+  assert.match(description, /World-document targets/);
+  assert.match(description, /Live targets/);
+  assert.equal(description.includes("prep-only"), false);
+});
+
+test("AgentHost wires one-time late world binding and keeps credentials per session", async () => {
+  const page = new EventEmitter();
+  page.isDestroyed = () => false;
+  page.executeJavaScript = async (code) => code.includes("canvas")
+    ? { world: { origin: "https://f.test", id: "w" }, sceneUuid: "Scene.s", selectedTokenUuids: ["Scene.s.Token.Late"] }
+    : { origin: "https://f.test", id: "w" };
+  const calls = [], binds = [];
+  const directory = mkdtempSync(path.join(scratch, "late-"));
+  const host = new AgentHost({
+    getFoundryView: () => ({ webContents: page }),
+    operationStorageDir: directory,
+    foundryRuntime: { call: async (action, args) => { calls.push({ action, args }); return { status: "completed", steps: [], verification: [], warnings: [] }; } },
+    sendToRenderer() {}, log() {},
+  });
+  host.describeCurrent = () => ({ id: "session-late" });
+  host.tasks = { bindInputWorld: async (inputId, world) => { binds.push({ inputId, world }); return { ok: true, world }; } };
+  const binding = { taskId: "task", inputId: "input-late", metadata: Promise.resolve({ world: null, selectedTokenUuids: ["Scene.s.Token.Frozen"], sceneUuid: "Scene.s" }) };
+  const result = await host.foundryServices().setConditions({ targets: [{ kind: "selected" }], conditions: [{ key: "prone", active: true }] }, binding, "call-1");
+  assert.equal(result.status, "completed");
+  assert.deepEqual(binds, [{ inputId: "input-late", world: { origin: "https://f.test", id: "w" } }]);
+  assert.deepEqual(calls[0].args.world, { origin: "https://f.test", id: "w" });
+  assert.deepEqual(calls[0].args.selectedTokenUuids, ["Scene.s.Token.Frozen"], "submit-time selection stays frozen");
+  assert.equal(calls[0].args.mode, "combat");
+
+  const stores = new Map();
+  const foundryCredentials = { forSession: (id) => { if (!stores.has(id)) stores.set(id, new FoundryCredentialStore({ sessionId: id, browserGeneration: 7 })); return stores.get(id); } };
+  const options = { foundryCredentials, getBrowserGeneration: () => 7, operationStorageDir: directory, sendToRenderer() {}, log() {} };
+  const first = new AgentHost(options); first.describeCurrent = () => ({ id: "S1" });
+  const rebuilt = new AgentHost(options); rebuilt.describeCurrent = () => ({ id: "S1" });
+  const other = new AgentHost(options); other.describeCurrent = () => ({ id: "S2" });
+  const service = first.foundryServices();
+  assert.equal(service.credentialStore, stores.get("S1"));
+  assert.equal(rebuilt.foundryServices().credentialStore, service.credentialStore, "same session + generation reuses the injected store");
+  assert.notEqual(other.foundryServices().credentialStore, service.credentialStore, "a different session never reuses handles");
+});
+
+function browserHarness({ onExecuteJavaScript = null } = {}) {
+  const views = [], runtimes = [], loads = [], actions = [];
+  const responses = {
+    worldInfo: { world: { id: "w" } },
+    staticContext: { contextRef: "c1", combatants: [], scope: { combatId: null } },
+    playContext: { contextRef: "c1", turn: null, combatants: [] },
+  };
+  const manager = new BrowserSessionManager({
+    now: () => Date.now(),
+    computeDefaultBounds: () => ({ x: 0, y: 0, width: 800, height: 600 }),
+    createView: ({ sessionId, generation, profileId, defaultBounds: bounds }) => {
+      const view = {
+        sessionId, generation, profileId, bounds: { ...bounds }, visible: false, destroyed: false,
+        setVisible(value) { this.visible = Boolean(value); },
+        setBounds(value) { this.bounds = { ...value }; },
+        webContents: {
+          isDestroyed: () => view.destroyed,
+          isCrashed: () => false,
+          executeJavaScript: async (code) => {
+            const text = String(code);
+            if (text.includes("hasJoinForm")) {
+              return { url: "https://f.test/game", path: "/game", title: "Foundry", ready: true, gm: true, world: "w", detected: true };
+            }
+            if (onExecuteJavaScript) return onExecuteJavaScript(text, view);
+            return { ok: true, value: 1 };
+          },
+          capturePage: async () => ({
+            isEmpty: () => false, getSize: () => ({ width: 800, height: 450 }),
+            resize() { throw new Error("no resize"); }, toJPEG: () => Buffer.from("shot"),
+          }),
+          on() {}, off() {}, setAudioMuted() {}, setBackgroundThrottling() {}, setIgnoreMouseEvents() {},
+        },
+      };
+      views.push(view);
+      return view;
+    },
+    destroyView: (view) => { view.destroyed = true; },
+    createRuntime: ({ sessionId, generation }) => {
+      const runtime = {
+        sessionId, generation, invalidated: false,
+        invalidate() { this.invalidated = true; },
+        async callForSession(_telemetry, _mode, action, args) {
+          actions.push({ sessionId, generation, action, args });
+          const response = responses[action];
+          return typeof response === "function" ? response(args, sessionId) : response;
+        },
+        async call(action, args) { return this.callForSession(null, null, action, args); },
+      };
+      runtimes.push(runtime);
+      return runtime;
+    },
+    loadPage: async (input) => {
+      loads.push(input);
+      return { ok: true, summary: `loaded ${input.url}`, page: { url: input.url, path: "/game", ready: true, gm: true, world: "w" } };
+    },
+    createLobbyClient: ({ sessionId, generation }) => ({
+      sessionId, generation,
+      classifyPanelUrl: () => ({ kind: "play", url: "https://f.test/game", path: "/game", campaignId: "c" }),
+      call: async () => ({ ok: true }),
+      dispose() {},
+    }),
+    shouldReusePage: () => false,
+    resolveProfile: () => ({ id: "foundry" }),
+  });
+  return { manager, views, runtimes, loads, actions, responses };
+}
+
+test("BrowserSessionManager isolates two hosts per session and never falls back to global legacy getters", async () => {
+  const h = browserHarness();
+  const cwd = mkdtempSync(path.join(scratch, "browser-iso-"));
+  let legacyOpen = 0, legacyView = 0, legacyRuntime = 0;
+  const makeHost = (id) => {
+    const host = new AgentHost({
+      browserSessions: h.manager,
+      getFoundryView: () => { legacyView += 1; return null; },
+      openFoundry: async () => { legacyOpen += 1; return { ok: true, summary: "legacy open" }; },
+      showFoundryPanel: async () => {
+        h.manager.setPanelOpen(id, true);
+        h.manager.setFoundryVisible(id, true);
+        return { ok: true };
+      },
+      foundryRuntime: { call: () => { legacyRuntime += 1; throw new Error("legacy runtime"); } },
+      profile: { getCwd: () => cwd }, sendToRenderer() {}, log() {},
+    });
+    host.describeCurrent = () => ({ id });
+    return host;
+  };
+  const a = makeHost("A"), b = makeHost("B");
+  const openA = await a.buildTools().find(tool => tool.name === "foundry_open").execute("a1", { url: "https://f.test/game" });
+  const openB = await b.buildTools().find(tool => tool.name === "foundry_open").execute("b1", { url: "https://f.test/game" });
+  assert.equal(openA.details.sessionId, "A");
+  assert.equal(openA.details.hidden, true);
+  assert.equal(openB.details.sessionId, "B");
+  assert.equal(openB.details.hidden, true);
+  assert.equal(h.manager.projectedSessionId, null, "background foundry_open must not project");
+  assert.equal(legacyOpen, 0);
+  assert.equal(legacyView, 0);
+  assert.deepEqual(h.loads.map(load => load.sessionId), ["A", "B"]);
+  h.manager.setProjected("A");
+  const openA2 = await a.buildTools().find(tool => tool.name === "foundry_open").execute("a2", { url: "https://f.test/game" });
+  const openB2 = await b.buildTools().find(tool => tool.name === "foundry_open").execute("b2", { url: "https://f.test/game" });
+  assert.equal(openA2.details.hidden, false);
+  assert.equal(openB2.details.hidden, true);
+  assert.equal(h.manager.projectedSessionId, "A");
+  assert.equal(h.manager.panelState("A").panelOpen, true, "foreground agent open also opens the visible panel");
+  assert.equal(h.manager.panelState("B").panelOpen, false, "background agent open stays hidden");
+  assert.equal(h.manager.getViewForSession("A").visible, true);
+  assert.equal(h.loads.length, 4, "each explicit open navigates exactly once");
+  assert.equal(legacyOpen, 0, "foreground projection never uses the global legacy fallback");
+  h.responses.worldInfo = (_args, sessionId) => ({ world: { id: `world-${sessionId}` } });
+  const wa = await a.callFoundryRuntime("worldInfo", {}, {});
+  const wb = await b.callFoundryRuntime("worldInfo", {}, {});
+  assert.equal(wa.world.id, "world-A");
+  assert.equal(wb.world.id, "world-B");
+  assert.equal(legacyRuntime, 0);
+  assert.equal(a.getFoundryView().sessionId, "A");
+  assert.equal(b.getFoundryView().sessionId, "B");
+  assert.equal(legacyView, 0);
+  assert.equal(h.manager.contexts.get("A").generation, a.currentBrowserBinding().generation);
+});
+
+test("foundry_open stays hidden when the active chat changes during page loading", async () => {
+  const h = browserHarness();
+  const cwd = mkdtempSync(path.join(scratch, "browser-open-switch-"));
+  let projections = 0;
+  const host = new AgentHost({
+    browserSessions: h.manager,
+    showFoundryPanel: async () => { projections += 1; return { ok: true }; },
+    profile: { getCwd: () => cwd }, sendToRenderer() {}, log() {},
+  });
+  host.describeCurrent = () => ({ id: "A" });
+  h.manager.setProjected("A");
+  const loadPage = h.manager.hooks.loadPage;
+  h.manager.hooks.loadPage = async input => {
+    const result = await loadPage(input);
+    h.manager.setProjected("B");
+    return result;
+  };
+  const result = await host.buildTools().find(tool => tool.name === "foundry_open").execute("switch-during-open", { url: "https://a.example/game" });
+  assert.equal(result.details.hidden, true);
+  assert.equal(projections, 0, "a late open must not steal the newly selected chat's projection");
+  assert.equal(h.manager.panelState("A").panelOpen, false);
+  assert.equal(h.manager.getViewForSession("A").visible, false);
+  assert.equal(h.loads.length, 1);
+});
+
+test("background open_document stores a full reader snapshot without creating a view; foreground uses the reader", async () => {
+  const h = browserHarness();
+  const cwd = mkdtempSync(path.join(scratch, "reader-bg-"));
+  writeFileSync(path.join(cwd, "note.md"), "# Hello\nbody");
+  const calls = [];
+  const makeHost = (id) => {
+    const host = new AgentHost({
+      browserSessions: h.manager,
+      openMdReader: (rawPath) => { calls.push({ id, rawPath }); return { ok: true, state: "reader", error: null }; },
+      profile: { getCwd: () => cwd }, sendToRenderer() {}, log() {},
+    });
+    host.describeCurrent = () => ({ id });
+    return host;
+  };
+  h.manager.setProjected("OTHER");
+  const readerOnly = makeHost("R");
+  const result = await readerOnly.buildTools().find(tool => tool.name === "open_document").execute("d1", { path: "note.md" });
+  assert.equal(result.details.hidden, true);
+  assert.equal(calls.length, 0, "background document tool must not call the foreground reader");
+  assert.equal(h.manager.contexts.has("R"), false, "reader-only chat must not create a browser view");
+  const state = h.manager.panelState("R");
+  assert.equal(state.panelOpen, true);
+  assert.equal(state.preferredSurface, "reader");
+  assert.equal(state.readerSnapshot.rawPath, "note.md");
+  assert.match(state.readerSnapshot.payload.text, /# Hello/);
+  assert.ok(state.readerSnapshot.absolute);
+  h.manager.setProjected("R");
+  const foreground = await readerOnly.buildTools().find(tool => tool.name === "open_document").execute("d2", { path: "note.md" });
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].rawPath, "note.md");
+  assert.equal(foreground.details.hidden, false);
+});
+
+test("browser tools acquire tool/screenshot leases and release them even when the call fails", async () => {
+  const h = browserHarness();
+  const cwd = mkdtempSync(path.join(scratch, "lease-"));
+  const leases = [];
+  const originalAcquire = h.manager.acquire.bind(h.manager);
+  h.manager.acquire = (sessionId, kind, signal) => {
+    const lease = originalAcquire(sessionId, kind, signal);
+    const record = { sessionId, kind, released: false };
+    if (lease) {
+      const release = lease.release.bind(lease);
+      lease.release = (reason) => { record.released = true; return release(reason); };
+    }
+    leases.push(record);
+    return lease;
+  };
+  const host = new AgentHost({ browserSessions: h.manager, operationStorageDir: mkdtempSync(path.join(scratch, "lease-ops-")),
+    profile: { getCwd: () => cwd }, sendToRenderer() {}, log() {} });
+  host.describeCurrent = () => ({ id: "L" });
+  host.supportsImages = true;
+  await h.manager.ensure("L");
+  h.manager.setProjected("L");
+  const screenshot = await host.buildTools().find(tool => tool.name === "foundry_screenshot").execute("s1", {});
+  assert.equal(screenshot.content.some(part => part.type === "image"), true);
+  assert.deepEqual(leases.at(-1), { sessionId: "L", kind: "screenshot", released: true });
+  await host.buildTools().find(tool => tool.name === "browser_evaluate").execute("e1", { code: "return 1" });
+  assert.deepEqual(leases.at(-1), { sessionId: "L", kind: "tool", released: true });
+  await host.buildTools().find(tool => tool.name === "world_status").execute("w1", {});
+  assert.deepEqual(leases.at(-1), { sessionId: "L", kind: "tool", released: true });
+  await host.buildTools().find(tool => tool.name === "foundry_static_context").execute("st1", {});
+  assert.deepEqual(leases.at(-1), { sessionId: "L", kind: "tool", released: true });
+  const view = h.manager.contexts.get("L").view;
+  view.webContents.executeJavaScript = async () => { throw new Error("evaluate failed"); };
+  await assert.rejects(host.buildTools().find(tool => tool.name === "browser_evaluate").execute("e2", { code: "boom" }));
+  assert.deepEqual(leases.at(-1), { sessionId: "L", kind: "tool", released: true });
+});
+
+test("a page generation change during a tool call fails closed without dispatching page work", async () => {
+  const h = browserHarness();
+  const cwd = mkdtempSync(path.join(scratch, "stale-gen-"));
+  const host = new AgentHost({ browserSessions: h.manager, profile: { getCwd: () => cwd }, sendToRenderer() {}, log() {} });
+  host.describeCurrent = () => ({ id: "G" });
+  await h.manager.ensure("G");
+  const oldGeneration = h.manager.currentGeneration("G");
+  let evals = 0;
+  h.views[0].webContents.executeJavaScript = async () => { evals += 1; return 1; };
+  host.maybeRequestApproval = async () => {
+    await h.manager.destroy("G");
+    await h.manager.ensure("G");
+    return true;
+  };
+  await assert.rejects(
+    host.buildTools().find(tool => tool.name === "browser_evaluate").execute("g1", { code: "return 1" }),
+    error => error.code === "STALE_GENERATION",
+  );
+  assert.notEqual(h.manager.currentGeneration("G"), oldGeneration);
+  assert.equal(evals, 0, "stale binding must not evaluate the old page");
+  // Typed service withPage fails closed through binding.ensure too.
+  const staleBinding = h.manager.forSession("G");
+  const staleGeneration = staleBinding.generation;
+  await h.manager.destroy("G");
+  await h.manager.ensure("G");
+  assert.notEqual(h.manager.currentGeneration("G"), staleGeneration);
+  assert.equal(staleBinding.stale, true);
+  assert.equal(staleBinding.getMyView(), null);
+  assert.equal(staleBinding.getMyRuntime(), null);
+  assert.equal(staleBinding.credentials(), null);
+  const staleHost = new AgentHost({ browserSessions: h.manager, profile: { getCwd: () => cwd }, sendToRenderer() {}, log() {} });
+  staleHost.describeCurrent = () => ({ id: "G" });
+  staleHost._foundryServices = new (await import("../src/main/foundry-services.js")).FoundryServices({
+    sessionId: "G", directory: mkdtempSync(path.join(scratch, "stale-dir-")), mode: "prep",
+    credentialStore: new (await import("../src/main/foundry-services.js")).BrowserBindingCredentialStore({ sessionId: "G", getBinding: () => staleBinding }),
+    getBrowserGeneration: () => staleBinding.generation,
+    withPage: (signal, operation) => staleHost.withBrowserLease("tool", signal, operation, { ensure: true, binding: staleBinding }),
+    call: () => { throw new Error("must not dispatch"); },
+  });
+  await assert.rejects(staleHost.foundryServices().readStatic(), error => error.code === "STALE_GENERATION");
+});
+
+test("host rebuild reuses manager credentials for the same generation and clears after navigation", async () => {
+  const h = browserHarness();
+  const cwd = mkdtempSync(path.join(scratch, "creds-"));
+  h.responses.actorRead = { actorUuid: "Actor.a", readState: { actorUuid: "Actor.a", fields: { name: "Guard" } } };
+  h.responses.actorEdit = { status: "completed", steps: [], verification: [], warnings: [] };
+  await h.manager.ensure("C");
+  const makeHost = () => {
+    const host = new AgentHost({ browserSessions: h.manager, operationStorageDir: mkdtempSync(path.join(scratch, "creds-ops-")),
+      profile: { getCwd: () => cwd }, sendToRenderer() {}, log() {} });
+    host.describeCurrent = () => ({ id: "C" });
+    return host;
+  };
+  const first = makeHost();
+  const firstService = first.foundryServices();
+  await firstService.readStatic();
+  const read = await firstService.actorRead({ actorUuid: "Actor.a" });
+  assert.ok(read.readRef);
+  const second = makeHost();
+  const secondService = second.foundryServices();
+  const play = await secondService.readPlay({});
+  assert.equal(play.staticContextValid, true, "static snapshot is reused across host rebuild for the same generation");
+  const binding = { taskId: "task", metadata: Promise.resolve({ world: { origin: "https://f.test", id: "w" } }) };
+  const write = await secondService.writeActor("actorEdit", { actorUuid: "Actor.a", readRef: read.readRef, changes: { name: "New" } }, binding, "edit");
+  assert.equal(write.status, "completed", "readRef survives host rebuild on the same generation");
+  await h.manager.destroy("C");
+  await h.manager.ensure("C");
+  const third = makeHost();
+  const thirdService = third.foundryServices();
+  const after = await thirdService.writeActor("actorEdit", { actorUuid: "Actor.a", readRef: read.readRef, changes: { name: "Old" } }, binding, "edit-2");
+  assert.equal(after.code, "READ_REF_INVALID", "new generation clears stored readRefs");
+  assert.equal((await thirdService.readPlay({})).staticContextValid, false);
+});
+
+test("AgentHost unified sessions list/open/attach/delete/fork historical combat sessions", { timeout: 120_000 }, async () => {
+  const root = mkdtempSync(path.join(scratch, "unified-history-"));
+  const agentDir = path.join(root, "agent");
+  const cwd = path.join(root, "project");
+  mkdirSync(cwd, { recursive: true });
+  const previous = process.env.PI_CODING_AGENT_DIR;
+  process.env.PI_CODING_AGENT_DIR = agentDir;
+  try {
+    const combatDir = sessionDirForMode(agentDir, "combat");
+    const prepDir = sessionDirForMode(agentDir, "prep");
+    mkdirSync(combatDir, { recursive: true });
+    mkdirSync(prepDir, { recursive: true });
+    const writeSession = (directory, mode, text) => {
+      const manager = SessionManager.create(cwd, directory);
+      manager.appendCustomEntry("arcane.session", { mode, schemaVersion: 1 });
+      manager.appendMessage({ role: "user", content: text, timestamp: 1 });
+      manager.appendMessage({ role: "assistant", content: [{ type: "text", text: "done" }], timestamp: 2,
+        api: "openai-completions", provider: "fixture", model: "fixture", stopReason: "stop",
+        usage: { input: 1, output: 1, cacheRead: 0, cacheWrite: 0, totalTokens: 2,
+          cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } } });
+      const file = manager.getSessionFile();
+      writeFileSync(file, [manager.getHeader(), ...manager.getEntries()].map(entry => JSON.stringify(entry)).join("\n") + "\n");
+      return { file, id: manager.getSessionId() };
+    };
+    const combat = writeSession(combatDir, "combat", "历史战斗");
+    const prep = writeSession(prepDir, "prep", "备团笔记");
+    const host = new AgentHost({ profile: { getCwd: () => cwd }, sendToRenderer() {}, log() {} });
+    const owned = await host.listOwnedSessionInfos();
+    assert.deepEqual(new Set(owned.map(row => row.id)), new Set([combat.id, prep.id]));
+    const sessions = await host.listSessions();
+    assert.deepEqual(new Set(sessions.map(row => row.id)), new Set([combat.id, prep.id]));
+    for (const row of sessions) {
+      assert.equal(typeof row.id, "string");
+      assert.equal(typeof row.path, "string");
+      assert.equal(typeof row.cwd, "string");
+      assert.equal(typeof row.modified, "number");
+      assert.equal(typeof row.messageCount, "number");
+      assert.ok("active" in row);
+    }
+    const opened = host.openSessionManager(combat.file);
+    assert.equal(opened.getSessionFile(), combat.file);
+    assert.equal(readSessionMode(opened), "combat");
+    host.fvttOpsNode = process.execPath;
+    host.modelRuntime = await ModelRuntime.create({ authPath: path.join(root, "auth.json"), modelsPath: null, refreshOnCreate: false });
+    host.modelRuntime.registerProvider("fixture", { api: "openai-completions", apiKey: "fixture", baseUrl: "http://127.0.0.1:1",
+      models: [{ id: "fixture", name: "Fixture", reasoning: false, input: ["text"],
+        cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, contextWindow: 32000, maxTokens: 1000 }] });
+    await host.attach(host.openSessionManager(combat.file));
+    assert.equal(host.sessionManager.getSessionFile(), combat.file);
+    assert.equal(readSessionMode(host.sessionManager), "combat");
+    host.detach();
+    const before = readFileSync(combat.file, "utf8");
+    host.sessionManager = host.openSessionManager(combat.file);
+    host.tasks = null;
+    host.operations = 0;
+    host.navigation = undefined;
+    const forked = await host.fork();
+    assert.ok(forked.path.startsWith(prepDir));
+    assert.equal(readFileSync(combat.file, "utf8"), before);
+    const forkedManager = SessionManager.open(forked.path, prepDir);
+    assert.equal(readSessionMode(forkedManager), "combat");
+    assert.equal(forkedManager.getHeader().parentSession, path.resolve(combat.file));
+    host.sessionManager = null;
+    const externalDir = path.join(root, "external");
+    mkdirSync(externalDir, { recursive: true });
+    const outsideFile = path.join(externalDir, "outside.jsonl");
+    writeFileSync(outsideFile, "{}\n");
+    const rejected = await host.deleteSession(outsideFile);
+    assert.equal(rejected.ok, false);
+    assert.match(rejected.code, /OUTSIDE/);
+    assert.equal(existsSync(outsideFile), true);
+    assert.equal((await host.deleteSession(combat.file)).ok, true);
+    assert.equal(existsSync(combat.file), false);
+    assert.equal((await host.deleteSession(prep.file)).ok, true);
+    assert.equal(existsSync(prep.file), false);
+  } finally {
+    if (previous === undefined) delete process.env.PI_CODING_AGENT_DIR;
+    else process.env.PI_CODING_AGENT_DIR = previous;
+  }
+});
+
+
+test("world_info events retain their owning session id", () => {
+  const host = Object.create(AgentHost.prototype);
+  const events = [];
+  host.profile = { mode: "prep" };
+  host.retired = false;
+  host.describeCurrent = () => ({ id: "chat-A" });
+  host.sendToRenderer = event => events.push(event);
+  host.emit({ type: "world_info", data: { id: "world-A" } });
+  assert.deepEqual(events, [{ type: "world_info", data: { id: "world-A" }, mode: "prep", sessionId: "chat-A" }]);
 });

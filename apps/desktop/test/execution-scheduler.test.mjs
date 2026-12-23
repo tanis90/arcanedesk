@@ -58,3 +58,145 @@ test("stop keeps the execution lease until the actual prompt exits", async () =>
   assert.equal(a.task.state, "stopped"); assert.equal(b.task.state, "completed");
   assert.equal(scheduler.active.size, 0);
 });
+
+test("active session reserves one interactive slot and background waits with a visible reason", async () => {
+  const scheduler = new ExecutionScheduler({ capacity: 2 });
+  assert.equal(scheduler.snapshot().backgroundLimit, 2);
+  assert.equal(scheduler.setActiveSession("FG").backgroundLimit, 1);
+  assert.equal(scheduler.snapshot().queuedDetails.length, 0);
+  let bg1; scheduler.acquire({ sessionId: "B1", taskId: "bg1" }).then(lease => { bg1 = lease; });
+  await tick(); assert.ok(bg1);
+  const bg2Queue = []; let bg2;
+  scheduler.acquire({ sessionId: "B2", taskId: "bg2" }, null, info => bg2Queue.push(info)).then(lease => { bg2 = lease; });
+  await tick();
+  assert.equal(scheduler.active.size, 1);
+  assert.equal(bg2, undefined);
+  assert.equal(bg2Queue.at(-1).reason, "reserved");
+  assert.equal(bg2Queue.at(-1).priority, "background");
+  assert.equal(bg2Queue.at(-1).position, 1);
+  const details = scheduler.snapshot().queuedDetails;
+  assert.equal(details[0].taskId, "bg2");
+  assert.equal(details[0].reason, "reserved");
+  assert.equal(details[0].backgroundLimit, 1);
+
+  // The reserved slot admits the foreground session immediately without touching background.
+  const fg = await scheduler.acquire({ sessionId: "FG", taskId: "fg" });
+  assert.equal(scheduler.active.size, 2);
+  fg.release(); await tick();
+  assert.equal(bg2, undefined, "background still cannot take the reserved slot");
+  assert.equal(bg2Queue.at(-1).reason, "reserved");
+
+  // Moving the active session to B2 promotes its queued task into the reserved slot.
+  scheduler.setActiveSession("B2"); await tick();
+  assert.ok(bg2);
+  assert.equal(scheduler.active.size, 2);
+  bg1.release(); bg2.release(); await tick();
+  assert.equal(scheduler.active.size, 0);
+});
+
+test("foreground waiters jump the queue and same-session owners remain serialized", async () => {
+  const scheduler = new ExecutionScheduler({ capacity: 1 });
+  scheduler.setActiveSession("FG");
+  const holder = await scheduler.acquire({ sessionId: "H", taskId: "h" });
+  const order = [];
+  let bg, fg;
+  scheduler.acquire({ sessionId: "B", taskId: "b" }).then(lease => { bg = lease; order.push("bg"); });
+  scheduler.acquire({ sessionId: "FG", taskId: "fg" }).then(lease => { fg = lease; order.push("fg"); });
+  await tick();
+  assert.equal(order.length, 0);
+  holder.release(); await tick();
+  assert.deepEqual(order, ["fg"]);
+  assert.equal(bg, undefined);
+  fg.release(); await tick();
+  assert.deepEqual(order, ["fg", "bg"]);
+  bg.release(); await tick();
+
+  // Same session is serial even when slots are otherwise free (active session unset).
+  const serial = new ExecutionScheduler({ capacity: 2 });
+  let one; serial.acquire({ sessionId: "S", taskId: "1" }).then(lease => { one = lease; });
+  await tick(); assert.ok(one);
+  const waits = []; let two;
+  serial.acquire({ sessionId: "S", taskId: "2" }, null, info => waits.push(info)).then(lease => { two = lease; });
+  await tick();
+  assert.equal(serial.active.size, 1);
+  assert.equal(two, undefined);
+  assert.equal(waits.at(-1).reason, "session");
+  const other = await serial.acquire({ sessionId: "T", taskId: "3" });
+  assert.equal(serial.active.size, 2);
+  one.release(); await tick();
+  assert.ok(two);
+  two.release(); other.release(); await tick();
+  assert.equal(serial.active.size, 0);
+});
+
+test("background queue is FIFO and keeps running while foreground tasks cycle", async () => {
+  const scheduler = new ExecutionScheduler({ capacity: 2 });
+  scheduler.setActiveSession("FG");
+  const leases = {};
+  const enqueue = (owner, key, events) => scheduler.acquire(owner, null, info => events?.push(info))
+    .then(lease => { leases[key] = lease; });
+  enqueue({ sessionId: "B1", taskId: "b1" }, "b1");
+  await tick(); assert.ok(leases.b1);
+  const bgEvents = [];
+  enqueue({ sessionId: "B2", taskId: "b2" }, "b2", bgEvents);
+  await tick();
+  assert.equal(leases.b2, undefined);
+  assert.equal(bgEvents.at(-1).reason, "reserved");
+  for (let index = 0; index < 3; index++) {
+    const fg = await scheduler.acquire({ sessionId: "FG", taskId: `f${index}` });
+    assert.equal(scheduler.active.size, 2);
+    assert.ok(leases.b1, "background keeps its slot across foreground cycles");
+    assert.equal(leases.b2, undefined);
+    fg.release(); await tick();
+  }
+  leases.b1.release(); await tick();
+  assert.ok(leases.b2, "next background task runs once the previous one finishes");
+  leases.b2.release(); await tick();
+  assert.equal(scheduler.active.size, 0);
+});
+
+test("stopping keeps its slot and reservation while foreground work is admitted", async () => {
+  const scheduler = new ExecutionScheduler({ capacity: 2 });
+  scheduler.setActiveSession("FG");
+  const gate = deferred();
+  const bg = new TaskCoordinator({ sessionId: "B1", scheduler, adapter: { prompt: () => gate.promise, abort: async () => {} } });
+  const bg2 = new TaskCoordinator({ sessionId: "B2", scheduler, adapter: { prompt: async () => {}, abort: async () => {} } });
+  const fg = new TaskCoordinator({ sessionId: "FG", scheduler, adapter: { prompt: async () => {}, abort: async () => {} } });
+  bg.submit({ text: "bg" }); await tick();
+  assert.equal(bg.task.state, "running");
+  const stopping = bg.stop(bg.task.id); await tick();
+  assert.equal(bg.task.state, "stopping");
+  assert.equal(scheduler.active.size, 1, "stopping still owns capacity");
+  fg.submit({ text: "fg" }); await tick();
+  assert.equal(fg.task.state, "completed", "foreground uses the reserved slot while background is stopping");
+  bg2.submit({ text: "bg2" }); await tick();
+  assert.equal(bg2.task.state, "queued");
+  assert.equal(bg2.task.queued.reason, "reserved", "stopping background still counts against the background limit");
+  gate.resolve(); await stopping; await bg2.run;
+  assert.equal(bg.task.state, "stopped");
+  assert.equal(bg2.task.state, "completed");
+  assert.equal(scheduler.active.size, 0);
+});
+
+test("coordinator exposes queued slot details and active-session switch promotes its task", async () => {
+  const scheduler = new ExecutionScheduler({ capacity: 2 });
+  scheduler.setActiveSession("FG");
+  const gate1 = deferred(), gate2 = deferred();
+  const events = [];
+  const bg1 = new TaskCoordinator({ sessionId: "B1", scheduler, adapter: { prompt: () => gate1.promise, abort: async () => {} } });
+  const bg2 = new TaskCoordinator({ sessionId: "B2", scheduler, emit: event => events.push(event),
+    adapter: { prompt: () => gate2.promise, abort: async () => {} } });
+  bg1.submit({ text: "one" }); await tick();
+  bg2.submit({ text: "two" }); await tick();
+  assert.equal(bg2.task.state, "queued");
+  assert.equal(bg2.task.queued.reason, "reserved");
+  assert.equal(bg2.task.queued.priority, "background");
+  assert.equal(bg2.task.queued.position, 1);
+  assert.equal(scheduler.snapshot().queuedDetails[0].sessionId, "B2");
+  scheduler.setActiveSession("B2"); await tick();
+  assert.equal(bg2.task.state, "running");
+  assert.equal(bg2.task.queued, null);
+  assert.ok(events.some(event => event.type === "task_state" && event.task.state === "queued" && event.task.queued?.reason === "reserved"));
+  assert.ok(events.some(event => event.type === "task_state" && event.task.state === "running" && event.task.queued === null));
+  gate1.resolve(); gate2.resolve(); await bg1.run; await bg2.run;
+});

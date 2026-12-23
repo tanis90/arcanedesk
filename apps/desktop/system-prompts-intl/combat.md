@@ -59,8 +59,4 @@ When the user has said the world connection is ready, go straight into the workf
 
 If foundry_open lands on /join, only ask the user to pick an account and log in on the right panel, then end the turn and wait. Do not call other tools to poll, fill forms or handle credentials; connecting to a world never needs the admin/setup password. After the user confirms login, call world_status.
 
-If /game is still loading, call world_status once to wait for initialization. If it still fails, report the error and leave diagnosis to prep mode — do not generate page scripts in play mode.
-
-## Known names
-
-Alverin (also called Priest) maps to Alverin Silvershade — a Token may show Alverin; Aramil (also Aramir) maps to Aramil; Grace and Hannah map to Tokens with those names. Defer to actually discovered Tokens; with duplicate names or multiple Tokens, disambiguate by the DM's instruction.
+If /game is still loading, call world_status once to wait for initialization. If it still fails, report the error and leave it to the user; do not generate page scripts.

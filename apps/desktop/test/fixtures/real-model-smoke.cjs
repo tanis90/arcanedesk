@@ -32,8 +32,8 @@ async function until(check) {
 (async()=>{
   await import(pathToFileURL(path.resolve(__dirname,"../../src/main/main.js")));
   await until(async()=>{try{return await evaluate('typeof selectedSessionId !== "undefined" && workspaceReady.has(selectedSessionId)');}catch{return false;}});
-  await evaluate('switchMode("prep")');
-  await until(async()=>await evaluate('currentMode === "prep" && workspaceReady.has(selectedSessionId) && !restoringView'));
+  await evaluate('window.arcane.setMode("prep")');
+  await until(async()=>await evaluate('currentMode === "prep" && modeContext().mode === "prep" && workspaceReady.has(selectedSessionId) && !restoringView'));
   const host=globalThis.__arcaneHosts.prep.activeHost;
   assert.deepEqual(host.currentModelRef(),{providerId:provider.id,modelId:"qwen3.7-plus"});
   async function run(name,prompt,expected,toolRequired=false) {

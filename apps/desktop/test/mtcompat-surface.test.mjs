@@ -130,15 +130,17 @@ test("生产方↔消费方契约：真蒸馏产物能被运行期读法直接�
 
 test("prompt 挂载点：模式 prompt 组合带上蒸馏段（foundry 档 base 原样）", () => {
   const agentHost = readFileSync(path.join(appRoot, "src/main/agent-host.js"), "utf8");
-  // 与 i18n 门的 prompt 组合形状断言同一手法：数组字面量保持原样，段落并进 base。
+  // 与 i18n 门的 prompt 组合形状断言同一手法：统一 prompt 保持原样，段落并进 base。
   assert.match(agentHost, /const baseSystemPrompt = loadCombatSystemPrompt\(this\.log\);/);
   assert.match(agentHost, /systemPromptOverride: \(\) => \[withMtcompatSurfaceSegment\(baseSystemPrompt, this\.surfaceSegment\(\)\), languageDirective\]/);
   assert.match(agentHost, /const basePreamble = loadPrepPreamble\(this\.log\);/);
   assert.match(agentHost, /appendSystemPromptOverride: \(\) => \[withMtcompatSurfaceSegment\(basePreamble, this\.surfaceSegment\(\)\), languageDirective\]/);
   assert.match(agentHost, /setActiveToolsByName/);
   const main = readFileSync(path.join(appRoot, "src/main/main.js"), "utf8");
-  assert.equal((main.match(/getPanelProfileId: \(\) => panelProfileState\.current\(\)\.profileId/g) ?? []).length, 2, "两档 host 都要拿到真实面板档位");
-  assert.match(main, /isTrustedLobbyUrl: url => resolvePanelProfile\(url\)\?\.id === PAGE_PROFILES\.mtcompat\.id/, "大厅客户端复用面板 override 判定");
+  assert.equal((main.match(/getPanelProfileId: \(\) => \{/g) ?? []).length, 1, "统一 host 工厂只有一个按会话取档入口");
+  assert.match(main, /\(id \? browserAdapter\.profileIdForSession\(id\) : browserAdapter\.activeProfileId\(\)\)/, "host 必须读取自己浏览器空间的真实面板档位");
+  const adapter = readFileSync(path.join(appRoot, "src/main/main-browser-adapter.js"), "utf8");
+  assert.match(adapter, /isTrustedLobbyUrl: \(url\) => resolveExplicitProfile\(url\)\?\.id === PAGE_PROFILES\.mtcompat\.id/, "大厅客户端复用面板 override 判定");
 });
 
 test("产物路径默认落在 generated/（构建产物目录，随包分发）", () => {

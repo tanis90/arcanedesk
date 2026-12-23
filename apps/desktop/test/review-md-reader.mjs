@@ -34,6 +34,7 @@ const evidenceUrl = (url) => {
 };
 const readyFile = path.join(scratch, "review-ready.txt");
 const doneFile = path.join(scratch, "review-done.txt");
+const readyTimeoutMs = Number(process.env.ARCANE_SMOKE_TIMEOUT_MS ?? 120000);
 
 const reservation = net.createServer();
 await new Promise(resolve => reservation.listen(0, "127.0.0.1", resolve));
@@ -119,7 +120,7 @@ let chat = null;
 let readerSession = null;
 let foundrySession = null;
 try {
-  await until(() => existsSync(readyFile), "the app prepared the campaign directory", 120000);
+  await until(() => existsSync(readyFile), "the app prepared the campaign directory", readyTimeoutMs);
   await until(async () => Boolean(await chatTarget()), "the chat page shows up as a CDP target");
   chat = await connect((await chatTarget()).webSocketDebuggerUrl);
   await chat.call("Page.enable");

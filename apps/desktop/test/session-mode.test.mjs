@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, mkdirSync, readFileSync, symlinkSync } from "node:fs";
+import { existsSync, mkdtempSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -7,11 +7,17 @@ import test from "node:test";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
 import {
   ARCANE_SESSION_MARKER,
+  attachUnifiedSession,
   claimSessionMode,
+  claimUnifiedSession,
+  createUnifiedSessionManager,
   isDescendantPath,
   isPathInside,
+  openUnifiedSessionManager,
   readSessionMode,
+  readUnifiedStoredSession,
   sessionDirForMode,
+  sessionDirectoryForPath,
   SessionModeError,
 } from "../src/main/session-mode.js";
 
@@ -72,7 +78,7 @@ test("stores the mode marker inside Pi JSONL on first assistant flush", () => {
 
   appendPersistedTurn(manager, "prep");
   assert.equal(existsSync(sessionFile), true);
-  const lines = readFileSync(sessionFile, "utf8").trim().split("\n").map(JSON.parse);
+  const lines = readFileSync(sessionFile, "utf8").trim().split("\n").map(line => JSON.parse(line));
   assert.equal(lines[0].type, "session");
   assert.equal(lines[1].type, "custom");
   assert.equal(lines[1].customType, ARCANE_SESSION_MARKER);
@@ -173,4 +179,87 @@ test("directory containment has the same boundary semantics on Windows and POSIX
     false
   );
   assert.equal(isDescendantPath(path.posix, posixRoot, "/Users/dm/.pi/agent/sessions/arcane-desktop-prep/session.jsonl"), false);
+});
+
+
+/**
+ * @param {string} file
+ * @param {Record<string, any>} header
+ * @param {"prep" | "combat"} mode
+ * @param {string[]} [messages]
+ * @returns {string}
+ */
+function writeRawSession(file, header, mode, messages = []) {
+  mkdirSync(path.dirname(file), { recursive: true });
+  const lines = [
+    { type: "session", ...header },
+    { type: "custom", customType: ARCANE_SESSION_MARKER, data: { mode, schemaVersion: 1 } },
+    ...messages.map(content => ({ type: "message", message: { role: "user", content, timestamp: 1 } })),
+  ];
+  writeFileSync(file, lines.map(line => JSON.stringify(line)).join("\n") + "\n");
+  return file;
+}
+
+test("unified claim: new sessions land in prep with prep marker; historical combat opens at original path", () => {
+  const { agentDir, cwdA, combatDir } = tempLayout();
+  const created = createUnifiedSessionManager({ cwd: cwdA, agentDir, SessionManager });
+  const file = created.getSessionFile();
+  assert.equal(sessionDirectoryForPath(agentDir, file), "prep");
+  assert.equal(readSessionMode(created), "prep");
+  assert.equal(existsSync(file), true, "new unified session identity is persisted before first turn");
+
+  const combat = SessionManager.create(cwdA, combatDir);
+  claimSessionMode(combat, "combat");
+  appendPersistedTurn(combat, "historical-combat");
+  const combatFile = combat.getSessionFile();
+  const before = readFileSync(combatFile, "utf8");
+
+  const opened = openUnifiedSessionManager({ sessionPath: combatFile, agentDir, SessionManager });
+  assert.equal(opened.getSessionFile(), combatFile);
+  assert.equal(readSessionMode(opened), "combat");
+  assert.equal(readFileSync(combatFile, "utf8"), before, "opening history never rewrites it");
+  assert.equal(claimUnifiedSession(opened, { agentDir }).sourceMode, "combat");
+  assert.equal(attachUnifiedSession(opened, { agentDir }).mode, "combat");
+
+  const externalDir = mkdtempSync(path.join(tmpdir(), "arcane-external-"));
+  const external = SessionManager.create(cwdA, externalDir);
+  claimSessionMode(external, "combat");
+  appendPersistedTurn(external, "external");
+  assert.throws(
+    () => openUnifiedSessionManager({ sessionPath: external.getSessionFile(), agentDir, SessionManager }),
+    (error) => error instanceof SessionModeError && error.code === "SESSION_PATH_OUTSIDE_UNIFIED_DIR"
+  );
+});
+
+test("unified directory rules: combat dir only combat; prep dir prep or historical combat fork; external rejected", () => {
+  const { agentDir, cwdA, combatDir, prepDir } = tempLayout();
+  const combatFile = writeRawSession(path.join(combatDir, "combat.jsonl"), { id: "combat-1", cwd: cwdA }, "combat");
+  const prepFile = writeRawSession(path.join(prepDir, "prep.jsonl"), { id: "prep-1", cwd: cwdA }, "prep");
+  assert.equal(readUnifiedStoredSession({ agentDir, sessionPath: combatFile }).sourceMode, "combat");
+  assert.equal(readUnifiedStoredSession({ agentDir, sessionPath: prepFile }).sourceMode, "prep");
+
+  const prepInCombat = writeRawSession(path.join(combatDir, "wrong.jsonl"), { id: "wrong-1", cwd: cwdA }, "prep");
+  assert.throws(() => readUnifiedStoredSession({ agentDir, sessionPath: prepInCombat }), { code: "SESSION_SOURCE_REJECTED" });
+
+  const strayCombat = writeRawSession(path.join(prepDir, "stray.jsonl"), { id: "stray-1", cwd: cwdA }, "combat");
+  assert.throws(() => readUnifiedStoredSession({ agentDir, sessionPath: strayCombat }), { code: "SESSION_SOURCE_REJECTED" });
+
+  const forkedCombat = writeRawSession(
+    path.join(prepDir, "forked.jsonl"),
+    { id: "forked-1", cwd: cwdA, parentSession: path.resolve(combatFile) },
+    "combat",
+    ["forked"]
+  );
+  assert.equal(readUnifiedStoredSession({ agentDir, sessionPath: forkedCombat }).sourceMode, "combat");
+  const manager = openUnifiedSessionManager({ sessionPath: forkedCombat, agentDir, SessionManager });
+  assert.equal(claimUnifiedSession(manager, { agentDir }).sourceMode, "combat");
+
+  const externalDir = mkdtempSync(path.join(tmpdir(), "arcane-external-"));
+  const external = writeRawSession(path.join(externalDir, "outside.jsonl"), { id: "outside-1", cwd: cwdA }, "combat");
+  assert.throws(() => readUnifiedStoredSession({ agentDir, sessionPath: external }), { code: "SESSION_PATH_OUTSIDE_UNIFIED_DIR" });
+
+  assert.throws(() => claimUnifiedSession(SessionManager.create(cwdA, combatDir), { agentDir }), { code: "SESSION_SOURCE_REJECTED" });
+  const unmarked = path.join(prepDir, "unmarked.jsonl");
+  writeFileSync(unmarked, JSON.stringify({ type: "session", id: "unmarked", cwd: cwdA }) + "\n");
+  assert.throws(() => claimUnifiedSession(SessionManager.open(unmarked, prepDir), { agentDir }), { code: "SESSION_MODE_MISSING" });
 });

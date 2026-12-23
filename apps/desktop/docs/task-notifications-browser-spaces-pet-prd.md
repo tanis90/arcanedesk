@@ -5,6 +5,7 @@
 > Chat 与 Chrome/Foundry 浏览器空间解耦、桌宠及轻量对话。本文是四项需求的统一产品与验收口径；
 > 实施时可按第 12 节拆分。
 > 可交互设计稿：[统一助手体验原型](prototypes/agent-experience/index.html)（离线 HTML，包含五个评审场景）。
+> 技术方案：[统一助手体验技术方案](agent-experience-technical-plan.md)。
 
 ## 1. 背景
 

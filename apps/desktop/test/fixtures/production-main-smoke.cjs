@@ -8,7 +8,6 @@ const path = require("node:path");
 const assert = require("node:assert/strict");
 const crashPhase = process.argv.find(arg => arg.startsWith("--crash-phase="))?.split("=")[1];
 const panelUi = process.argv.includes("--panel-ui");
-const panelSwitchProbe = process.argv.includes("--panel-switch-probe");
 const mdReader = process.argv.includes("--md-reader");
 const mdReaderReview = process.argv.includes("--md-reader-review");
 const sidebarRestart = process.argv.includes("--sidebar-restart");
@@ -138,7 +137,8 @@ const server = http.createServer(async (req, res) => {
 });
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 async function until(check, label) {
-  const deadline = Date.now() + 30000;
+  const stepTimeoutMs = Number(process.env.ARCANE_SMOKE_STEP_TIMEOUT_MS ?? 30000);
+  const deadline = Date.now() + stepTimeoutMs;
   while (Date.now() < deadline) { if (await check()) return; await sleep(40); }
   throw new Error(`Timed out: ${label}`);
 }
@@ -179,7 +179,6 @@ app.on("will-quit", () => {
       return;
     }
     if (panelUi) { assert.equal(requests.length, 0); console.log("PASS panel UI: real connection retry, right-pane failure, agent recovery and reload"); return; }
-    if (panelSwitchProbe) { assert.equal(requests.length, 0); return; }
     if (mdReader) { assert.equal(requests.length, 0); console.log("PASS md reader: note click opens the right pane, both exits, Foundry takeover with keep-alive and the error pages"); return; }
     if (foundryScenario) {
       assert.deepEqual(requests, ["A", "B", "A"]);
@@ -271,21 +270,17 @@ app.on("quit", () => {
     await require("./tray-lifecycle.cjs")({ window, host:hostB, evaluate, ui, until, sleep, menu:() => menu, prompts, beforeExit:() => {finalExit=true;} });
     return;
   }
-  await evaluate('switchMode("prep")');
+  await evaluate('window.arcane.setMode("prep")');
   await ui('modeContext().mode === "prep" && workspaceReady.has(selectedSessionId)');
   if (panelUi) {
     await require("./panel-ui.cjs")({ window, evaluate, ui, until });
     finalExit = true; app.quit(); return;
   }
-  if (mdReader || mdReaderReview || panelSwitchProbe) {
+  if (mdReader || mdReaderReview) {
     // 阅读器的 resolve 基准是当前会话的工作目录(spec §4.2),所以先把备团目录指到 scratch 里。
     pickedDirectory = path.join(scratch, "campaign"); mkdirSync(pickedDirectory, { recursive: true });
     assert.equal((await evaluate('window.arcane.prepChooseDir(modeContext())')).ok, true);
     await ui('workspaceReady.has(selectedSessionId) && !restoringView');
-    if (panelSwitchProbe) {
-      await require("./panel-switch-probe.cjs")({ window, evaluate, ui, until, sleep, project: pickedDirectory });
-      finalExit = true; app.quit(); return;
-    }
     if (mdReaderReview) {
       // CDP 验收(test/review-md-reader.mjs)从进程外驱动:这里只把现场准备好然后待命。
       // 笔记写在真的磁盘上,点击、换页、Esc 全部由 runner 通过 CDP 发——
@@ -473,9 +468,8 @@ app.on("quit", () => {
     await evaluate('input.value = "production-B"; submit()');
     await ui('busy && messages.textContent.includes("B partial")');
     assert.equal(await evaluate('document.getElementById("conversation-retry").hidden'), true);
-    await evaluate('switchMode("combat")');
-    await ui('modeContext().mode === "combat" && workspaceReady.has(selectedSessionId)');
-    await evaluate('switchMode("prep")');
+    await openHost(hostB);
+    await ui(`selectedSessionId === ${JSON.stringify(hostB.describeCurrent().id)} && workspaceReady.has(selectedSessionId) && modeContext().mode === "prep"`);
     await openHost(a);
     await ui('busy && !document.getElementById("conversation-retry").hidden');
     const reloaded = new Promise(resolve => window.webContents.once("did-finish-load", resolve));
@@ -611,20 +605,23 @@ app.on("quit", () => {
     await until(() => existsSync(toolStarted), "real PowerShell process entered its wait");
     await ui('toolCards.get("long-tool")?.card.classList.contains("running")');
     const startedAt = await evaluate('toolCards.get("long-tool").startAt');
-    await evaluate('switchMode("combat")');
-    await ui('modeContext().mode === "combat" && workspaceReady.has(selectedSessionId)');
-    await evaluate('input.value = "combat draft during tool"; input.dispatchEvent(new Event("input"));');
+    await openHost(hostA);
+    await ui(`selectedSessionId === ${JSON.stringify(idA)} && busy && workspaceReady.has(${JSON.stringify(idA)}) && modeContext().mode === "prep"`);
+    await evaluate('input.value = "A draft during tool"; input.dispatchEvent(new Event("input"));');
     assert.ok(hostB.busy);
-    await evaluate('switchMode("prep")');
+    await openHost(hostB);
     await ui(`selectedSessionId === ${JSON.stringify(idB)} && toolCards.get("long-tool")?.card.classList.contains("running")`);
     assert.equal(await evaluate('toolCards.get("long-tool").startAt'), startedAt);
+    assert.equal(await evaluate("input.value"), "", "another session draft does not leak into B");
     await openHost(hostA);
-    await ui(`selectedSessionId === ${JSON.stringify(idA)} && busy`);
-    await evaluate('stop.click(); switchMode("combat")');
-    await ui('modeContext().mode === "combat" && input.value === "combat draft during tool"');
+    await ui(`selectedSessionId === ${JSON.stringify(idA)} && input.value === "A draft during tool"`);
+    await evaluate('stop.click()');
+    await openHost(hostB);
+    await ui(`selectedSessionId === ${JSON.stringify(idB)} && toolCards.get("long-tool")?.card.classList.contains("running")`);
     await until(() => hostA.tasks.task.state === "stopped", "A stopped independently");
     assert.ok(hostB.busy, "stopping A cannot stop B's shell");
-    await evaluate('switchMode("prep")');
+    await openHost(hostA);
+    await ui(`selectedSessionId === ${JSON.stringify(idA)} && input.value === "A draft during tool"`);
     await openHost(hostB);
     await ui(`selectedSessionId === ${JSON.stringify(idB)} && toolCards.get("long-tool")?.card.classList.contains("running")`);
     const reloaded = new Promise(resolve => window.webContents.once("did-finish-load", resolve));
@@ -649,14 +646,11 @@ app.on("quit", () => {
   await ui(`selectedSessionId === ${JSON.stringify(idA)} && busy && messages.textContent.includes("A partial")`);
   assert.equal(await evaluate('document.querySelectorAll(".streaming").length'), 1);
   await openHost(hostB);
-  await ui(`selectedSessionId === ${JSON.stringify(idB)} && busy && messages.textContent.includes("B partial")`);
-  await evaluate('switchMode("combat")');
-  await ui('modeContext().mode === "combat" && workspaceReady.has(selectedSessionId)');
-  await evaluate('input.value = "combat draft"; input.dispatchEvent(new Event("input"));');
+  await ui(`selectedSessionId === ${JSON.stringify(idB)} && busy && messages.textContent.includes("B partial") && modeContext().mode === "prep"`);
+  await evaluate('input.value = "B draft"; input.dispatchEvent(new Event("input"));');
   streams.get("A").finish();
   await until(() => hostA.tasks.task.state === "completed", "background A completed");
-  assert.equal(await evaluate("input.value"), "combat draft");
-  await evaluate('switchMode("prep")');
+  assert.equal(await evaluate("input.value"), "B draft");
   await ui(`selectedSessionId === ${JSON.stringify(idB)} && messages.textContent.includes("B partial")`);
   await openHost(hostA);
   await ui(`selectedSessionId === ${JSON.stringify(idA)} && !busy && messages.textContent.includes("A final result")`);

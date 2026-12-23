@@ -19,17 +19,22 @@ app.whenReady().then(async () => {
   const sessions = new Map([ ["A", { name: "今晚的冒险素材", mode: "prep" }], ["B", { name: "支线剧情", mode: "prep" }], ["C", { name: "战场态势", mode: "combat" }] ]);
   for (const [id, value] of sessions) Object.assign(value, { id, path: `${id}.jsonl`, history: [], task: null, attentions: [],
     projection: new SessionProjection({ sessionId: id, epoch: "activity-test" }) });
-  let mode = "prep", selected = "B", generation = 0, focused = false, notices = 0;
+  let selected = "B", generation = 0, focused = false, notices = 0;
   const emit = event => window.webContents.send("arcane:event", event);
   let panelNavigations = 0;
   const submissions = [];
   let notificationBroker;
   const nativeNotifications = [];
-  const center = new ActivityCenter({ file: path.join(scratch, "activity.json"), describe: id => sessions.get(id), foreground: id => focused && selected === id,
+  const describe = id => {
+    const row = sessions.get(id);
+    return row ? { ...row, mode: "prep", sourceMode: row.mode } : null;
+  };
+  const center = new ActivityCenter({ file: path.join(scratch, "activity.json"), describe, foreground: id => focused && selected === id,
     emit, notify: notice => { notices++; emit({ type: "activity_notice", notice }); notificationBroker?.deliver(notice); } });
   notificationBroker = new DesktopNotifications({ file: path.join(scratch, "notifications.json"),
-    supported: () => true, foreground: () => focused, lookup: id => center.get(id), text: kind => kind,
-    activate: () => { focused = true; emit({ type: "notification_target" }); },
+    supported: () => true, foreground: () => focused, currentSession: () => selected, lookup: id => center.get(id),
+    text: kind => kind, emit,
+    activate: () => { focused = true; },
     create: options => {
       const native = new EventEmitter(); native.options = options;
       native.show = () => {}; native.close = () => native.emit("close");
@@ -37,16 +42,19 @@ app.whenReady().then(async () => {
     } });
   function snapshot(id) {
     const row = sessions.get(id);
-    return { ok: true, session: { id, name: row.name, path: row.path }, mode: row.mode, generation,
+    return { ok: true, session: { id, name: row.name, path: row.path }, mode: "prep", sourceMode: row.mode, generation,
       history: row.history, task: row.task, busy: row.task?.state === "running" || row.task?.state === "waiting_user",
       attentions: row.attentions, inputs: row.inputs ?? [], inFlight: row.projection.snapshot() };
   }
+  const navigationRows = () => [...sessions.values()].map(s => ({
+    id: s.id, name: s.name, path: s.path, mode: "prep", sourceMode: s.mode,
+    projectKey: s.mode, cwd: "C:/test/" + s.mode, activity: center.get(s.id) }));
   function send(id, payload) {
     const row = sessions.get(id);
     if (payload.type === "task_state") row.task = payload.task;
     if (payload.type === "message") row.history.push({ role: payload.role, text: payload.text, ts: Number(payload.key.split(":")[1]) });
     if (payload.type === "attention") row.attentions = [payload.attention];
-    const event = row.projection.publish({ ...payload, taskId: row.task?.id, mode: row.mode });
+    const event = row.projection.publish({ ...payload, taskId: row.task?.id, mode: "prep" });
     emit(event); center.observe(event);
   }
   const channels = [...readFileSync(path.join(desktop, "preload.cjs"), "utf8").matchAll(/invoke\("([^"]+)"/g)].map(match => match[1]);
@@ -57,6 +65,9 @@ app.whenReady().then(async () => {
     if (channel === "notifications:get") return { ok: true, ...notificationBroker.status() };
     if (channel === "notifications:set") return notificationBroker.setEnabled(input);
     if (channel === "notifications:take-target") return notificationBroker.takeTarget();
+    if (channel === "notifications:click-toast") return notificationBroker.clickToast(input);
+    if (channel === "notifications:dismiss-toast") { notificationBroker.dismissToast(input); return { ok: true }; }
+    if (channel === "notifications:requeue-target") return { ok: notificationBroker.requeueTarget(input) };
     if (channel === "activity:snapshot") return { ok: true, ...center.snapshot() };
     if (channel === "activity:opened") return center.opened(input);
     if (channel === "chat:prompt") {
@@ -67,14 +78,16 @@ app.whenReady().then(async () => {
     }
     if (channel === "sessions:current") return snapshot(selected);
     if (channel === "sessions:snapshot") return snapshot(input);
-    if (channel === "sessions:navigation") return { ok: true, sessions: [...sessions.values()].map(s => ({ id: s.id, name: s.name, path: s.path, mode: s.mode, projectKey: s.mode, cwd: "C:/test/" + s.mode, activity: center.get(s.id) })) };
-    if (channel === "sessions:list") return { sessions: [...sessions.values()].filter(s => s.mode === input.mode).map(s => ({ id: s.id, name: s.name, path: s.path, active: s.id === selected, messageCount: s.history.length })) };
-    if (channel === "mode:set") {
-      mode = input; generation++;
-      if (sessions.get(selected).mode !== mode) selected = mode === "prep" ? "B" : "C";
-      return snapshot(selected);
+    if (channel === "sessions:navigation") return { ok: true, sessions: navigationRows() };
+    if (channel === "sessions:list") return { ok: true, sessions: [...sessions.values()].map(s => ({ id: s.id, name: s.name, path: s.path, mode: "prep", sourceMode: s.mode, active: s.id === selected, messageCount: s.history.length })) };
+    if (channel === "mode:get") return { mode: "prep", generation };
+    if (channel === "mode:set") return { ...snapshot(selected), generation, requestedMode: "prep", stale: false };
+    if (channel === "sessions:open") {
+      selected = input?.sessionId && sessions.has(input.sessionId)
+        ? input.sessionId : String(input?.path ?? "").split(".")[0];
+      generation++;
+      return { ...snapshot(selected), generation, requestedMode: "prep", stale: false };
     }
-    if (channel === "sessions:open") { selected = input.path.split(".")[0]; return snapshot(selected); }
     if (channel === "voice:get-config") return { enabled: false };
     if (channel === "ui:get-locale") return { pref: "zh-CN", resolved: "zh-CN" };
     if (channel === "slash:list") return { skills: [], templates: [], commands: [] };
@@ -135,6 +148,8 @@ app.whenReady().then(async () => {
     await evaluate('input.value = "B 的草稿"; input.dispatchEvent(new Event("input")); input.focus();');
     send("A", { type: "message", role: "assistant", key: "assistant:101", text: "已准备好今晚的冒险素材：古堡主线与商队支线。" });
     send("A", { type: "task_state", task: { id: "task-A", state: "completed" } });
+    assert.equal(nativeNotifications.length, 1, "notifications default on: background completion emits an OS notification");
+    assert.equal(nativeNotifications[0].options.body, "completed");
     await until('activityView.rows.get("A")?.unread === true');
     assert.equal(await evaluate('selectedSessionId'), "B");
     assert.equal(await evaluate('input.value'), "B 的草稿");
@@ -149,8 +164,10 @@ app.whenReady().then(async () => {
     await capture("activity-wide-latest");
     assert.equal(center.get("A").state, "completed");
     assert.equal(await evaluate('!document.getElementById("activity-notice")'), true);
-    await evaluate('switchMode("combat")');
+    await evaluate('openActivity(navigationView.rows.get("C"))');
     await until('selectedSessionId === "C" && activityReady');
+    assert.equal(await evaluate('modeContext().mode'), "prep");
+    assert.equal(await evaluate('navigationView.rows.get("C").sourceMode'), "combat");
     send("B", { type: "task_state", task: { id: "task-B", state: "running" } });
     send("B", { type: "attention", attention: { id: "question-B", taskId: "task-B", question: "支线发生在哪里？", options: ["森林", "村庄"], state: "pending" } });
     send("B", { type: "task_state", task: { id: "task-B", state: "waiting_user" } });
@@ -160,6 +177,8 @@ app.whenReady().then(async () => {
     await evaluate('document.querySelector(".session-item[data-session-id=B] .s-body").click()');
     await until('selectedSessionId === "B" && !!document.querySelector("[data-attention-id=question-B] textarea")');
     assert.equal(await evaluate('currentMode'), "prep");
+    assert.equal(await evaluate('modeContext().mode'), "prep");
+    assert.equal(await evaluate('navigationView.rows.get("B").sourceMode'), "prep");
     assert.equal(await evaluate('input.value'), "B 的草稿");
     await capture("activity-wide-question");
     window.setSize(480, 820);
@@ -186,22 +205,39 @@ app.whenReady().then(async () => {
     center.flush();
     await until('activityView.rows.get("A").taskId === "task-A2" && !activityView.loading');
     await evaluate('refreshNotificationSettings()');
-    assert.equal(await evaluate('notificationsSwitch.getAttribute("aria-checked")'), "false");
+    assert.equal(await evaluate('notificationsSwitch.getAttribute("aria-checked")'), "true");
+    assert.equal(notificationBroker.enabled, true);
+    await evaluate('notificationsSwitch.click()');
+    await until('notificationsSwitch.getAttribute("aria-checked") === "false"');
+    assert.equal(notificationBroker.enabled, false);
     await evaluate('notificationsSwitch.click()');
     await until('notificationsSwitch.getAttribute("aria-checked") === "true"');
     assert.equal(notificationBroker.enabled, true);
     focused = false;
     send("A", { type: "task_state", task: { id: "task-A2", state: "completed" } });
-    assert.equal(nativeNotifications.length, 1);
+    assert.equal(nativeNotifications.length, 2);
     assert.equal(await evaluate('selectedSessionId'), "B");
-    nativeNotifications[0].emit("click");
+    nativeNotifications[1].emit("click");
     await until('selectedSessionId === "A" && !openingNotification');
+    assert.equal(notificationBroker.takeTarget(), null);
+    // Foreground cross-session notice routes to the in-app toast and two-stage clickToast target.
+    await evaluate('openActivity(navigationView.rows.get("B"))');
+    await until('selectedSessionId === "B" && workspaceReady.has("B")');
+    focused = true;
+    send("A", { type: "task_state", task: { id: "task-A3", state: "running" } });
+    send("A", { type: "task_state", task: { id: "task-A3", state: "completed" } });
+    await until('taskToasts.size === 1 && !toastStack.hidden');
+    assert.equal(nativeNotifications.length, 2, "foreground cross-session notice uses an in-app toast instead of OS notification");
+    await evaluate('document.querySelector("#toast-stack .toast .t-main").click()');
+    await until('selectedSessionId === "A" && !openingNotification');
+    assert.equal(await evaluate('taskToasts.size'), 0, "claimed toast is dismissed after main validates the target");
     assert.equal(notificationBroker.takeTarget(), null);
     focused = false;
     sessions.get("B").attentions = [];
     send("B", { type: "task_state", task: { id: "task-B-native", state: "completed" } });
+    assert.equal(nativeNotifications.length, 3);
     await evaluate('activityReady = false');
-    nativeNotifications[1].emit("click");
+    nativeNotifications[2].emit("click");
     const rebuilt = new Promise(resolve => window.webContents.once("did-finish-load", resolve));
     window.reload(); await rebuilt;
     await until('selectedSessionId === "B" && activityReady && !openingNotification');

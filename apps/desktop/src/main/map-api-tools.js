@@ -58,7 +58,9 @@ function rejection(code, message, extra = {}) {
 }
 
 function requirePrep(host) {
-  if (host.profile?.mode !== "prep") throw new Error("PROFILE_MISMATCH: Map API tools are only available in prep mode");
+  if (host.profile?.mode !== "prep") {
+    throw new Error("PROFILE_MISMATCH: Map API tools require a session with mt-compat page capabilities");
+  }
 }
 
 function callPageRuntime(host, action, args, options) {

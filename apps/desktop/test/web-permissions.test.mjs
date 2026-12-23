@@ -298,3 +298,399 @@ test("display capture cancellation returns an empty stream selection", async () 
   assert.deepEqual(streams, {});
   assert.equal(events.at(-1).reason, "navigation");
 });
+
+// ---------- multi-session isolation ----------
+
+function multiSessionPolicyFixture({ sameOrigin = false, requestTimeoutMs = 5_000 } = {}) {
+  const store = tempStore().store;
+  const chat = { id: 1 };
+  const wcA = { id: 2 };
+  const wcB = { id: 3 };
+  const originA = "https://a.example";
+  const originB = sameOrigin ? "https://a.example" : "https://b.example";
+  const sessions = new Map([
+    [wcA, { sessionId: "A", origin: originA, generation: 11 }],
+    [wcB, { sessionId: "B", origin: originB, generation: 22 }],
+  ]);
+  const events = [];
+  const backgroundEvents = [];
+  let foreground = "A";
+  let nextId = 0;
+  const policy = new WebPermissionPolicy({
+    store,
+    getChatWebContents: () => chat,
+    resolveSession: (webContents) => sessions.get(webContents) ?? null,
+    getFoundryOrigin: () => null,
+    sendToRenderer: (event) => events.push(event),
+    isSessionForeground: (sessionId) => sessionId === foreground,
+    onBackgroundRequest: (event) => backgroundEvents.push(event),
+    idFactory: () => `multi-${++nextId}`,
+    requestTimeoutMs,
+    log: () => {},
+  });
+  const details = (origin) => ({
+    isMainFrame: true,
+    requestingUrl: `${origin}/game`,
+    securityOrigin: origin,
+  });
+  return {
+    store,
+    chat,
+    wcA,
+    wcB,
+    originA,
+    originB,
+    sessions,
+    events,
+    backgroundEvents,
+    policy,
+    details,
+    setForeground: (id) => { foreground = id; },
+  };
+}
+
+test("permissions are scoped by session: cancellation, grants, and background routing do not leak", () => {
+  const f = multiSessionPolicyFixture();
+  let grantA;
+  let grantB;
+  f.policy.request(f.wcA, "clipboard-read", (value) => { grantA = value; }, f.details(f.originA));
+  const promptA = f.events.at(-1);
+  assert.equal(promptA.type, "permission_request");
+  assert.equal(promptA.sessionId, "A");
+  assert.equal(promptA.generation, 11);
+  assert.equal(promptA.background, undefined);
+  assert.equal(f.backgroundEvents.length, 0);
+
+  // Background request from B does not pop into foreground A's chat.
+  f.policy.request(f.wcB, "clipboard-read", (value) => { grantB = value; }, f.details(f.originB));
+  const promptB = f.events.at(-1);
+  assert.equal(promptB.sessionId, "B");
+  assert.equal(promptB.generation, 22);
+  assert.equal(promptB.background, true);
+  assert.equal(f.backgroundEvents.length, 1);
+  assert.equal(f.backgroundEvents[0].sessionId, "B");
+
+  assert.equal(f.policy.pendingRequestsFor("A").length, 1);
+  assert.equal(f.policy.pendingRequestsFor("B").length, 1);
+  assert.equal(f.policy.pendingRequestsFor("C").length, 0);
+
+  // Navigating A cancels only A's pending request.
+  f.policy.cancelSession("A", "navigation");
+  assert.equal(grantA, false);
+  assert.equal(grantB, undefined);
+  assert.equal(f.policy.pendingRequestsFor("A").length, 0);
+  assert.equal(f.policy.pendingRequestsFor("B").length, 1);
+
+  // Switching back re-pushes B's pending card as a snapshot.
+  const beforeSnapshot = f.events.length;
+  assert.equal(f.policy.emitPendingSnapshot("B"), 1);
+  assert.equal(f.events.length, beforeSnapshot + 1);
+  assert.equal(f.events.at(-1).requestId, promptB.requestId);
+  assert.equal(f.events.at(-1).sessionId, "B");
+  assert.equal(f.policy.emitPendingSnapshot("A"), 0);
+
+  // Granting session B does not grant session A.
+  assert.deepEqual(f.policy.respond(promptB.requestId, "allow-session"), { ok: true, granted: true });
+  assert.equal(grantB, true);
+  assert.equal(f.policy.check(f.wcB, "clipboard-read", f.originB, { isMainFrame: true }), true);
+  assert.equal(f.policy.check(f.wcA, "clipboard-read", f.originA, { isMainFrame: true }), false);
+
+  // Explicit session clear drops B's grants/denials without touching A's taint.
+  f.policy.clearSession("B", "session-deleted");
+  assert.equal(f.policy.check(f.wcB, "clipboard-read", f.originB, { isMainFrame: true }), false);
+});
+
+test("same-origin persistent decisions stay shared while temporary grants stay per session", () => {
+  const f = multiSessionPolicyFixture({ sameOrigin: true });
+  let grantedA;
+  f.policy.request(f.wcA, "notifications", (value) => { grantedA = value; }, f.details(f.originA));
+  const promptA = f.events.at(-1);
+  f.setForeground("B");
+  f.policy.request(f.wcB, "notifications", () => {}, f.details(f.originA));
+  const promptB = f.events.at(-1);
+  assert.equal(promptB.sessionId, "B");
+
+  // Session allow on A does not grant B.
+  f.policy.respond(promptA.requestId, "allow-session");
+  assert.equal(grantedA, true);
+  assert.equal(f.policy.check(f.wcB, "notifications", f.originA, { isMainFrame: true }), false);
+
+  // Persisted allow is shared through the store across sessions.
+  f.policy.respond(promptB.requestId, "allow-persist");
+  assert.equal(f.store.get(f.originA, "notifications"), "allow");
+  assert.equal(f.policy.check(f.wcA, "notifications", f.originA, { isMainFrame: true }), true);
+  assert.equal(f.policy.check(f.wcB, "notifications", f.originA, { isMainFrame: true }), true);
+});
+
+test("background permission timeouts do not consume the 3-denial lock", async () => {
+  const f = multiSessionPolicyFixture({ requestTimeoutMs: 10 });
+  f.setForeground("A");
+  const results = [];
+  for (let index = 0; index < 4; index += 1) {
+    f.policy.request(f.wcB, "clipboard-read", (value) => results.push(value), f.details(f.originB));
+    await new Promise((resolve) => setTimeout(resolve, 15));
+  }
+  assert.deepEqual(results, [false, false, false, false]);
+  assert.equal(f.events.filter((event) => event.type === "permission_request").length, 4,
+    "timeouts must not silence further prompts");
+  assert.equal(f.events.filter((event) => event.type === "permission_resolved" && event.reason === "timeout").length, 4);
+
+  // Explicit user denials still lock that session after 3 refusals.
+  const fresh = multiSessionPolicyFixture();
+  for (let index = 0; index < 3; index += 1) {
+    fresh.policy.request(fresh.wcA, "clipboard-read", () => {}, fresh.details(fresh.originA));
+    const prompt = fresh.events.filter((event) => event.type === "permission_request").at(-1);
+    fresh.policy.respond(prompt.requestId, "deny");
+  }
+  const promptsBefore = fresh.events.filter((event) => event.type === "permission_request").length;
+  let locked;
+  fresh.policy.request(fresh.wcA, "clipboard-read", (value) => { locked = value; }, fresh.details(fresh.originA));
+  assert.equal(locked, false);
+  assert.equal(fresh.events.filter((event) => event.type === "permission_request").length, promptsBefore);
+  // Denial lock on A does not lock B.
+  let bPending;
+  fresh.policy.request(fresh.wcB, "clipboard-read", (value) => { bPending = value; }, fresh.details(fresh.originB));
+  assert.equal(bPending, undefined);
+  assert.equal(fresh.policy.pendingRequestsFor("B").length, 1);
+});
+
+function multiSessionDisplayFixture({ deferredSources = null } = {}) {
+  const makeFrame = (id, origin) => ({
+    parent: null,
+    frameTreeNodeId: id,
+    origin,
+    isDestroyed: () => false,
+  });
+  const frameA = makeFrame(20, "https://a.example");
+  const frameB = makeFrame(30, "https://b.example");
+  const wcA = { mainFrame: frameA, isDestroyed: () => false };
+  const wcB = { mainFrame: frameB, isDestroyed: () => false };
+  const entries = [
+    { sessionId: "A", generation: 1, webContents: wcA, origin: "https://a.example" },
+    { sessionId: "B", generation: 2, webContents: wcB, origin: "https://b.example" },
+  ];
+  const source = {
+    id: "screen:1:0",
+    name: "Screen 1",
+    thumbnail: image("data:image/png;base64,preview"),
+    appIcon: image(""),
+  };
+  const events = [];
+  const backgroundEvents = [];
+  let foreground = "A";
+  let nextId = 0;
+  const controller = new DisplayMediaController({
+    desktopCapturer: {
+      getSources: async () => {
+        if (deferredSources) return deferredSources;
+        return [source];
+      },
+    },
+    listSessions: () => entries,
+    sendToRenderer: (event) => events.push(event),
+    isSessionForeground: (sessionId) => sessionId === foreground,
+    onBackgroundRequest: (event) => backgroundEvents.push(event),
+    platform: "win32",
+    idFactory: () => `display-multi-${++nextId}`,
+    requestTimeoutMs: 5_000,
+    log: () => {},
+  });
+  const requestFor = (frame) => ({
+    frame,
+    securityOrigin: frame.origin,
+    videoRequested: true,
+    audioRequested: true,
+    userGesture: true,
+  });
+  return {
+    controller,
+    entries,
+    events,
+    backgroundEvents,
+    source,
+    requestA: requestFor(frameA),
+    requestB: requestFor(frameB),
+    wcA,
+    wcB,
+    setForeground: (id) => { foreground = id; },
+  };
+}
+
+test("display media cancels only the same session and re-pushes background snapshots", async () => {
+  const f = multiSessionDisplayFixture();
+  let streamA;
+  await f.controller.handle(f.requestA, (value) => { streamA = value; });
+  const promptA = f.events.find((event) => event.type === "display_source_request");
+  assert.equal(promptA.sessionId, "A");
+  assert.equal(promptA.generation, 1);
+  assert.equal(promptA.background, undefined);
+
+  let firstB;
+  await f.controller.handle(f.requestB, (value) => { firstB = value; });
+  const promptB = f.events.filter((event) => event.type === "display_source_request").at(-1);
+  assert.equal(promptB.sessionId, "B");
+  assert.equal(promptB.generation, 2);
+  assert.equal(promptB.background, true);
+  assert.equal(f.backgroundEvents.length, 1);
+  assert.equal(f.backgroundEvents[0].sessionId, "B");
+  assert.equal(f.controller.pendingForSession("A").length, 1);
+  assert.equal(f.controller.pendingForSession("B").length, 1);
+
+  // A second picker in B supersedes only B's chooser; A's stays alive.
+  let secondB;
+  await f.controller.handle(f.requestB, (value) => { secondB = value; });
+  assert.deepEqual(firstB, {});
+  assert.equal(streamA, undefined);
+  assert.equal(f.controller.pendingForSession("A").length, 1);
+  assert.equal(f.controller.pendingForSession("B").length, 1);
+
+  // Snapshot re-push for B does not emit A's picker.
+  const countBefore = f.events.length;
+  assert.equal(f.controller.emitPendingSnapshot("B"), 1);
+  assert.equal(f.events.length, countBefore + 1);
+  assert.equal(f.events.at(-1).type, "display_source_request");
+  assert.equal(f.events.at(-1).sessionId, "B");
+  assert.equal(f.controller.emitPendingSnapshot("C"), 0);
+
+  // Cancel only B; A still pending and can be answered.
+  f.controller.cancelSession("B", "navigation");
+  assert.deepEqual(secondB, {});
+  assert.equal(streamA, undefined);
+  assert.equal(f.controller.pendingForSession("A").length, 1);
+  const resolvedA = f.controller.respond(promptA.requestId, f.source.id, true);
+  assert.deepEqual(resolvedA, { ok: true, granted: true });
+  assert.equal(streamA.video, f.source);
+  assert.equal(f.events.at(-1).type, "display_source_resolved");
+  assert.equal(f.events.at(-1).sessionId, "A");
+});
+
+test("display media rejects a request when its session generation changes while enumerating", async () => {
+  let releaseSources;
+  const deferred = new Promise((resolve) => { releaseSources = resolve; });
+  const f = multiSessionDisplayFixture({ deferredSources: deferred });
+  let streams = "pending";
+  const pending = f.controller.handle(f.requestB, (value) => { streams = value; });
+  // Generation changes before the picker is created (crash/reclaim race).
+  f.entries[1].generation = 3;
+  releaseSources([f.source]);
+  await pending;
+  assert.deepEqual(streams, {});
+  assert.equal(f.controller.pendingForSession("B").length, 0);
+  assert.equal(f.events.filter((event) => event.type === "display_source_request").length, 0);
+});
+
+test("permission snapshot replay includes session/generation, clears background on foreground switch, and never re-registers background notices", () => {
+  const f = multiSessionPolicyFixture();
+  f.setForeground("A");
+  f.policy.request(f.wcB, "clipboard-read", () => {}, f.details(f.originB));
+  const initial = f.events.at(-1);
+  assert.equal(initial.sessionId, "B");
+  assert.equal(initial.generation, 22);
+  assert.equal(initial.background, true);
+  assert.equal(initial.requestId, "multi-1");
+  assert.equal(initial.origin, f.originB);
+  assert.equal(initial.permission, "clipboard-read");
+  assert.equal(initial.canPersist, false);
+  assert.equal(f.backgroundEvents.length, 1);
+
+  // Replay while the session is still background: complete snapshot, no duplicate notice.
+  const beforeReplay = f.events.length;
+  assert.equal(f.policy.emitPendingSnapshot("B"), 1);
+  assert.equal(f.events.length, beforeReplay + 1);
+  const backgroundReplay = f.events.at(-1);
+  assert.equal(backgroundReplay.sessionId, "B");
+  assert.equal(backgroundReplay.generation, 22);
+  assert.equal(backgroundReplay.background, true);
+  assert.equal(backgroundReplay.requestId, initial.requestId);
+  assert.equal(f.backgroundEvents.length, 1, "replay must not register onBackgroundRequest again");
+
+  const pendingWhileBackground = f.policy.pendingRequestsFor("B");
+  assert.equal(pendingWhileBackground.length, 1);
+  assert.equal(pendingWhileBackground[0].sessionId, "B");
+  assert.equal(pendingWhileBackground[0].generation, 22);
+  assert.equal(pendingWhileBackground[0].background, true);
+
+  // Switching back to B clears background on snapshots and replay events.
+  f.setForeground("B");
+  const pendingForeground = f.policy.pendingRequestsFor("B");
+  assert.equal(pendingForeground.length, 1);
+  assert.equal(pendingForeground[0].sessionId, "B");
+  assert.equal(pendingForeground[0].generation, 22);
+  assert.equal("background" in pendingForeground[0], false);
+  const beforeForegroundReplay = f.events.length;
+  assert.equal(f.policy.emitPendingSnapshot("B"), 1);
+  assert.equal(f.events.length, beforeForegroundReplay + 1);
+  const foregroundReplay = f.events.at(-1);
+  assert.equal(foregroundReplay.sessionId, "B");
+  assert.equal(foregroundReplay.generation, 22);
+  assert.equal(foregroundReplay.background, undefined);
+  assert.equal("background" in foregroundReplay, false);
+  assert.equal(foregroundReplay.requestId, initial.requestId);
+  assert.equal(f.backgroundEvents.length, 1, "foreground replay is not a background notice");
+
+  f.policy.respond(initial.requestId, "allow-session");
+  const resolved = f.events.at(-1);
+  assert.equal(resolved.type, "permission_resolved");
+  assert.equal(resolved.sessionId, "B");
+  assert.equal(resolved.generation, 22);
+  assert.equal("background" in resolved, false);
+});
+
+test("display picker snapshots keep full fields and replay without duplicate background notices", async () => {
+  const f = multiSessionDisplayFixture();
+  f.setForeground("A");
+  let streamsB;
+  await f.controller.handle(f.requestB, (value) => { streamsB = value; });
+  const initial = f.events.filter((event) => event.type === "display_source_request").at(-1);
+  assert.equal(initial.sessionId, "B");
+  assert.equal(initial.generation, 2);
+  assert.equal(initial.background, true);
+  assert.equal(initial.origin, "https://b.example");
+  assert.equal(initial.audioAvailable, true);
+  assert.equal(initial.sources.length, 1);
+  assert.equal(initial.requestId, "display-multi-1");
+  assert.equal(f.backgroundEvents.length, 1);
+
+  const pendingBackground = f.controller.pendingForSession("B");
+  assert.equal(pendingBackground.length, 1);
+  assert.equal(pendingBackground[0].sessionId, "B");
+  assert.equal(pendingBackground[0].generation, 2);
+  assert.equal(pendingBackground[0].background, true);
+  assert.equal(pendingBackground[0].sources[0].id, f.source.id);
+
+  // Replay in background: full snapshot, background flag remains, no duplicate notice.
+  const beforeReplay = f.events.length;
+  assert.equal(f.controller.emitPendingSnapshot("B"), 1);
+  assert.equal(f.events.length, beforeReplay + 1);
+  const backgroundReplay = f.events.at(-1);
+  assert.equal(backgroundReplay.background, true);
+  assert.equal(backgroundReplay.sessionId, "B");
+  assert.equal(backgroundReplay.generation, 2);
+  assert.equal(backgroundReplay.sources[0].id, f.source.id);
+  assert.equal(f.backgroundEvents.length, 1, "replay must not register onBackgroundRequest again");
+
+  // Switching back clears background on both snapshot descriptors and replay events.
+  f.setForeground("B");
+  const pendingForeground = f.controller.pendingForSession("B");
+  assert.equal(pendingForeground.length, 1);
+  assert.equal(pendingForeground[0].sessionId, "B");
+  assert.equal(pendingForeground[0].generation, 2);
+  assert.equal("background" in pendingForeground[0], false);
+  assert.equal(pendingForeground[0].sources[0].id, f.source.id);
+  const beforeForegroundReplay = f.events.length;
+  assert.equal(f.controller.emitPendingSnapshot("B"), 1);
+  assert.equal(f.events.length, beforeForegroundReplay + 1);
+  const foregroundReplay = f.events.at(-1);
+  assert.equal(foregroundReplay.sessionId, "B");
+  assert.equal(foregroundReplay.generation, 2);
+  assert.equal("background" in foregroundReplay, false);
+  assert.equal(f.backgroundEvents.length, 1);
+
+  assert.deepEqual(f.controller.respond(initial.requestId, f.source.id, false), { ok: true, granted: true });
+  assert.equal(streamsB.video, f.source);
+  const resolved = f.events.at(-1);
+  assert.equal(resolved.type, "display_source_resolved");
+  assert.equal(resolved.sessionId, "B");
+  assert.equal(resolved.generation, 2);
+  assert.equal("background" in resolved, false);
+});

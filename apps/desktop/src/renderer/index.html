@@ -45,6 +45,9 @@
       --scroll: #3a362f;
       --scroll-hover: #57503f;
       --shadow: rgba(0, 0, 0, 0.4);
+      --pet: #1783ff;
+      --pet-deep: #0d6ae0;
+      --pet-halo: rgba(23, 131, 255, 0.16);
       --mono: "Cascadia Code", Consolas, "JetBrains Mono", monospace;
       --font-ui: "Segoe UI", "Microsoft YaHei", system-ui, "Segoe UI Emoji", "Noto Color Emoji", sans-serif;
       --font-display: "Palatino Linotype", "Book Antiqua", Georgia, "Songti SC", "STSong", "SimSun", serif;
@@ -125,37 +128,18 @@
        右侧给系统 overlay 三键让位(3 × ~46px) */
     :root[data-frameless="1"] .chat-header { -webkit-app-region: drag; padding-right: 152px; }
     :root[data-frameless="1"] .chat-header button,
-    :root[data-frameless="1"] .chat-header .chip,
-    :root[data-frameless="1"] .chat-header .seg-switch { -webkit-app-region: no-drag; }
-    /* Win 无标题栏 + 面板打开:右屏顶部的标题栏延伸带,与天头同色同高同发丝线,
-       拼成一整条标题栏;系统 overlay 三键落在带上。Foundry view 从带下沿
-       开始(main 侧 layoutViews 的 topOffset),右上 UI 不再被三键压住。
-       带宽 = --panel-w(applyPanelLayout 维护 = Foundry view 宽度),整条可拖拽。 */
-    #panel-titlebar { display: none; }
-    :root[data-frameless="1"] body.with-panel #panel-titlebar {
-      display: block;
-      position: fixed;
-      top: 0;
-      right: 0;
-      width: var(--panel-w, 0);
-      height: var(--titlebar-h);
-      background: var(--bg-soft);
-      border-bottom: 1px solid var(--border-soft);
-      -webkit-app-region: drag;
-      z-index: 40;
+    :root[data-frameless="1"] .chat-header .chip { -webkit-app-region: no-drag; }
+    /* 全宽 36px 顶栏之下是内容区;右屏原生 WebContentsView 从顶栏下沿开始,
+       左栏容器 app-body 通过 --panel-w 让出面板宽度。 */
+    .app-body {
+      position: relative;
+      flex: 1;
+      min-height: 0;
+      width: calc(100% - var(--panel-w, 0px));
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
     }
-    /* 悬浮切换丸(独立原生 view)与这条拖拽带重叠;Windows 拖拽区在窗口级命中
-       (HTCAPTION),会先于药丸 view 把点击吞掉,导致药丸永远点不动。在药丸位置
-       挖一块 no-drag 缺口放行点击——药丸 156×30 且水平居中于右屏(main 侧
-       layoutPanelSwitch),缺口略宽几 px 容错。 */
-    #panel-switch-notch {
-      width: 168px;
-      height: 100%;
-      margin: 0 auto;
-      -webkit-app-region: no-drag;
-    }
-    /* 真全屏(F11):overlay 三键不绘制,带子收起,Foundry 回满高(main 侧 topOffset=0) */
-    :root[data-frameless="1"] body.with-panel.is-fullscreen #panel-titlebar { display: none; }
     /* 法杖星芒 mark:透明底黑墨,暗色主题反白 */
     .brand .logo { width: 20px; height: 20px; display: inline-flex; align-items: center; justify-content: center; }
     .brand .logo img { width: 100%; height: 100%; object-fit: contain; display: block; }
@@ -173,7 +157,7 @@
       flex: none;
     }
     /* 应用内更新药丸（auto-update-design §5.3）：frameless 下 .chat-header button 已 no-drag。
-       高度对齐右侧 .seg-switch（无框 24px ≈ 有框 25.25px 的视觉质量），不随字体度量漂移。 */
+       高度对齐右侧切换药丸（无框 24px ≈ 有框 25.25px 的视觉质量），不随字体度量漂移。 */
     .update-pill {
       font: inherit;
       font-size: var(--fs-meta);
@@ -237,63 +221,93 @@
       background: var(--panel);
       white-space: nowrap;
     }
-    /* ---------- 模式两段开关:备团(左)/ 战斗(右),滑块位置由 body[data-mode] 驱动 ---------- */
-    .seg-switch {
+    /* ---------- 顶栏右侧:面板 / Foundry·阅读器 / 桌宠 ---------- */
+    .surface-ctl { display: inline-flex; align-items: center; gap: 6px; flex: none; }
+    .surface-ctl[hidden] { display: none; }
+    .surface-pill {
       position: relative;
       display: inline-flex;
-      flex: none; /* 面板展开压窄 chat 侧时也不许被挤没 */
       padding: 2px;
       border: 1px solid var(--accent-dim);
       border-radius: 999px;
       background: var(--panel);
-      user-select: none;
+      flex: none;
     }
-    .seg-switch .seg {
+    .surface-pill button {
       position: relative;
       z-index: 1;
-      flex: 1 1 0;
-      /* 两段必须等宽(滑块是 50% 平移)且必须装得下文案:
-         内容超出时 Chromium 会把 button 文字按左对齐渲染,长文案段(如英文 Combat)就视觉跑偏。
-         68px 的内容盒(68-2×10=48px)能容纳当前最长的 "Combat"(约 43px),并给跨平台字体差异留余量。 */
-      min-width: 68px;
       border: 0;
       background: transparent;
       color: var(--muted);
       font: inherit;
-      font-size: var(--fs-meta);
+      font-size: var(--fs-micro);
       line-height: 1.5;
-      padding: 1px 10px;
+      padding: 1px 9px;
       border-radius: 999px;
+      min-width: 58px;
       cursor: pointer;
       white-space: nowrap;
-      transition: color 0.18s;
+      transition: color 0.15s;
     }
-    .seg-switch .seg:hover { color: var(--text); }
-    .seg-switch .seg.active { color: var(--accent-contrast); cursor: default; }
-    .seg-switch .seg:focus-visible { outline: 1px solid var(--accent-dim); outline-offset: 1px; }
-    .seg-switch .seg-thumb {
+    .surface-pill button:hover { color: var(--text); }
+    .surface-pill button[aria-pressed="true"] { color: var(--accent-contrast); }
+    .surface-pill .thumb {
       position: absolute;
-      display: block;
       top: 2px;
-      left: 2px;
       bottom: 2px;
+      left: 2px;
       width: calc(50% - 2px);
       border-radius: 999px;
       background: var(--accent);
       transition: transform 0.18s ease;
     }
-    /* 浅色主题:与营销主页 mode-toggle 同款 —— 2px 墨线框 + 盖章硬投影,墨块滑块,纸色选中字 */
-    :root[data-theme="light"] .seg-switch { border: 2px solid var(--accent); background: transparent; box-shadow: 3px 3px 0 color-mix(in srgb, var(--accent) 14%, transparent); }
-    :root[data-theme="light"] .seg-switch .seg-thumb { background: var(--accent); }
-    :root[data-theme="light"] .seg-switch .seg { color: var(--accent-dim); }
-    :root[data-theme="light"] .seg-switch .seg:hover { color: var(--accent); }
-    :root[data-theme="light"] .seg-switch .seg.active { color: var(--accent-contrast); }
-    body[data-mode="combat"] #mode-switch .seg-thumb { transform: translateX(100%); }
-    /* 面板展开时 chat 侧被 margin-right 压窄(media query 只看整窗宽度,帮不上忙):
-       main 把 chatWidth 告给 JS,窄于阈值就加 header-tight,收掉品牌文字和指示灯文案 */
+    .surface-pill[data-surface="reader"] .thumb { transform: translateX(100%); }
+    .surface-compact { display: none; }
+    .surface-compact-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      height: 24px;
+      padding: 0 9px;
+      border: 1px solid var(--border-soft);
+      border-radius: 999px;
+      background: var(--panel);
+      color: var(--text);
+      font: inherit;
+      font-size: var(--fs-meta);
+      white-space: nowrap;
+      cursor: pointer;
+    }
+    .surface-compact-btn:hover { border-color: var(--border); background: var(--panel-2); }
+    .surface-compact-btn .caret { color: var(--faint); font-size: 10px; }
+    body.header-tight .surface-pill { display: none; }
+    body.header-tight .surface-compact { display: inline-flex; }
+    .pet-toggle {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 3px 9px 3px 6px;
+      border: 1px solid transparent;
+      border-radius: 999px;
+      background: transparent;
+      color: var(--muted);
+      font: inherit;
+      font-size: var(--fs-meta);
+      line-height: 1.4;
+      cursor: pointer;
+      white-space: nowrap;
+      transition: background 0.15s, border-color 0.15s, color 0.15s;
+    }
+    .pet-toggle:hover { background: var(--panel-2); border-color: var(--border); color: var(--text); }
+    .pet-toggle svg { width: 18px; height: 14px; display: block; flex: none; }
+    .pet-toggle.active { border-color: var(--pet); color: var(--text-strong); background: var(--pet-halo); }
+    .pet-toggle[aria-disabled="true"] { opacity: 0.55; }
+    /* 面板展开/窄窗:收掉品牌文字、指示灯文案和桌宠文字,保证关键控件不被挤没 */
     body.header-tight .chat-header { gap: 6px; padding: 0 10px; }
     body.header-tight .brand .wordmark { display: none; }
     body.header-tight .indicator .ind-label { display: none; }
+    body.header-tight .pet-toggle-label { display: none; }
+    body.header-tight .pet-toggle { padding: 3px 6px; }
     body.header-tight .chip.dir { max-width: 110px; }
     .chip.dir { font-family: var(--mono); font-size: var(--fs-micro); max-width: 200px; overflow: hidden; text-overflow: ellipsis; cursor: pointer; }
     .chip.dir:hover { border-color: var(--accent-dim); color: var(--text); }
@@ -411,9 +425,6 @@
     body.home .home-chips .example-chip:nth-child(4) { animation-delay: 0.51s; }
     body.home .home-chips .example-chip:nth-child(5) { animation-delay: 0.58s; }
     body.home .home-chips .example-chip:nth-child(6) { animation-delay: 0.65s; }
-    /* 引导语按模式分流(body[data-mode] 与模式开关同源) */
-    body[data-mode="prep"] .example-chip[data-chip-mode="combat"],
-    body[data-mode="combat"] .example-chip[data-chip-mode="prep"] { display: none; }
 
     .msg { max-width: 100%; word-break: break-word; animation: fadein 0.18s ease; }
     @keyframes fadein { from { opacity: 0; transform: translateY(3px); } to { opacity: 1; transform: none; } }
@@ -518,6 +529,16 @@
     .state-chip.err, .state-chip.rejected { background: color-mix(in srgb, var(--err) 12%, transparent); color: var(--err); }
     .state-chip.partial { background: color-mix(in srgb, var(--warn) 12%, transparent); color: var(--warn); }
     .state-chip.indeterminate { background: color-mix(in srgb, var(--info) 12%, transparent); color: var(--info); }
+    .state-chip.hidden-flag { background: color-mix(in srgb, var(--info) 14%, transparent); color: var(--info); }
+    .state-chip.waiting { background: color-mix(in srgb, var(--warn) 12%, transparent); color: var(--warn); }
+    .msg.located, .card.located, .status-line.located { animation: locate 2.4s ease; border-radius: 8px; }
+    @keyframes locate {
+      0%, 60% { background: color-mix(in srgb, var(--accent) 12%, transparent); box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent) 12%, transparent); }
+      100% { background: transparent; box-shadow: none; }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      .msg.located, .card.located, .status-line.located { animation: none; box-shadow: 0 0 0 2px var(--ring); background: color-mix(in srgb, var(--accent) 10%, transparent); }
+    }
     .card .chev { color: var(--faint); font-size: var(--fs-micro); transition: transform 0.15s; flex: none; }
     .card.open .chev { transform: rotate(90deg); }
     .card .body { display: none; border-top: 1px solid var(--border-soft); }
@@ -572,7 +593,7 @@
       border-left: 2px solid var(--border-soft);
     }
     .think.open .think-body { display: block; }
-    /* 工作过程折叠块(备团模式,M6):一轮的 thinking+工具卡片收成一块 */
+    /* 工作过程折叠块:一轮的 thinking+工具卡片收成一块 */
     .work-process { margin: 2px 0; }
     .work-process > summary {
       cursor: pointer;
@@ -822,6 +843,55 @@
     .card.model-setup .setup-link { border: 0; background: transparent; color: var(--accent); padding: 0; margin-left: 4px; }
     .card.model-setup .setup-link:hover { text-decoration: underline; }
 
+    /* ---------- 应用内跨会话 toast(位于左栏 app-body 内,天然避让右屏原生视图) ---------- */
+    #toast-stack {
+      position: absolute;
+      top: 10px;
+      right: 12px;
+      z-index: 60;
+      width: min(372px, calc(100% - 24px));
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      pointer-events: none;
+    }
+    #toast-stack[hidden] { display: none; }
+    body.pet-mode #toast-stack { display: none; }
+    .toast {
+      pointer-events: auto;
+      display: flex;
+      align-items: flex-start;
+      gap: 10px;
+      padding: 11px 12px;
+      background: color-mix(in srgb, var(--panel) 97%, transparent);
+      border: 1px solid var(--border);
+      border-radius: 11px;
+      box-shadow: 0 10px 32px var(--shadow);
+      backdrop-filter: blur(10px);
+      animation: rise 0.24s ease both;
+      text-align: left;
+      width: 100%;
+    }
+    .toast .t-ico { flex: none; width: 22px; height: 22px; margin-top: 1px; display: grid; place-items: center; border: 1px solid var(--border); border-radius: 50%; font-size: 12px; color: var(--muted); }
+    .toast[data-kind="completed"] .t-ico { border-color: color-mix(in srgb, var(--ok) 60%, transparent); color: var(--ok); }
+    .toast[data-kind="failed"] .t-ico { border-color: color-mix(in srgb, var(--err) 60%, transparent); color: var(--err); }
+    .toast[data-kind="waiting_user"] .t-ico { border-color: color-mix(in srgb, var(--warn) 60%, transparent); color: var(--warn); }
+    .toast .t-main { flex: 1; min-width: 0; background: transparent; border: 0; text-align: left; color: inherit; padding: 0; cursor: pointer; font: inherit; }
+    .toast .t-head { display: flex; align-items: center; gap: 7px; }
+    .toast .t-session { color: var(--text-strong); font-weight: 650; font-size: var(--fs-ui); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .toast .t-kind { flex: none; }
+    .toast .t-title { color: var(--text); font-size: var(--fs-ui); margin-top: 3px; line-height: 1.5; }
+    .toast .t-sub { color: var(--muted); font-size: var(--fs-meta); margin-top: 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .toast .t-go { flex: none; align-self: center; font-size: var(--fs-micro); color: var(--muted); border: 1px solid var(--border-soft); border-radius: 999px; padding: 1px 8px; }
+    .toast:hover .t-go { border-color: var(--border); color: var(--text); }
+    .toast .t-x { flex: none; border: 0; background: transparent; color: var(--faint); font-size: 14px; line-height: 1; padding: 2px 4px; border-radius: 4px; cursor: pointer; }
+    .toast .t-x:hover { color: var(--text); background: var(--panel-2); }
+    .toast.stale { border-style: dashed; opacity: 0.82; }
+    .toast.stale .t-go { display: none; }
+    @media (prefers-reduced-motion: reduce) {
+      .toast { animation: none; }
+    }
+
     .status-line {
       font-size: var(--fs-meta);
       color: var(--faint);
@@ -849,7 +919,7 @@
       transition: border-color 0.15s, box-shadow 0.15s;
     }
     .composer:focus-within { border-color: var(--accent-dim); box-shadow: 0 0 0 2px var(--ring); }
-    /* 备团队列列表(排队消息不进对话流,在此可操作) */
+    /* 队列列表(排队消息不进对话流,在此可操作) */
     #queue-list { display: flex; flex-direction: column; gap: 8px; margin-bottom: 8px; }
     .queue-row {
       display: flex; align-items: center; gap: 10px;
@@ -996,7 +1066,7 @@
     }
     /* 侧边栏钉住时 activity.css 用 ID 选择器把 wrap 顶到内容区左缘(margin-left:264px,
        优先级压过上面的 auto)。主页要的是相对内容区(栏以右)居中:左缘 = (窗宽+264-卡宽)/2 */
-    body.home.sidebar-pinned > #composer-wrap {
+    body.home.sidebar-pinned > #app-body > #composer-wrap {
       margin-left: max(264px, calc((100% + 264px - var(--home-w)) / 2));
     }
     body.home .composer {
@@ -1008,7 +1078,7 @@
     /* 浮层锚在 wrap 上:卡片收窄居中后,菜单/弹层改贴卡片边缘 */
     body.home #slash-popup { left: 0; right: 0; }
     body.home #plus-menu { left: 0; }
-    /* 工作区 chip 浮在卡片上方(kimi web 式,仅备团空会话由 syncDirChip 放出);
+    /* 工作区 chip 浮在卡片上方(kimi web 式,空会话或未绑定目录时由 syncDirChip 放出);
        下拉从这里向下展开、盖住卡片上沿 */
     .composer-context:not([hidden]) {
       display: flex;
@@ -1324,7 +1394,7 @@
     .msg.user .inbox-note { margin-top: 6px; font-size: var(--fs-micro); color: var(--muted); }
 
     .scroll-bottom {
-      position: fixed;
+      position: absolute;
       right: 18px;
       bottom: 96px;
       width: 30px;
@@ -1346,7 +1416,7 @@
 
     /* ---------- splitter:chat/Foundry 分栏拖拽条 ---------- */
     #splitter {
-      position: fixed;
+      position: absolute;
       top: 0;
       bottom: 0;
       width: 6px;
@@ -1356,9 +1426,6 @@
     }
     #splitter:hover, #splitter.dragging { background: var(--ring); }
     body.with-panel #splitter { display: block; }
-    /* 标题栏带下移 Foundry view 后,分隔条上沿与视图对齐,不跨进标题栏带 */
-    :root[data-frameless="1"] body.with-panel #splitter { top: var(--titlebar-h); }
-    :root[data-frameless="1"] body.with-panel.is-fullscreen #splitter { top: 0; }
 
     /* ---------- 会话侧栏(覆盖式抽屉,可收起) ---------- */
     #drawer-backdrop {
@@ -1743,6 +1810,9 @@
     @media (max-width: 560px) {
       .chat-header { gap: 6px; padding: 0 10px; }
       .indicator .ind-label { display: none; }   /* 只留状态点,含义看 tooltip */
+      .pet-toggle-label { display: none; }
+      .surface-pill { display: none; }
+      .surface-compact { display: inline-flex; }
       .chip.dir { max-width: 110px; }
       #model-picker { max-width: 140px; }
       #telemetry-consent-card { bottom: 54px; }
@@ -1754,22 +1824,30 @@
   <header class="chat-header">
     <button class="icon-btn" id="sessions-toggle" title="会话列表" data-i18n-title="header.sessions.title">☰</button>
     <span class="brand"><span class="logo"><img src="logo-mark.png" alt="" draggable="false"/></span><span class="wordmark">ArcaneDesk</span><button id="update-pill" class="update-pill" type="button" data-i18n-title="update.pill.title" data-i18n-dynamic hidden></button></span>
-    <div class="seg-switch" id="mode-switch" title="切换模式:备团 = 跑团前准备,战斗 = 接管 Foundry" data-i18n-title="header.mode.switchTitle">
-      <i class="seg-thumb" aria-hidden="true"></i>
-      <button class="seg active" id="mode-seg-prep" type="button" title="备团:整理资料、生成内容" data-i18n="header.mode.prepShort" data-i18n-title="header.mode.prepTitle">备团</button>
-      <button class="seg" id="mode-seg-combat" type="button" title="战斗:接管 Foundry 战斗" data-i18n="header.mode.combatShort" data-i18n-title="header.mode.combatTitle">战斗</button>
-    </div>
     <span class="header-spacer"></span>
     <button class="icon-btn" id="theme-toggle" title="切换月之暗面 / 月之亮面" data-i18n-title="header.theme.title" data-i18n-dynamic>☾</button>
     <button class="icon-btn" id="settings-toggle" title="设置(模型与 provider)" data-i18n-title="header.settings.title">⚙</button>
     <span class="status-group">
-      <button class="indicator panel-toggle" id="toggle-panel" title="打开/关闭 Foundry 面板" data-i18n-title="header.panel.toggle">
+      <button class="indicator panel-toggle" id="toggle-panel" title="打开/关闭 Foundry 面板" data-i18n-title="header.panel.toggle" aria-label="面板" data-i18n-aria-label="header.panel.label" aria-pressed="false">
         <span id="panel-dot" class="ind"></span><span class="ind-label" data-i18n="header.panel.label">面板</span>
+      </button>
+      <span class="surface-ctl" id="surface-ctl" hidden>
+        <span class="surface-pill" id="surface-pill" data-surface="foundry" role="group" aria-label="右侧面板内容" data-i18n-aria-label="header.surface.group">
+          <i class="thumb" aria-hidden="true"></i>
+          <button type="button" data-surface="foundry" aria-pressed="true" data-i18n="header.surface.foundry">Foundry</button>
+          <button type="button" data-surface="reader" aria-pressed="false" data-i18n="header.surface.reader">阅读器</button>
+        </span>
+        <span class="surface-compact">
+          <button type="button" class="surface-compact-btn" id="surface-compact-btn" title="当前:Foundry · 点击切换到阅读器" data-i18n-title="header.surface.compactTitleFoundry"><span id="surface-compact-cur" data-i18n="header.surface.foundry">Foundry</span><span class="caret" aria-hidden="true">⇄</span></button>
+        </span>
+      </span>
+      <button class="pet-toggle" id="pet-toggle" type="button" title="桌宠模式:把 Foundry 铺满内容区，Chat 收成蓝色小人" data-i18n-title="header.pet.title" aria-label="桌宠" data-i18n-aria-label="header.pet.label" aria-pressed="false">
+        <svg viewBox="0 0 96 64" aria-hidden="true"><path d="M2 58 A40 44 0 0 1 82 58 Z" fill="var(--pet)"/><rect x="35" y="35.5" width="8" height="12.5" rx="4" fill="#fff"/><rect x="52" y="35.5" width="8" height="12.5" rx="4" fill="#fff"/><rect x="70" y="6" width="15" height="15" rx="4" fill="var(--pet)"/></svg>
+        <span class="pet-toggle-label" data-i18n="header.pet.label">桌宠</span>
       </button>
     </span>
   </header>
   <div id="update-popover" class="update-popover" data-i18n-dynamic hidden role="dialog" aria-live="polite"></div>
-  <div id="panel-titlebar" aria-hidden="true"><div id="panel-switch-notch"></div></div>
   <div id="permission-center" aria-live="polite"></div>
   <section id="telemetry-consent-card" hidden aria-labelledby="telemetry-consent-title">
     <div class="telemetry-consent-head">
@@ -1787,6 +1865,7 @@
     </div>
     <p class="telemetry-consent-foot" data-i18n="telemetry.consent.foot">不影响任何功能；之后可在「设置 → 通用」中随时更改。</p>
   </section>
+  <div id="app-body" class="app-body">
   <aside id="session-drawer">
     <div class="drawer-actions">
       <button id="session-new" class="drawer-action" type="button"><svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M12 8v8M8 12h8"/></svg><span data-i18n="sessions.new">新会话</span></button>
@@ -1821,7 +1900,7 @@
   <footer class="composer-wrap" id="composer-wrap">
     <div id="slash-popup"></div>
     <div id="queue-list" style="display:none"></div>
-    <!-- 工作区 chip 浮在卡片上方(kimi web 式):仅备团空会话可见;点击出最近文件夹下拉 -->
+    <!-- 工作区 chip 浮在卡片上方(kimi web 式):空会话或待绑定目录时可见;点击出最近文件夹下拉 -->
     <div class="composer-context" id="composer-context" hidden>
       <span class="chip dir" id="dir-chip" style="display:none" data-i18n-dynamic></span>
       <div id="dir-popup" hidden></div>
@@ -1846,17 +1925,19 @@
     </div>
     <div id="composer-stop-feedback" class="status-line" role="status" hidden></div>
     <div class="home-chips" id="home-chips">
-      <button class="example-chip" data-chip-mode="prep" data-prompt="/skill:arcane-fvtt-setup 帮我安装 FVTT,我把安装包放在 " data-i18n="welcome.install.label" data-i18n-prompt="welcome.install.prompt" data-i18n-title="welcome.install.desc">安装 FVTT</button>
-      <button class="example-chip" data-chip-mode="prep" data-prompt="打开 http://127.0.0.1:30000 并读取世界信息" data-i18n="welcome.example1.label" data-i18n-prompt="welcome.example1.prompt" data-i18n-title="welcome.example1.desc">打开 FVTT</button>
+      <button class="example-chip" data-prompt="/skill:arcane-fvtt-setup 帮我安装 FVTT,我把安装包放在 " data-i18n="welcome.install.label" data-i18n-prompt="welcome.install.prompt" data-i18n-title="welcome.install.desc">安装 FVTT</button>
+      <button class="example-chip" data-prompt="打开 http://127.0.0.1:30000 并读取世界信息" data-i18n="welcome.example1.label" data-i18n-prompt="welcome.example1.prompt" data-i18n-title="welcome.example1.desc">打开 FVTT</button>
       <button class="example-chip" data-prompt="连接奥法地图" data-i18n="welcome.arcaneMap.label" data-i18n-prompt="welcome.arcaneMap.prompt" data-i18n-title="welcome.arcaneMap.desc">奥法地图</button>
-      <button class="example-chip" data-chip-mode="prep" data-prompt="/skill:arcane-module-reader 阅读并理解这个模组,帮我组织一个知识库,然后和我聊聊。模组 PDF 在 " data-i18n="welcome.example3.label" data-i18n-prompt="welcome.example3.prompt" data-i18n-title="welcome.example3.desc">阅读模组</button>
-      <button class="example-chip" data-chip-mode="prep" data-prompt="打开我已部署好了的 FVTT，网址是 " data-i18n="welcome.remote.label" data-i18n-prompt="welcome.remote.prompt" data-i18n-title="welcome.remote.desc">连接远程</button>
-      <button class="example-chip" data-chip-mode="combat" data-prompt="读取当前战斗的战场态势" data-i18n="welcome.example2.label" data-i18n-prompt="welcome.example2.prompt" data-i18n-title="welcome.example2.desc">战场态势</button>
+      <button class="example-chip" data-prompt="/skill:arcane-module-reader 阅读并理解这个模组,帮我组织一个知识库,然后和我聊聊。模组 PDF 在 " data-i18n="welcome.example3.label" data-i18n-prompt="welcome.example3.prompt" data-i18n-title="welcome.example3.desc">阅读模组</button>
+      <button class="example-chip" data-prompt="打开我已部署好了的 FVTT，网址是 " data-i18n="welcome.remote.label" data-i18n-prompt="welcome.remote.prompt" data-i18n-title="welcome.remote.desc">连接远程</button>
+      <button class="example-chip" data-prompt="读取当前战斗的战场态势" data-i18n="welcome.example2.label" data-i18n-prompt="welcome.example2.prompt" data-i18n-title="welcome.example2.desc">战场态势</button>
     </div>
     <div id="plus-menu" hidden>
       <button class="plus-item" id="attach" title="添加图片(也可直接粘贴 Ctrl+V 或拖入)" data-i18n-title="composer.attach.title"><span class="pi">📎</span><span data-i18n="composer.attach.label">添加图片</span></button>
     </div>
   </footer>
+  <div id="toast-stack" role="region" aria-live="polite" aria-label="任务提示" data-i18n-aria-label="toast.region" hidden></div>
+  </div>
   <div id="settings-backdrop">
     <div id="settings-modal">
       <div class="settings-head"><span data-i18n="settings.title">设置</span><button class="icon-btn" id="settings-close" title="关闭" data-i18n-title="settings.close">×</button></div>
@@ -1944,8 +2025,8 @@
         </div>
         <div class="settings-pane" id="pane-search" hidden>
         <section>
-          <h3 data-i18n="ss.title">联网搜索（备团）</h3>
-          <p class="settings-note" data-i18n="ss.note">为备团助手提供 web_search / web_fetch 工具；战斗模式不可用。未配置时不产生任何搜索请求。</p>
+          <h3 data-i18n="ss.title">联网搜索</h3>
+          <p class="settings-note" data-i18n="ss.note">为助手提供 web_search / web_fetch 工具；受真实工具池与凭据门控。未配置时不产生任何搜索请求。</p>
           <div class="ss-state" id="ss-state" data-state="off">
             <span class="ss-orb" aria-hidden="true"></span>
             <span class="ss-state-text" id="ss-state-text" aria-live="polite"></span>
@@ -1954,7 +2035,7 @@
           <div class="ss-modes" id="ss-modes" role="radiogroup" data-i18n-aria-label="ss.mode" aria-label="启用方式">
             <button class="ss-mode-card" type="button" role="radio" data-mode="off" aria-checked="false">
               <span class="ss-mode-name" data-i18n="ss.mode.off">关闭</span>
-              <span class="ss-mode-desc" data-i18n="ss.mode.offDesc">备团助手不注册 web_search / web_fetch 工具</span>
+              <span class="ss-mode-desc" data-i18n="ss.mode.offDesc">不注册 web_search / web_fetch 工具</span>
             </button>
             <button class="ss-mode-card" type="button" role="radio" data-mode="spark" aria-checked="false">
               <span class="ss-mode-name" data-i18n="ss.mode.spark">Arcane Spark</span>
@@ -1990,12 +2071,13 @@
           <section>
             <div class="telemetry-setting-row">
               <div class="telemetry-setting-copy">
-                <h3 id="notifications-title" data-i18n="notifications.title">系统通知</h3>
-                <p class="settings-note" data-i18n="notifications.note">应用不在前台时，提醒任务完成、失败或需要你处理。通知只显示会话标题和状态。</p>
+                <h3 id="notifications-title" data-i18n="notifications.title">任务通知</h3>
+                <p class="settings-note" data-i18n="notifications.note">任务完成、失败或等待你回答时提醒。应用在后台时走系统通知，在前台查看其他会话时显示应用内提示；通知只显示会话标题和状态。</p>
               </div>
               <button class="telemetry-switch" id="notifications-switch" type="button" role="switch" aria-checked="false" aria-labelledby="notifications-title"></button>
             </div>
             <p class="settings-note" id="notifications-status" aria-live="polite"></p>
+            <p class="settings-note" id="notifications-system-status" aria-live="polite"></p>
           </section>
           <section>
             <h3 data-i18n="settings.general.language">界面语言</h3>

@@ -16,10 +16,10 @@ app.whenReady().then(async () => {
   const { SessionRegistry } = await load("conversations/session-registry.js");
   const { SessionManager } = await import("@earendil-works/pi-coding-agent");
   const scheduler = new ExecutionScheduler({ capacity: 16 }), hosts = [], releases = [];
-  let window, mode = "prep", generation = 0, tick = 0, timer, snapshotSerial = 0;
+  let window, selectedHost, generation = 0, tick = 0, timer, snapshotSerial = 0;
   const send = event => window?.webContents.send("arcane:event", event);
   const center = new ActivityCenter({ file: path.join(scratch, "activity.json"), emit: send,
-    describe: id => { const host = hosts.find(host => host.describeCurrent().id === id); return host ? { ...host.describeCurrent(), mode: host.profile.mode } : null; } });
+    describe: id => { const host = hosts.find(host => host.describeCurrent().id === id); return host ? { ...host.describeCurrent(), mode: "prep", sourceMode: host.profile.mode } : null; } });
   for (let n = 0; n < 16; n++) {
     const host = new AgentHost({ profile: { mode: n < 8 ? "prep" : "combat", getCwd: () => scratch }, scheduler,
       taskStorageDir: path.join(scratch, "tasks"), sendToRenderer: event => {
@@ -53,38 +53,44 @@ app.whenReady().then(async () => {
     } };
     hosts.push(host);
   }
-  const selected = { prep: hosts[0], combat: hosts[8] };
-  const registries = {}, metadataDurations = [];
-  for (const registryMode of ["prep", "combat"]) {
-    const resident = hosts.filter(host => host.profile.mode === registryMode);
-    const registry = registries[registryMode] = new SessionRegistry({ createHost() { throw Error("Benchmark cannot create unseeded hosts"); } });
-    registry.activeHost = resident[0];
-    for (const host of resident) {
-      registry.hosts.set(host.describeCurrent().id, host);
-      // Cached discovery only; production registry still scans every resident's native journal.
-      host.listSessions = async () => resident.map(h => ({ ...h.describeCurrent(), modified: 1, firstMessage: "", messageCount: 0 }));
-    }
+  const registry = new SessionRegistry({ createHost() { throw Error("Benchmark cannot create unseeded hosts"); } });
+  registry.activeHost = hosts[0];
+  for (const host of hosts) {
+    registry.hosts.set(host.describeCurrent().id, host);
+    // Cached discovery only; production registry still scans every resident's native journal.
+    host.listSessions = async () => hosts.map(h => ({ ...h.describeCurrent(), modified: 1, firstMessage: "", messageCount: 0 }));
   }
+  selectedHost = hosts[0];
+  const metadataDurations = [];
   const payload = (host, query) => {
-    const result = { ok: true, mode: host.profile.mode, generation, benchmarkSnapshot: ++snapshotSerial, ...host.currentPayload(query) };
-    center.reconcile(result, host.profile.mode); return result;
+    const result = { ok: true, mode: "prep", sourceMode: host.profile.mode, generation, benchmarkSnapshot: ++snapshotSerial, ...host.currentPayload(query) };
+    center.reconcile(result, "prep"); return result;
   };
   const channels = [...readFileSync(path.join(desktop, "preload.cjs"), "utf8").matchAll(/invoke\("([^"]+)"/g)].map(match => match[1]);
   for (const channel of new Set(channels)) ipcMain.handle(channel, async (_event, input, query) => {
     if (channel === "app:ready") return { ok: true };
-    if (channel === "sessions:current") return payload(selected[mode]);
+    if (channel === "sessions:current") return payload(selectedHost);
     if (channel === "sessions:snapshot") return payload(hosts.find(host => host.describeCurrent().id === input), query);
-    if (channel === "sessions:open") { const host = hosts.find(host => host.describeCurrent().path === input.path); selected[mode] = host; return payload(host); }
-    if (channel === "mode:set") { mode = input; generation++; return payload(selected[mode]); }
+    if (channel === "sessions:open") {
+      const host = hosts.find(host => host.describeCurrent().id === input?.sessionId || host.describeCurrent().path === input?.path);
+      if (!host) return { ok: false, code: "SESSION_NOT_FOUND" };
+      selectedHost = host; registry.activeHost = host;
+      return payload(host);
+    }
+    if (channel === "mode:get") return { mode: "prep", generation };
+    if (channel === "mode:set") return { ...payload(selectedHost), requestedMode: "prep", stale: false };
     if (channel === "sessions:navigation") {
       const start = performance.now();
-      const sessions = (await Promise.all(["prep", "combat"].map(async mode => (await registries[mode].listSessions()).map(row => ({ ...row, mode, projectKey: mode, cwd: "C:/benchmark/" + mode, activity: center.get(row.id) }))))).flat();
+      const sessions = (await registry.listSessions()).map(row => {
+        const host = hosts.find(candidate => candidate.describeCurrent().id === row.id);
+        const sourceMode = row.sourceMode ?? host?.profile.mode ?? "prep";
+        return { ...row, mode: "prep", sourceMode, projectKey: sourceMode, cwd: "C:/benchmark/" + sourceMode, activity: center.get(row.id) };
+      });
       metadataDurations.push(performance.now() - start);
       return { ok: true, sessions };
     }
     if (channel === "sessions:list") {
-      const targetMode = input?.mode ?? mode, start = performance.now(), registry = registries[targetMode];
-      registry.activeHost = selected[targetMode];
+      const start = performance.now();
       const sessions = await registry.listSessions();
       metadataDurations.push(performance.now() - start);
       return { ok: true, sessions: sessions.map(row => ({ ...row, activity: center.get(row.id) })) };
@@ -131,14 +137,14 @@ app.whenReady().then(async () => {
           }; requestAnimationFrame(measure);
         }
       });
-      globalThis.measureSwitch = (id, targetMode = null) => new Promise((resolve, reject) => {
-        const item = targetMode ? modeSegs[targetMode] : document.querySelector('[data-session-id="' + id + '"] .s-body');
+      globalThis.measureSwitch = (id, crossSource = null) => new Promise((resolve, reject) => {
+        const item = document.querySelector('[data-session-id="' + id + '"] .s-body');
         if (!item) return reject(Error("missing navigation row"));
-        const previousSnapshot = bench.installedSnapshot ?? 0, start = performance.now(), sample = { navigation: targetMode ? "crossMode" : "sameMode" };
+        const previousSnapshot = bench.installedSnapshot ?? 0, start = performance.now(), sample = { navigation: crossSource ? "crossMode" : "sameMode" };
         item.click();
         const poll = () => {
           const row = document.querySelector('[data-session-id="' + id + '"]');
-          if (sample.selection === undefined && (targetMode ? modeSegs[targetMode].classList.contains("active") : row?.classList.contains("active"))) sample.selection = performance.now() - start;
+          if (sample.selection === undefined && row?.classList.contains("active")) sample.selection = performance.now() - start;
           if (sample.content === undefined && selectedSessionId === id && activityReady && !restoringView && (bench.installedSnapshot ?? 0) > previousSnapshot) sample.content = performance.now() - start;
           if (sample.selection !== undefined && sample.content !== undefined && selectedSessionId === id && activityReady && !syncingSessions.has(id) && (bench.installedSnapshot ?? 0) > previousSnapshot) {
             bench.switches.push(sample); resolve(sample);

@@ -21,9 +21,9 @@ let overrideSeq = 0;
 const abortRequests = [];
 let deferSnapshots = false;
 const snapshotRequests = [];
-function snapshot(mode) {
-  const id = mode === "prep" ? "A" : "B";
-  return { ok: true, mode, generation: mode === "prep" ? 2 : 1, session: { id },
+function snapshot(id) {
+  const sourceMode = id === "B" ? "combat" : "prep";
+  return { ok: true, mode: "prep", sourceMode, session: { id },
     busy: id === "A" && (taskOverride ? ["running", "stopping"].includes(taskOverride.state) : !finished || question?.state === "pending"),
     task: id === "A" ? taskOverride ?? { id: question?.taskId ?? "task-A", state: interrupted ? "interrupted" : question?.state === "pending" ? "waiting_user" : finished ? "completed" : "running" } : null,
     inputs: id === "A" && receiptInput ? [receiptInput] : [],
@@ -38,8 +38,12 @@ function snapshot(mode) {
       streaming: id === "A" && !finished ? [{ key: "draft-A", text: "A partial reply" }] : [],
       tools: id === "A" ? [{ toolCallId: "tool-A", toolName: "bash", state: finished ? "succeeded" : "running", startedAt }] : [] } };
 }
-let mode = "prep";
+let selected = "A";
 let generation = 0;
+const navigationRows = () => [
+  { id: "A", name: "A", path: "A.jsonl", mode: "prep", sourceMode: "prep", projectKey: "prep", cwd: "C:/test/prep", activity: null },
+  { id: "B", name: "B", path: "B.jsonl", mode: "prep", sourceMode: "combat", projectKey: "combat", cwd: "C:/test/combat", activity: null },
+];
 const submittedCommands = new Set();
 let submitAttempts = 0;
 let failNextPrompt = false;
@@ -62,13 +66,21 @@ for (const channel of new Set(channels)) ipcMain.handle(channel, (_event, input)
     if (submitAttempts === 1 || failNextPrompt) { failNextPrompt = false; return { ok: false, uncertain: true }; }
     return { ok: true, status: "accepted", commandId: input.commandId, inputId: "accepted-input", taskId: "retry-task", sessionId: input.sessionId, duplicate: true };
   }
-  if (channel === "sessions:current") return { ...snapshot(mode), generation };
+  if (channel === "sessions:current") return { ...snapshot(selected), generation };
   if (channel === "sessions:snapshot") {
     if (deferSnapshots) return new Promise(resolve => snapshotRequests.push({ input, resolve }));
-    return snapshot(input === "A" ? "prep" : "combat");
+    return snapshot(input);
   }
-  if (channel === "mode:set") { mode = input; return { ...snapshot(mode), generation: ++generation }; }
-  if (channel === "sessions:list" || channel === "sessions:navigation") return { ok: true, sessions: [] };
+  if (channel === "sessions:open") {
+    selected = input?.sessionId && ["A", "B"].includes(input.sessionId)
+      ? input.sessionId : String(input?.path ?? "").startsWith("B") ? "B" : "A";
+    generation++;
+    return { ...snapshot(selected), generation, requestedMode: "prep", stale: false };
+  }
+  if (channel === "mode:get") return { mode: "prep", generation };
+  if (channel === "mode:set") return { ...snapshot(selected), generation, requestedMode: "prep", stale: false };
+  if (channel === "sessions:navigation") return { ok: true, sessions: navigationRows() };
+  if (channel === "sessions:list") return { ok: true, sessions: navigationRows() };
   if (channel === "voice:get-config") return { enabled: false };
   if (channel === "ui:get-locale") return { pref: "en-US", resolved: "en-US" };
   if (channel === "slash:list") return { skills: [], templates: [], commands: [] };
@@ -93,11 +105,13 @@ app.whenReady().then(async () => {
       const { pathToFileURL } = require("node:url");
       const { ActivityCenter } = await import(pathToFileURL(path.join(desktop, "src/main/conversations/activity-center.js")));
       layoutActivity = new ActivityCenter();
-      layoutActivity.reconcile({ ...snapshot("prep"), session: { id: "A", name: "多任务验收 · 正在整理剧本与地图" } }, "prep");
-      for (const id of ["B", "C"]) layoutActivity.reconcile({ ...snapshot("prep"), session: { id, name: `后台素材 ${id}` }, task: { id: `task-${id}`, state: "completed" } }, "prep");
+      layoutActivity.reconcile({ ...snapshot("A"), session: { id: "A", name: "多任务验收 · 正在整理剧本与地图" } }, "prep");
+      for (const id of ["B", "C"]) layoutActivity.reconcile({ ...snapshot("A"), session: { id, name: `后台素材 ${id}` }, task: { id: `task-${id}`, state: "completed" } }, "prep");
     }
     await window.loadFile(path.join(desktop, "src/renderer/index.html"));
     await until('selectedSessionId === "A" && workspaceReady.has("A") && !!document.querySelector(".streaming")');
+    await until('navigationView?.rows.has("B") && navigationView.rows.get("B").mode === "prep" && navigationView.rows.get("B").sourceMode === "combat"');
+    assert.equal(await evaluate('modeContext().mode'), "prep");
     assert.equal(await evaluate('document.querySelector(".streaming .body").textContent'), "A partial reply");
     if (process.argv.includes("--layout-review")) {
       await require("./layout-review.cjs")({ window, evaluate });
@@ -106,12 +120,12 @@ app.whenReady().then(async () => {
     await evaluate('input.value = "draft A"; input.dispatchEvent(new Event("input")); pendingImages = [{data:"aGVsbG8=",mimeType:"image/png",previewUrl:"data:image/png;base64,aGVsbG8="}]; saveWorkspace();');
     await evaluate('messages.scrollTo({top:200, behavior:"instant"}); messages.dispatchEvent(new Event("scroll")); toolCards.get("tool-A").card.classList.remove("open"); saveWorkspace();');
     assert.equal(await evaluate('followLatest'), false, "fixture actually moves away from the live tail before switching");
-    await evaluate('switchMode("combat")');
+    await evaluate('openActivity(navigationView.rows.get("B"))');
     await until('selectedSessionId === "B" && workspaceReady.has("B")');
     assert.equal(await evaluate('input.value'), "");
     await evaluate('input.value = "draft B"; input.dispatchEvent(new Event("input"));');
     migratedHistory = true;
-    await evaluate('switchMode("prep")');
+    await evaluate('openActivity(navigationView.rows.get("A"))');
     await until('selectedSessionId === "A" && input.value === "draft A"');
     assert.equal(await evaluate('toolCards.get("tool-A").card.classList.contains("running")'), true);
     assert.equal(await evaluate('toolCards.get("tool-A").startAt'), startedAt);
@@ -123,7 +137,7 @@ app.whenReady().then(async () => {
     await reloaded;
     await until('selectedSessionId === "A" && input.value === "draft A" && pendingImages.length === 1');
     assert.equal(await evaluate('document.querySelector(".streaming .body").textContent'), "A partial reply");
-    await evaluate('switchMode("combat")');
+    await evaluate('openActivity(navigationView.rows.get("B"))');
     await until('selectedSessionId === "B"');
     finished = true;
     for (const event of [
@@ -131,7 +145,7 @@ app.whenReady().then(async () => {
       { seq: 2, type: "message", key: "draft-A", role: "assistant", text: "A final reply" },
       { seq: 3, type: "task_state", task: { id: "task-A", state: "completed" } },
     ]) window.webContents.send("arcane:event", { ...event, sessionId: "A", taskId: "task-A", mode: "prep", runtimeEpoch: "test" });
-    await evaluate('switchMode("prep")');
+    await evaluate('openActivity(navigationView.rows.get("A"))');
     await until('selectedSessionId === "A" && !busy && document.getElementById("messages").textContent.includes("A final reply")');
     assert.equal(await evaluate('document.querySelectorAll(".streaming").length'), 0);
     assert.equal(await evaluate('[...document.querySelectorAll(".msg.assistant")].filter(e => e.textContent === "A final reply").length'), 1);
@@ -161,9 +175,9 @@ app.whenReady().then(async () => {
       assert.equal(await evaluate('!!document.querySelector(".input-state")'), ["failed", "send_failed", "interrupted", "uncertain"].includes(state), "receipt visibility after snapshot: " + state);
     }
     receiptInput.state = "consumed";
-    await evaluate('switchMode("combat")');
+    await evaluate('openActivity(navigationView.rows.get("B"))');
     await until('selectedSessionId === "B"');
-    await evaluate('switchMode("prep")');
+    await evaluate('openActivity(navigationView.rows.get("A"))');
     await until('selectedSessionId === "A"');
     assert.equal(await evaluate('document.querySelector(".input-state")'), null, "returning to consumed history adds no caption");
     await evaluate('onEvent({type: "agent_settled"})');
@@ -175,10 +189,10 @@ app.whenReady().then(async () => {
     await until('!!document.querySelector("[data-attention-id] textarea")');
     assert.equal(await evaluate('busy'), true);
     await evaluate('const answer = document.querySelector("[data-attention-id] textarea"); answer.value = "Quiet forest"; answer.dispatchEvent(new Event("input"));');
-    await evaluate('switchMode("combat")');
+    await evaluate('openActivity(navigationView.rows.get("B"))');
     await until('selectedSessionId === "B"');
     assert.equal(await evaluate('document.querySelectorAll("[data-attention-id]").length'), 0);
-    await evaluate('switchMode("prep")');
+    await evaluate('openActivity(navigationView.rows.get("A"))');
     await until('selectedSessionId === "A" && document.querySelector("[data-attention-id] textarea")?.value === "Quiet forest"');
     await evaluate('document.querySelector("[data-attention-id] button.primary").click()');
     await until('document.querySelectorAll("[data-attention-id]").length === 0');
@@ -205,10 +219,10 @@ app.whenReady().then(async () => {
     assert.equal(await evaluate('document.querySelector(".recover-task")'), null);
     assert.equal(await evaluate('pendingImages.length'), 1);
     assert.equal(submitAttempts, submitAttemptsAfterSendFlow, "interruption never submits a model request");
-    await evaluate('saveWorkspace(); switchMode("combat")');
+    await evaluate('saveWorkspace(); openActivity(navigationView.rows.get("B"))');
     await until('selectedSessionId === "B"');
     assert.equal(await evaluate('document.querySelector(".recover-task")'), null);
-    await evaluate('switchMode("prep")');
+    await evaluate('openActivity(navigationView.rows.get("A"))');
     await until('selectedSessionId === "A" && displayedTask?.state === "interrupted"');
     assert.equal(await evaluate('input.value'), recoveryDraft);
     assert.equal(await evaluate('pendingImages.length'), 1);
@@ -231,7 +245,7 @@ app.whenReady().then(async () => {
     assert.equal(abortRequests.length, 1);
     assert.equal(abortRequests[0].input.sessionId, "A");
     assert.equal(abortRequests[0].input.taskId, "stop-task");
-    await evaluate('switchMode("combat")');
+    await evaluate('openActivity(navigationView.rows.get("B"))');
     await until('selectedSessionId === "B" && !restoringView && !send.disabled');
     assert.equal(await evaluate('send.getAttribute("aria-label")'), await evaluate('t("composer.newTask")'));
     const bDraft = await evaluate('input.value');
@@ -239,7 +253,7 @@ app.whenReady().then(async () => {
     await new Promise(resolve => setTimeout(resolve, 60));
     assert.equal(await evaluate('input.value'), bDraft);
     assert.equal(await evaluate('document.getElementById("composer-stop-feedback").hidden'), true);
-    await evaluate('switchMode("prep")');
+    await evaluate('openActivity(navigationView.rows.get("A"))');
     await until('selectedSessionId === "A" && !send.disabled && !document.getElementById("composer-stop-feedback").hidden');
     assert.equal(await evaluate('input.value'), "keep while stopping");
     await evaluate('stop.click()');
@@ -273,14 +287,14 @@ app.whenReady().then(async () => {
     await new Promise(resolve => setTimeout(resolve, 60));
     assert.equal(await evaluate('document.getElementById("composer-stop-feedback").hidden'), true);
     assert.equal(await evaluate('send.disabled'), false, "old stop receipt cannot block the next task");
-    await evaluate('switchMode("combat")');
+    await evaluate('openActivity(navigationView.rows.get("B"))');
     await until('selectedSessionId === "B"');
     taskOverride = { id: "later-task", state: "failed", error: "Server unavailable\nDetails: <b>timeout</b>" };
     overrideSeq = 1;
     const failedEvent = { type: "task_state", task: taskOverride, taskId: taskOverride.id, sessionId: "A", mode: "prep", runtimeEpoch: "reloaded", seq: overrideSeq };
     window.webContents.send("arcane:event", failedEvent);
     assert.equal(await evaluate('document.querySelector(".error-message")'), null);
-    await evaluate('switchMode("prep")');
+    await evaluate('openActivity(navigationView.rows.get("A"))');
     await until('selectedSessionId === "A" && !busy && !!document.querySelector(".error-message")');
     assert.equal(await evaluate('document.querySelector(".error-message pre").textContent'), taskOverride.error);
     assert.equal(await evaluate('document.querySelector(".error-message b")'), null, "reason is plain text");
@@ -319,9 +333,9 @@ app.whenReady().then(async () => {
     await until('!syncIndicator.hidden && syncIndicator.dataset.status === "chat.syncing"');
     assert.equal(await evaluate('busy'), true, "sync delay does not change execution state");
     assert.equal(await evaluate('syncIndicator.title'), "");
-    await evaluate('switchMode("combat")');
+    await evaluate('openActivity(navigationView.rows.get("B"))');
     await until('selectedSessionId === "B"');
-    await evaluate('switchMode("prep")');
+    await evaluate('openActivity(navigationView.rows.get("A"))');
     await until('selectedSessionId === "A" && !restoringView');
     await evaluate('void resyncSelected()');
     await until('snapshotRequest === syncingSessions.get("A")?.token');

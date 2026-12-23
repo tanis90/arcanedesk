@@ -122,7 +122,10 @@ function renderAttention(attention) {
       try { result = await window.arcane.respondToTask(attempt); }
       catch { result = { ok: false }; }
       sending = false; submitAnswer.disabled = false;
-      if (result.ok) { attentionDrafts.delete(attention.id); attentionAttempts.delete(attention.id); removeAttentionCard(attention.id); saveWorkspace(); }
+      if (result.ok) {
+        attentionDrafts.delete(attention.id); attentionAttempts.delete(attention.id); removeAttentionCard(attention.id); saveWorkspace();
+        dismissWaitingToastsFor({ sessionId: selectedSessionId, attentionId: attention.id });
+      }
       else feedback.textContent = t(result.code === "STALE_ATTENTION" ? "chat.attention.stale" : "chat.attention.retry");
     }
     for (const option of attention.options ?? []) {
@@ -144,10 +147,14 @@ const send = document.getElementById("send");
 const stop = document.getElementById("stop");
 const composerWrap = document.getElementById("composer-wrap");
 const panelDot = document.getElementById("panel-dot");
-const modeSegs = {
-  prep: document.getElementById("mode-seg-prep"),
-  combat: document.getElementById("mode-seg-combat"),
-};
+const surfaceCtl = document.getElementById("surface-ctl");
+const surfacePill = document.getElementById("surface-pill");
+const surfaceButtons = [...document.querySelectorAll("#surface-pill button")];
+const surfaceCompactBtn = document.getElementById("surface-compact-btn");
+const surfaceCompactCur = document.getElementById("surface-compact-cur");
+const petToggleBtn = document.getElementById("pet-toggle");
+const appBody = document.getElementById("app-body");
+const toastStack = document.getElementById("toast-stack");
 const dirChip = document.getElementById("dir-chip");
 const dirPopup = document.getElementById("dir-popup");
 const dirContext = document.getElementById("composer-context");
@@ -172,15 +179,20 @@ let panelOpen = false;
 let modelSetupCard = null;
 const permissionRequests = new Map();
 const permissionQueue = [];
+const displaySourceRequests = new Map();
+const displaySourceQueue = [];
 let displaySourceRequest = null;
+const backgroundRequestNotices = new Map();
 
-// ---------- 模式(战斗 / 备团):双 host 并存,切模式 = 换整条对话区 ----------
+// ---------- 统一会话上下文:mode 仅保留协议兼容值,不再驱动 UI 路由 ----------
 
-/** @type {"combat" | "prep"} */
+/** @type {"prep" | "combat"} */
 let currentMode = "prep";
 let currentModeGeneration = 0;
 let selectedSessionId = null;
 let selectedTaskId = null;
+/** @type {Map<string, { open: boolean, surface: "foundry" | "reader", generation: number | null }>} */
+const sessionPanelStates = new Map();
 const { SnapshotEvents, WorkspaceStore } = /** @type {any} */ (globalThis).ArcaneConversationState;
 const eventInbox = new SnapshotEvents();
 async function withSnapshotEvents(operation) {
@@ -203,10 +215,14 @@ function forgetSession(id) {
   if (!id) return;
   stopRequests.delete(id);
   deletedSessions.add(id);
+  sessionPanelStates.delete(id);
+  dismissSessionToasts(id);
   workspaceReady.delete(id); syncingSessions.delete(id); outboxBySession.delete(id);
   const cleanup = workspaceStore.remove(id).catch(() => {});
+  dismissBackgroundNoticesForSession(id);
   if (selectedSessionId === id) {
     snapshotRequest++; selectedSessionId = null; selectedTaskId = null;
+    resetRequestState();
     historyPage = null; historyRetry = null; historyPageRequest++;
     resetConversation(); input.value = ""; pendingImages = []; draftRevision++; renderAttachStrip();
     attentionDrafts.clear(); attentionAttempts.clear(); showTaskState(null); showPendingModel(null);
@@ -218,7 +234,7 @@ function forgetSession(id) {
 }
 async function reconcileWorkspaces() {
   // 先定格"渲染层此刻认识哪些会话",再去问磁盘。sessionIdentities 在会话多时要跑上两秒,
-  // 期间新认识的会话(如选完备团目录后 main 起的新会话)晚于 main 的答案——拿旧答案判它,
+  // 期间新认识的会话(如选完项目目录后 main 起的新会话)晚于 main 的答案——拿旧答案判它,
   // 活会话就被当成已删除丢掉:当前会话被清空,回车发送被静默吞掉。
   const known = new Set([...(await workspaceStore.keys()), ...outboxBySession.keys()]);
   if (selectedSessionId) known.add(selectedSessionId);
@@ -285,6 +301,7 @@ async function installSnapshot(payload, pageIntent = "latest", requestEvents = [
   return withSnapshotEvents(async captured => {
     const id = payload.session?.id;
     if (!id || deletedSessions.has(id)) return;
+    if (!acceptModeSnapshot(payload)) return;
     const token = ++snapshotRequest;
     const changed = selectedSessionId !== id;
     const keepReading = !changed && pageIntent === "refresh" && !followLatest;
@@ -305,7 +322,10 @@ async function installSnapshot(payload, pageIntent = "latest", requestEvents = [
     showPendingModel(payload.pendingModel);
     viewSeq = payload.inFlight?.seq ?? 0;
     viewEpoch = payload.inFlight?.runtimeEpoch ?? null;
-    if (payload.mode) applyModeUi(payload.mode, payload.cwd);
+    const navRow = navigationView?.rows.get(id);
+    applySessionUi(navRow?.internal ? undefined : payload.cwd);
+    applySessionPanelState(id);
+    applySnapshotRequestState(id, payload, changed);
     if (changed) { input.value = ""; pendingImages = []; attentionDrafts.clear(); attentionAttempts.clear(); draftRevision++; renderAttachStrip(); }
     const revision = draftRevision;
     setTimeout(() => {
@@ -338,8 +358,7 @@ async function installSnapshot(payload, pageIntent = "latest", requestEvents = [
         continue;
       }
       if (item.state === "queued") {
-        // 备团排队消息只在队列列表;战斗(steer 瞬时态)维持气泡回显。
-        if (currentMode !== "prep" && ensureInputBubble(item.commandId)) updateInputReceipt(item.commandId, item.state);
+        // 统一助手:排队消息只在队列列表展示。
         continue;
       }
       const historyNode = item.messageKey ? messageNode(item.messageKey) : null;
@@ -385,7 +404,9 @@ async function installSnapshot(payload, pageIntent = "latest", requestEvents = [
     else if (!keepReading) messages.scrollTo({ top: pageIntent === "older" ? messages.scrollHeight : 0, behavior: "instant" });
     updateScrollButton();
     activityReady = true;
+    dismissSessionToasts(id);
     if (changed || pageIntent === "latest") void activityView?.opened(id);
+    if (pendingNotificationDrain) { pendingNotificationDrain = false; void openNotificationTarget(); }
     syncIndicator.hidden = true;
 
     if (revision !== draftRevision) saveWorkspace();
@@ -437,9 +458,28 @@ function receiveEvent(event, replay = false) {
     void refreshSessions(); return;
   }
   if (event.type === "panel_pointer") { navigationView?.searchDialog?.close(); setDrawer(false); return; }
+  if (event.type === "panel_status") { handlePanelStatus(event); return; }
+  if (event.type === "pet_mode") { handlePetModeEvent(event); return; }
+  if (event.type === "task_toast") { handleTaskToastEvent(event); return; }
   if (event.type === "activity_removed") forgetSession(event.sessionId);
   else if (event.sessionId && deletedSessions.has(event.sessionId)) return;
-  if (event.type === "notification_target") { if (activityReady) void openNotificationTarget(); return; }
+  if (event.type === "background_permission_request") {
+    if (event.sessionId && event.sessionId === selectedSessionId) receivePermissionRequest(event);
+    else showBackgroundRequestNotice(event, "permission");
+    return;
+  }
+  if (event.type === "background_display_request") {
+    if (event.sessionId && event.sessionId === selectedSessionId) receiveDisplaySourceRequest(event);
+    else showBackgroundRequestNotice(event, "display");
+    return;
+  }
+  if (event.type === "permission_resolved" || event.type === "display_source_resolved") dismissBackgroundNoticeForRequest(event.requestId);
+  if (event.type === "notification_target") {
+    if (event.notice) pendingDirectNotification = event;
+    if (activityReady) void openNotificationTarget();
+    else pendingNotificationDrain = true;
+    return;
+  }
   if (activityView?.receive(event)) return;
   if (!replay) eventInbox.record(event);
   if (!replay && (["message", "agent_end"].includes(event.type) || (event.type === "input_state" && event.state === "consumed"))) scheduleSessionMetadata();
@@ -462,19 +502,16 @@ function receiveEvent(event, replay = false) {
   if (event.sessionId === selectedSessionId && event.type === "agent_end" && historyPage && messages.children.length > 220) void resyncSelected();
   activityView?.updateReading();
 }
-/** @type {"combat" | "prep"} */
-let requestedMode = currentMode;
-let modeSwitchRequest = 0;
 let lastPrepCwd = null;
 
 /** @returns {ArcaneModeContext} */
 function modeContext() {
-  return { mode: currentMode, generation: currentModeGeneration,
+  return { mode: "prep", generation: currentModeGeneration,
     sessionId: selectedSessionId, taskId: selectedTaskId };
 }
 
 function sameModeContext(context) {
-  return context.mode === currentMode && context.generation === currentModeGeneration
+  return context.mode === "prep" && context.generation === currentModeGeneration
     && context.sessionId === selectedSessionId;
 }
 
@@ -488,18 +525,18 @@ function acceptModeSnapshot(payload) {
   return true;
 }
 
-// 空会话(welcome 显示中)才允许选备团目录——对齐 kimi web:选文件夹 = 在它的工作区开新会话。
-// 有消息后 chip 隐藏,换目录走抽屉 + 新会话回到空态再选。
+// 空会话(welcome 显示中)或历史会话尚未绑定真实项目目录时显示目录 chip;
+// 对齐 kimi web:选文件夹 = 在它的工作区开新会话。
 let conversationEmpty = true;
 
 function syncDirChip() {
-  const show = currentMode === "prep" && conversationEmpty;
+  const show = conversationEmpty || !lastPrepCwd;
   dirChip.style.display = show ? "" : "none";
   dirContext.hidden = !show;
   if (!show) closeDirPopup();
 }
 
-// 备团队列列表(spec §3⑤):排队消息不进对话流,在 composer 上方成行(立即/编辑/删除)。
+// 队列列表(spec §3⑤):排队消息不进对话流,在 composer 上方成行(立即/编辑/删除)。
 // 按 commandId 跟踪 input_state 迁移;恢复快照时整体重建;事件只在查看该会话时到达。
 const inputMetaByCommand = new Map(); // commandId -> { inputId, text, images }
 const inputStateByCommand = new Map(); // commandId -> 非终态 state
@@ -520,7 +557,7 @@ function ensureInputBubble(commandId) {
 
 function syncQueueList() {
   const queued = [...inputStateByCommand.entries()].filter(([, state]) => state === "queued");
-  const show = currentMode === "prep" && queued.length > 0;
+  const show = queued.length > 0;
   queueList.style.display = show ? "" : "none";
   input.placeholder = show ? t("chat.input.queuePlaceholder") : t("composer.placeholder");
   if (!show) return;
@@ -552,12 +589,12 @@ function noteInputState(commandId, state, meta = null, fromSnapshot = false) {
   if (previous === state) return;
   if (inputTerminalStates.includes(state)) inputStateByCommand.delete(commandId);
   else inputStateByCommand.set(commandId, state);
-  // 气泡迁移(仅备团实时事件):queued 移出对话流;投递/失败离开队列后在底部重建。
+  // 气泡迁移(实时事件):queued 移出对话流;投递/失败离开队列后在底部重建。
   // cancelled 不重建、已有的也移除——排队中取消 = 从没发出去,不该在对话流里留痕
   // (✎ 编辑的文本已回填 composer,更不会丢)。
   // 快照恢复不走这里——installSnapshot 的 inputs 循环自己负责落位(给历史节点打
   // data-command-id / 补回显),抢跑会在去重标记打好之前往底部重复建气泡。
-  if (!fromSnapshot && currentMode === "prep") {
+  if (!fromSnapshot) {
     if (state === "queued" || state === "cancelled") inputBubbleNode(commandId)?.remove();
     else ensureInputBubble(commandId);
   }
@@ -591,11 +628,7 @@ async function queueAction(commandId, action) {
   }
 }
 
-function applyModeUi(mode, cwd) {
-  currentMode = mode === "prep" ? "prep" : "combat";
-  modeSegs.prep.classList.toggle("active", currentMode === "prep");
-  modeSegs.combat.classList.toggle("active", currentMode === "combat");
-  document.body.dataset.mode = currentMode;
+function applySessionUi(cwd) {
   syncDirChip();
   syncQueueList();
   lastPrepCwd = cwd || null;
@@ -621,47 +654,8 @@ function applyModeUi(mode, cwd) {
   dirChip.classList.toggle("empty", !cwd);
 }
 
-async function switchMode(next) {
-  return withSnapshotEvents(async captured => {
-    next = next === "prep" ? "prep" : "combat";
-    if (next === requestedMode) return; // 已选中或已有同目标请求在途
-    requestedMode = next;
-    const navigation = ++navigationRequest;
-    const requestId = ++modeSwitchRequest;
-    let result;
-    try {
-      result = await window.arcane.setMode(next);
-    } catch (error) {
-      if (requestId !== modeSwitchRequest) return;
-      requestedMode = currentMode;
-      // invoke reject(handler 抛错)也要有反馈,不能静默卡在两态分裂里
-      addStatus(t("chat.status.modeSwitchFailed", { error: error?.message ?? "unknown" }));
-      return;
-    }
-    if (requestId !== modeSwitchRequest || navigation !== navigationRequest) return;
-    if (!result?.ok) {
-      requestedMode = currentMode;
-      addStatus(t("chat.status.modeSwitchFailed", {
-        error: result?.error ? fmtIpc(result.error) : t("common.unknown"),
-      }));
-      return;
-    }
-    if (!acceptModeSnapshot(result)) return;
-    applyModeUi(result.mode, result.cwd);
-    requestedMode = currentMode;
-    invalidateSlashItems(); // slash 候选按 host 走,换模式必须重拉
-    await installSnapshot(result, "latest", captured);
-    if (result.modelLabel) updateModelLabels(result.modelLabel);
-    if (typeof result.supportsImages === "boolean") modelSupportsImages = result.supportsImages;
-    refreshSessions();
-  });
-}
-
-modeSegs.prep.addEventListener("click", () => switchMode("prep"));
-modeSegs.combat.addEventListener("click", () => switchMode("combat"));
-
 // 工作区下拉(kimi web 式):点 chip 列"最近的文件夹"(当前项 ✓),底部"选择文件夹…"走系统对话框。
-// 来源 = 当前目录 + 侧边栏导航里的备团项目(内部兜底工作区由 main 标 internal,跳过)。
+// 来源 = 当前目录 + 侧边栏导航里的真实项目(内部兜底/历史 combat 内部工作区由 main 标 internal,跳过)。
 function recentPrepDirs() {
   const seen = new Set();
   const out = [];
@@ -676,7 +670,7 @@ function recentPrepDirs() {
   if (navigationView?.rows) {
     for (const row of navigationView.rows.values()) {
       if (out.length >= 8) break;
-      if (row?.mode === "prep" && !row.internal) push(row.cwd);
+      if (row && !row.internal) push(row.cwd);
     }
   }
   return out;
@@ -698,7 +692,8 @@ async function applyPrepDirResult(context, result) {
     return;
   }
   if (!sameModeContext(context)) return;
-  applyModeUi("prep", result.cwd);
+  acceptModeSnapshot(result);
+  applySessionUi(result.cwd);
   invalidateSlashItems(); // cwd 变了,项目级 skills/模板可能不同
   // 换目录 = main 侧已开新 session,session_switched 事件会带历史来
   refreshSessions();
@@ -871,7 +866,7 @@ messages.addEventListener("keydown", event => {
 function openNote(anchor) {
   const path = anchor.dataset.mdPath;
   if (!path) return;
-  window.arcane.openMdReader(path).catch(() => { /* main 不可用时聊天本身也已经不可用 */ });
+  window.arcane.openMdReader(path, panelActionContext()).catch(() => { /* main 不可用时聊天本身也已经不可用 */ });
 }
 
 // ---------- messages ----------
@@ -880,7 +875,7 @@ function openNote(anchor) {
 const SKILL_BLOCK_RE = /^<skill name="([^"]+)" location="[^"]*">\n[\s\S]*?\n<\/skill>(?:\n\n([\s\S]+))?$/;
 // 发送当时的本地回显还是 /skill: 原文(pi 的展开结果只存在于历史),同样折成小卡
 const SKILL_CMD_RE = /^\/skill:(\S+)(?:\s+([\s\S]+))?$/;
-// 备团贴图:main 追加的 inbox 路径注解读起来很吵,历史回显时折成一行小字
+// 附图落盘:main 追加的 inbox 路径注解读起来很吵,历史回显时折成一行小字
 const INBOX_NOTE_RE = /\n\n\[附带图片已存为本地文件:([^\]]+)\]$/;
 
 /** skill 回显小卡;bodyText 为 null 时(发送当时的本地回显)只渲染头,全文要等历史恢复。 */
@@ -1002,13 +997,12 @@ function streamBubble(key) {
 
 // ---------- thinking(思考过程一行折叠,参考 kimi code web 的 turn-fold) ----------
 
-// ---- 工作过程折叠块(M6,仅备团模式):一轮里的 thinking + 工具卡片收进一个
-// <details>;流式期间展开,turn 结束自动折叠。战斗模式不走这里,渲染与现状一致。
+// ---- 工作过程折叠块:一轮里的 thinking + 工具卡片收进一个 <details>;
+// 流式期间展开,turn 结束自动折叠。统一助手对所有会话启用。
 let workBlock = null; // { root, summary, body, steps, firstAt, lastAt }
 
-/** prep 模式下 thinking/工具卡片的挂载点 = 工作过程块;战斗模式 = messages 平铺。 */
+/** thinking / 工具卡片的挂载点 = 工作过程块。 */
 function workTarget() {
-  if (currentMode !== "prep") return messages;
   if (!workBlock) {
     const root = el("details", "work-process");
     root.open = true; // 流式期间展开,结束时 closeWorkBlock 折叠
@@ -1124,6 +1118,18 @@ function resultText(result) {
   }
 }
 
+/** 后台会话的隐藏视图回执（hidden:true）是执行事实，渲染为不可变标记。 */
+function hiddenReceipt(event, text) {
+  if (event?.hidden === true) return true;
+  if (typeof text !== "string" || !text.trim()) return false;
+  try {
+    const parsed = JSON.parse(text);
+    return parsed?.hidden === true || parsed?.data?.hidden === true || parsed?.meta?.hidden === true;
+  } catch {
+    return false;
+  }
+}
+
 /** Try to pull a Turn Protocol four-state receipt status out of a tool result. */
 function receiptStatus(text) {
   try {
@@ -1203,7 +1209,17 @@ function finishToolCard(toolCallId, toolName, event) {
   card.querySelector(".duration").textContent = `${secs}s`;
 
   const text = resultText(event.result);
+  const hidden = hiddenReceipt(event, text);
   const receipt = event.isError ? null : receiptStatus(text);
+  if (hidden) {
+    card.dataset.hiddenReceipt = "true";
+    if (!card.querySelector(".hidden-flag")) {
+      const flag = el("span", "state-chip hidden-flag", t("chat.card.hiddenView"));
+      const meta = card.querySelector(".meta");
+      if (meta) meta.insertBefore(flag, meta.firstChild);
+      else card.querySelector(".head")?.appendChild(flag);
+    }
+  }
   if (receipt) {
     state.textContent = receipt;
     state.className = `state-chip ${receipt}`;
@@ -1291,12 +1307,14 @@ function addApprovalCard(event) {
     state.className = `state-chip ${approved ? "ok" : "err"}`;
   };
   allow.addEventListener("click", () => {
-    window.arcane.respondApproval(event.approvalId, true);
+    window.arcane.respondApproval(event.approvalId, true, modeContext());
     finish(true);
+    dismissWaitingToastsFor({ sessionId: selectedSessionId, approvalId: event.approvalId });
   });
   deny.addEventListener("click", () => {
-    window.arcane.respondApproval(event.approvalId, false);
+    window.arcane.respondApproval(event.approvalId, false, modeContext());
     finish(false);
+    dismissWaitingToastsFor({ sessionId: selectedSessionId, approvalId: event.approvalId });
   });
 }
 
@@ -1319,15 +1337,45 @@ function permissionLabel(permission, mediaTypes = []) {
   })[permission] ?? permission;
 }
 
+function requestMatchesSelectedSession(event) {
+  return !event?.sessionId || event.sessionId === selectedSessionId;
+}
+
+function normalizePermissionRequest(event, sessionId = null) {
+  if (!event || typeof event !== "object" || !event.requestId) return null;
+  return {
+    ...event,
+    requestId: String(event.requestId),
+    type: "permission_request",
+    sessionId: event.sessionId ?? sessionId ?? null,
+    background: event.background === true,
+  };
+}
+
+function normalizeDisplayRequest(event, sessionId = null) {
+  if (!event || typeof event !== "object" || !event.requestId) return null;
+  return {
+    ...event,
+    requestId: String(event.requestId),
+    type: "display_source_request",
+    sessionId: event.sessionId ?? sessionId ?? null,
+    background: event.background === true,
+  };
+}
+
 function receivePermissionRequest(event) {
-  if (!permissionRequests.has(event.requestId)) permissionQueue.push(event.requestId);
-  permissionRequests.set(event.requestId, event);
+  const normalized = normalizePermissionRequest(event, selectedSessionId);
+  if (!normalized || !requestMatchesSelectedSession(normalized)) return false;
+  if (!permissionRequests.has(normalized.requestId)) permissionQueue.push(normalized.requestId);
+  permissionRequests.set(normalized.requestId, normalized);
   renderPermissionRequest();
+  return true;
 }
 
 function resolvePermissionRequest(requestId) {
-  permissionRequests.delete(requestId);
-  const index = permissionQueue.indexOf(requestId);
+  const id = String(requestId ?? "");
+  permissionRequests.delete(id);
+  const index = permissionQueue.indexOf(id);
   if (index >= 0) permissionQueue.splice(index, 1);
   renderPermissionRequest();
 }
@@ -1339,6 +1387,8 @@ function renderPermissionRequest() {
   if (!event) return;
 
   const card = el("div", "permission-card");
+  card.dataset.requestId = event.requestId;
+  if (event.sessionId) card.dataset.sessionId = event.sessionId;
   const label = permissionLabel(event.permission, event.mediaTypes ?? []);
   card.appendChild(el("div", "permission-title", t("permission.request.title", { label })));
   const origin = el("div", "permission-origin", event.origin);
@@ -1370,6 +1420,99 @@ function renderPermissionRequest() {
   permissionCenter.appendChild(card);
 }
 
+function applyPermissionSnapshot(sessionId, descriptors) {
+  permissionRequests.clear();
+  permissionQueue.length = 0;
+  for (const descriptor of descriptors ?? []) {
+    const event = normalizePermissionRequest(descriptor, sessionId);
+    if (!event || (event.sessionId && event.sessionId !== sessionId)) continue;
+    if (permissionRequests.has(event.requestId)) continue;
+    permissionRequests.set(event.requestId, event);
+    permissionQueue.push(event.requestId);
+  }
+  renderPermissionRequest();
+}
+
+function receiveDisplaySourceRequest(event) {
+  const normalized = normalizeDisplayRequest(event, selectedSessionId);
+  if (!normalized || !requestMatchesSelectedSession(normalized)) return false;
+  const sameVisible = displaySourceRequest?.requestId === normalized.requestId && !displayPickerBackdrop.hidden;
+  if (!displaySourceRequests.has(normalized.requestId)) displaySourceQueue.push(normalized.requestId);
+  displaySourceRequests.set(normalized.requestId, normalized);
+  if (sameVisible) {
+    displaySourceRequest = normalized;
+    return true;
+  }
+  if (!displaySourceRequest) showNextDisplayRequest();
+  return true;
+}
+
+function resolveDisplaySourceRequest(requestId) {
+  const id = String(requestId ?? "");
+  displaySourceRequests.delete(id);
+  const index = displaySourceQueue.indexOf(id);
+  if (index >= 0) displaySourceQueue.splice(index, 1);
+  if (displaySourceRequest?.requestId === id) {
+    displaySourceRequest = null;
+    showNextDisplayRequest();
+  }
+}
+
+function showNextDisplayRequest() {
+  while (displaySourceQueue.length && !displaySourceRequests.has(displaySourceQueue[0])) displaySourceQueue.shift();
+  while (displaySourceQueue.length) {
+    const id = displaySourceQueue[0];
+    const next = displaySourceRequests.get(id);
+    if (next && (!next.sessionId || next.sessionId === selectedSessionId)) {
+      displaySourceRequest = next;
+      showDisplaySourcePicker(next);
+      return;
+    }
+    displaySourceQueue.shift();
+    displaySourceRequests.delete(id);
+  }
+  hideDisplaySourcePicker();
+}
+
+function applyDisplaySnapshot(sessionId, descriptors) {
+  displaySourceRequests.clear();
+  displaySourceQueue.length = 0;
+  displaySourceRequest = null;
+  for (const descriptor of descriptors ?? []) {
+    const event = normalizeDisplayRequest(descriptor, sessionId);
+    if (!event || (event.sessionId && event.sessionId !== sessionId)) continue;
+    if (displaySourceRequests.has(event.requestId)) continue;
+    displaySourceRequests.set(event.requestId, event);
+    displaySourceQueue.push(event.requestId);
+  }
+  showNextDisplayRequest();
+}
+
+function applySnapshotRequestState(sessionId, payload, changed) {
+  if (!sessionId) return;
+  const panel = payload?.panel && typeof payload.panel === "object" ? payload.panel : null;
+  const browser = !panel && payload?.browser && typeof payload.browser === "object" ? payload.browser : null;
+  const source = panel ?? browser;
+  const hasPermissions = Array.isArray(source?.pendingPermissionRequests);
+  const hasDisplays = Array.isArray(source?.pendingDisplayRequests);
+  if (hasPermissions) applyPermissionSnapshot(sessionId, source.pendingPermissionRequests);
+  else if (changed) applyPermissionSnapshot(sessionId, []);
+  if (hasDisplays) applyDisplaySnapshot(sessionId, source.pendingDisplayRequests);
+  else if (changed) applyDisplaySnapshot(sessionId, []);
+  dismissBackgroundNoticesForSession(sessionId);
+}
+
+function resetRequestState() {
+  permissionRequests.clear();
+  permissionQueue.length = 0;
+  permissionCenter.textContent = "";
+  displaySourceRequests.clear();
+  displaySourceQueue.length = 0;
+  displaySourceRequest = null;
+  displayPickerBackdrop.textContent = "";
+  displayPickerBackdrop.hidden = true;
+}
+
 function hideDisplaySourcePicker(requestId) {
   if (requestId && displaySourceRequest?.requestId !== requestId) return;
   displaySourceRequest = null;
@@ -1383,6 +1526,8 @@ function showDisplaySourcePicker(event) {
   displayPickerBackdrop.hidden = false;
 
   const picker = el("div", "display-picker");
+  picker.dataset.requestId = event.requestId;
+  if (event.sessionId) picker.dataset.sessionId = event.sessionId;
   const head = el("div", "display-picker-head");
   head.appendChild(el("div", "display-picker-title", t("displayPicker.title")));
   head.appendChild(el("div", "display-picker-origin", event.origin));
@@ -1439,9 +1584,9 @@ function showDisplaySourcePicker(event) {
     share.disabled = true;
     try {
       const result = await window.arcane.respondDisplaySource(event.requestId, sourceId, Boolean(audio?.checked));
-      if (!result?.ok) hideDisplaySourcePicker(event.requestId);
+      if (!result?.ok) resolveDisplaySourceRequest(event.requestId);
     } catch {
-      hideDisplaySourcePicker(event.requestId);
+      resolveDisplaySourceRequest(event.requestId);
     }
   };
   cancel.addEventListener("click", () => respond(null));
@@ -1454,7 +1599,7 @@ document.addEventListener("keydown", (event) => {
   if (event.key !== "Escape" || displayPickerBackdrop.hidden || !displaySourceRequest) return;
   event.preventDefault();
   window.arcane.respondDisplaySource(displaySourceRequest.requestId, null, false).catch(() => {
-    hideDisplaySourcePicker(displaySourceRequest?.requestId);
+    resolveDisplaySourceRequest(displaySourceRequest?.requestId);
   });
 });
 
@@ -1507,8 +1652,7 @@ function setBusy(next) {
 // ---------- events ----------
 
 function onEvent(event) {
-  // 双模式:带 mode 标签的事件只渲染活动模式;无标签的 panel 等全局事件放行
-  if (event.mode && event.mode !== currentMode) return;
+  // 统一助手:事件只按 sessionId / taskId 过滤；旧来源 mode 仅作遥测维度。
   if (event.type !== "session_switched" && event.sessionId && event.sessionId !== selectedSessionId) return;
   if (event.taskId && selectedTaskId && event.taskId !== selectedTaskId
     && event.type !== "session_switched"
@@ -1522,6 +1666,7 @@ function onEvent(event) {
       break;
     case "attention":
       renderAttention(event.attention);
+      if (event.attention?.state !== "pending") dismissWaitingToastsFor({ sessionId: selectedSessionId, attentionId: event.attention?.id });
       break;
     case "model_pending":
       showPendingModel(event.model);
@@ -1582,11 +1727,18 @@ function onEvent(event) {
       finishToolCard(event.toolCallId, event.toolName, event);
       break;
     case "panel_status":
-      panelOpen = Boolean(event.open);
-      panelDot.classList.toggle("on", panelOpen);
-      togglePanelBtn.classList.toggle("open", panelOpen);
+      handlePanelStatus(event);
       break;
     case "panel_layout":
+      if (event.sessionId && event.sessionId !== selectedSessionId) break;
+      if (event.sessionId && Number.isInteger(event.generation)) {
+        const current = sessionPanelStates.get(event.sessionId);
+        sessionPanelStates.set(event.sessionId, {
+          open: current?.open ?? Boolean(event.open),
+          surface: current?.surface ?? "foundry",
+          generation: event.generation,
+        });
+      }
       panelLayout.open = Boolean(event.open);
       if (typeof event.chatWidth === "number") panelLayout.chatWidth = event.chatWidth;
       if (typeof event.gutter === "number") panelLayout.gutter = event.gutter;
@@ -1607,10 +1759,10 @@ function onEvent(event) {
       resolvePermissionRequest(event.requestId);
       break;
     case "display_source_request":
-      showDisplaySourcePicker(event);
+      receiveDisplaySourceRequest(event);
       break;
     case "display_source_resolved":
-      hideDisplaySourcePicker(event.requestId);
+      resolveDisplaySourceRequest(event.requestId);
       break;
     case "approval_request":
       addApprovalCard(event);
@@ -1621,6 +1773,7 @@ function onEvent(event) {
         for (const button of card.querySelectorAll("button")) button.disabled = true;
         card.querySelector(".state-chip").textContent = t(event.approved ? "chat.approval.allowed" : "chat.approval.denied");
       }
+      dismissWaitingToastsFor({ sessionId: selectedSessionId, approvalId: event.approvalId });
       break;
     }
     case "session_switched":
@@ -1671,7 +1824,7 @@ function onEvent(event) {
 // 候选 = app 命令(/compact,main 侧拦截)+ 当前会话 skills + prompt 模板。
 // /skill:name 与 /模板名 由 pi session.prompt 原生展开,renderer 只做列举与补全。
 const slashPopup = document.getElementById("slash-popup");
-let slashItems = null; // null = 未拉取;模式/目录切换后置空重拉
+let slashItems = null; // null = 未拉取;目录/会话切换后置空重拉
 let slashFetching = false;
 let slashRequest = 0;
 let slashMatches = [];
@@ -1823,7 +1976,7 @@ document.addEventListener("keydown", (event) => {
   if (event.key === "Escape" && !plusMenu.hidden) plusMenu.hidden = true;
 });
 
-// ---------- 图片附件(粘贴 Ctrl+V / 拖入 / + 菜单选择;随消息发出,备团模式 main 侧另存文件) ----------
+// ---------- 图片附件(粘贴 Ctrl+V / 拖入 / + 菜单选择;随消息发出,main 侧另存文件) ----------
 const attachBtn = document.getElementById("attach");
 const attachInput = /** @type {HTMLInputElement} */ (document.getElementById("attach-input"));
 const attachStrip = document.getElementById("attach-strip");
@@ -2045,7 +2198,7 @@ async function sendSubmission(submission) {
   if (result?.ok) {
     outboxFor(id).delete(submission.context.commandId);
     if (selectedSessionId === id) {
-      // 备团 queued 事件先于本 ack 到达,气泡已移入队列列表;只更新现存气泡,不得重建回对话流。
+      // queued 事件先于本 ack 到达,气泡已移入队列列表;只更新现存气泡,不得重建回对话流。
       const node = inputBubbleNode(submission.context.commandId);
       if (node && !["consumed", "handled", "cancelled", "failed", "interrupted"].includes(node.dataset.inputState)) {
         updateInputReceipt(submission.context.commandId, result.compacted ? "handled" : "accepted");
@@ -2118,7 +2271,9 @@ stop.addEventListener("click", async () => {
   }
 });
 togglePanelBtn.addEventListener("click", async () => {
-  const result = await (panelOpen ? window.arcane.closePanel() : window.arcane.openPanel());
+  if (petModeActive) { await togglePetMode(); return; }
+  const context = panelActionContext();
+  const result = await (panelOpen ? window.arcane.closePanel?.(context) : window.arcane.openPanel?.(context));
   if (result?.ok === false && result.error) addStatus(fmtIpc(result.error));
 });
 
@@ -2177,36 +2332,168 @@ document.querySelectorAll(".example-chip").forEach((chip) => {
   });
 });
 
-// ---------- panel layout:chat 居左,Foundry 主视觉从右侧弹出 + 可拖分栏 ----------
-// chat 页面是整窗的,Foundry WebContentsView 盖在右屏;main 侧通过
-// panel_layout 事件告知 chat 宽度,这里用 body margin-right 把内容让出来。
+// ---------- panel layout:全宽 36px 顶栏;下方左栏让出右屏 Foundry/阅读器 ----------
 const splitter = document.getElementById("splitter");
 const panelLayout = { open: false, chatWidth: 0, gutter: 6 };
+let petModeActive = false;
+/** @type {HTMLElement | null} */
+let petModePreviousFocus = null;
+
+function setSurfaceUi(surface) {
+  const next = surface === "reader" ? "reader" : "foundry";
+  if (surfacePill) surfacePill.dataset.surface = next;
+  for (const button of surfaceButtons) {
+    const active = /** @type {HTMLElement} */ (button).dataset.surface === next;
+    button.setAttribute("aria-pressed", String(active));
+  }
+  if (surfaceCompactCur) surfaceCompactCur.textContent = t(next === "reader" ? "header.surface.reader" : "header.surface.foundry");
+  if (surfaceCompactBtn) surfaceCompactBtn.title = t(next === "reader" ? "header.surface.compactTitleReader" : "header.surface.compactTitleFoundry");
+}
+
+function currentSessionPanelState() {
+  return sessionPanelStates.get(selectedSessionId) ?? { open: false, surface: "foundry", generation: null };
+}
+
+/** @returns {{ sessionId: string | null, generation: number | null }} */
+function panelActionContext(sessionId = selectedSessionId) {
+  const state = sessionPanelStates.get(sessionId);
+  return { sessionId, generation: Number.isInteger(state?.generation) ? state.generation : null };
+}
+
+function refreshPanelControls() {
+  const state = currentSessionPanelState();
+  panelOpen = Boolean(state.open);
+  panelDot.classList.toggle("on", panelOpen);
+  togglePanelBtn.classList.toggle("open", panelOpen);
+  togglePanelBtn.setAttribute("aria-pressed", String(panelOpen));
+  setSurfaceUi(state.surface);
+  if (surfaceCtl) surfaceCtl.hidden = petModeActive || !panelOpen;
+  petToggleBtn.classList.toggle("active", petModeActive);
+  petToggleBtn.setAttribute("aria-pressed", String(petModeActive));
+  petToggleBtn.setAttribute("aria-disabled", String(!petModeActive && !panelOpen));
+}
+
+function handlePanelStatus(event) {
+  const id = event.sessionId ?? selectedSessionId;
+  if (!id) return;
+  const existing = sessionPanelStates.get(id);
+  /** @type {{ open: boolean, surface: "foundry" | "reader", generation: number | null }} */
+  const next = {
+    open: Boolean(event.open),
+    surface: event.surface === "reader" ? "reader" : "foundry",
+    generation: Number.isInteger(event.generation) ? event.generation : (existing?.generation ?? null),
+  };
+  sessionPanelStates.set(id, next);
+  if (id !== selectedSessionId && event.sessionId) return;
+  refreshPanelControls();
+  if (next.open && panelLayout.chatWidth <= 0) return;
+  panelLayout.open = next.open;
+  applyPanelLayout();
+}
+
+function applySessionPanelState(id) {
+  const state = sessionPanelStates.get(id);
+  panelLayout.open = Boolean(state?.open) && panelLayout.chatWidth > 0;
+  refreshPanelControls();
+  applyPanelLayout();
+}
 
 function applyPanelLayout() {
+  const narrow = window.innerWidth < 820;
+  document.body.classList.toggle("header-tight", narrow);
   document.body.classList.toggle("sidebar-pinned", (panelLayout.open ? panelLayout.chatWidth : window.innerWidth) >= 1000);
   if (!panelLayout.open) {
     document.body.classList.remove("with-panel");
-    document.body.classList.remove("header-tight");
-    document.body.style.marginRight = "";
     document.body.style.removeProperty("--panel-w");
-    scrollBottomBtn.style.right = "";
     return;
   }
   document.body.classList.add("with-panel");
-  // chat 侧被 margin 压窄时(media query 只看整窗,感知不到),收掉顶栏次要信息,
-  // 保证模式开关等关键控件不被挤没;阈值对齐既有 560px 断点
-  document.body.classList.toggle("header-tight", panelLayout.chatWidth < 560);
-  const margin = Math.max(0, window.innerWidth - panelLayout.chatWidth - panelLayout.gutter);
-  document.body.style.marginRight = `${margin}px`;
-  // 供浮层(设置/抽屉遮罩)收进 chat 区域:BrowserView 原生压在渲染层之上,任何 z-index 都盖不住它
-  document.body.style.setProperty("--panel-w", `${margin}px`);
+  const panelWidth = Math.max(0, window.innerWidth - panelLayout.chatWidth - panelLayout.gutter);
+  // 左栏 app-body 通过 --panel-w 让出右屏原生视图;顶栏保持全宽。
+  document.body.style.setProperty("--panel-w", `${panelWidth}px`);
   splitter.style.left = `${panelLayout.chatWidth}px`;
-  // scroll-bottom 是 position:fixed,right 基准是整个视口;
-  // Foundry view 盖在右屏,要把它收进 chat 区域内。
-  scrollBottomBtn.style.right = `${margin + 18}px`;
 }
 window.addEventListener("resize", applyPanelLayout);
+
+async function switchPanelSurface(target) {
+  if (!selectedSessionId || petModeActive) return;
+  const sessionId = selectedSessionId;
+  const context = panelActionContext(sessionId);
+  let result;
+  try { result = await window.arcane.switchPanelSurface?.(target, context); }
+  catch { result = { ok: false }; }
+  if (selectedSessionId !== sessionId) return;
+  if (result?.ok === false) {
+    if (result.error) addStatus(fmtIpc(result.error));
+    else if (result.code === "STALE_GENERATION" || result.code === "SESSION_MISMATCH") { /* 等待新的 panel_status 快照 */ }
+    return;
+  }
+  const current = currentSessionPanelState();
+  sessionPanelStates.set(sessionId, {
+    open: current.open,
+    surface: target === "reader" ? "reader" : "foundry",
+    generation: Number.isInteger(result?.generation) ? result.generation : current.generation,
+  });
+  refreshPanelControls();
+}
+
+function renderPanelToggles() {
+  for (const button of surfaceButtons) {
+    button.addEventListener("click", () => void switchPanelSurface(/** @type {HTMLElement} */ (button).dataset.surface === "reader" ? "reader" : "foundry"));
+  }
+  surfaceCompactBtn?.addEventListener("click", () => {
+    void switchPanelSurface(currentSessionPanelState().surface === "reader" ? "foundry" : "reader");
+  });
+}
+
+function setPetModeUi(active) {
+  const next = Boolean(active);
+  if (next === petModeActive) { refreshPanelControls(); return; }
+  petModeActive = next;
+  document.body.classList.toggle("pet-mode", petModeActive);
+  if (petModeActive) {
+    setDrawer(false);
+    if (settingsBackdrop?.classList.contains("open")) void setSettingsOpen(false);
+    petModePreviousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    petModePreviousFocus?.blur?.();
+    if (appBody) { appBody.inert = true; appBody.setAttribute("aria-hidden", "true"); }
+  } else {
+    if (appBody) { appBody.inert = false; appBody.removeAttribute("aria-hidden"); }
+    const focusTarget = petModePreviousFocus;
+    petModePreviousFocus = null;
+    if (focusTarget?.isConnected && !focusTarget.closest("[inert]")) focusTarget.focus?.();
+    else input?.focus?.();
+  }
+  refreshPanelControls();
+  applyPanelLayout();
+}
+
+function handlePetModeEvent(event) {
+  const active = typeof event.active === "boolean" ? event.active : event.mode === "PET_COLLAPSED" || event.mode === "PET_EXPANDED";
+  if (active && event.sessionId && event.sessionId !== selectedSessionId) return;
+  setPetModeUi(active);
+}
+
+async function togglePetMode() {
+  if (!petModeActive && !currentSessionPanelState().open) {
+    showNoticeToast(t("chat.status.petNeedsPanel"));
+    return false;
+  }
+  if (typeof window.arcane.togglePetMode !== "function") { showNoticeToast(t("chat.status.petUnavailable")); return false; }
+  const context = modeContext();
+  let result;
+  try { result = await window.arcane.togglePetMode(context); }
+  catch { showNoticeToast(t("chat.status.petUnavailable")); return false; }
+  if (!sameModeContext(context)) return false;
+  if (!result?.ok) {
+    if (result?.code === "NO_ACTIVE_FOUNDRY" || result?.code === "PANEL_CLOSED" || result?.code === "NO_ACTIVE_FOUNDRY_VIEW") showNoticeToast(t("chat.status.petNeedsPanel"));
+    else showNoticeToast(t("chat.status.petUnavailable"));
+    return false;
+  }
+  const active = typeof result.active === "boolean" ? result.active : result.mode !== "normal" && result.mode !== "NORMAL";
+  setPetModeUi(active);
+  return active;
+}
 
 // 拖拽:本地立即重排(体感零延迟),~60ms 节流同步给 main 调整 Foundry view。
 // pointerdown 时通知 main 让 Foundry view 鼠标事件穿透,指针划过右屏也不断流。
@@ -2300,6 +2587,7 @@ reflectThemeGlyph();
 
 function resetConversation() {
   showRetry(null);
+  clearLocatedHighlights();
   messages.innerHTML = "";
   attentionCards.clear();
   toolCards.clear();
@@ -2327,6 +2615,7 @@ function renderHistory(entries, inFlight = {}, running = false, page = null) {
     if (live?.state === "succeeded" || live?.state === "failed" || call.hasResult) {
       finishToolCard(call.id, call.name, {
         isError: live ? live.state === "failed" : Boolean(call.isError),
+        hidden: Boolean(call.hidden),
         result: live?.result ?? { content: call.resultText ? [{ type: "text", text: call.resultText }] : [] },
       });
       if (live?.finishedAt != null && live?.startedAt != null) {
@@ -2378,7 +2667,6 @@ async function pullCurrentSession() {
     const navigation = navigationRequest;
     const payload = await window.arcane.currentSession();
     if (requestId !== currentSessionRequest || navigation !== navigationRequest || !acceptModeSnapshot(payload)) return;
-    if (payload.mode) requestedMode = payload.mode;
     await installSnapshot(payload, "latest", captured);
   });
 }
@@ -2405,6 +2693,7 @@ function showEmptyConversation() {
   saveWorkspace(); snapshotRequest++; navigationRequest++;
   selectedSessionId = null; selectedTaskId = null; selectedArchived = false;
   historyPage = null;
+  resetRequestState();
   resetConversation(); input.value = ""; pendingImages = []; renderAttachStrip();
   showTaskState(null); showPendingModel(null); updateArchivedView();
   messages.append(el("p", "nav-empty-selection", t("navigation.emptySelection")));
@@ -2430,86 +2719,490 @@ function setDrawer(open) {
 }
 
 async function refreshSessions() { await navigationView?.load(); }
-function updateSessionActivity() { navigationView?.updateActivities(activityView?.rows ?? new Map()); }
+function updateSessionActivity() {
+  navigationView?.updateActivities(activityView?.rows ?? new Map());
+  reconcileToastsWithActivity();
+}
 
 async function openActivity(row, notice = null) {
   return withSnapshotEvents(async captured => {
-    if (!row) return;
-    const id = row.sessionId ?? row.id;
-    if (deletedSessions.has(id)) { navigationView?.notify(t("navigation.deleted")); return; }
+    if (!row) return false;
+    const id = row.sessionId ?? row.id ?? row.session?.id;
+    if (!id) return false;
+    if (deletedSessions.has(id)) { navigationView?.notify(t("navigation.deleted")); return false; }
     navigationView?.showArchives(false); navigationView?.reveal(id);
-    if (row.mode === currentMode) {
-      setDrawer(false);
-      const navigation = ++navigationRequest;
-      const context = modeContext();
-      const result = await window.arcane.openSession(row.path, context);
-      if (navigation !== navigationRequest) return;
-      if (result?.ok) { await installSnapshot(result, "latest", captured); focusActivityTarget(row, notice); void refreshSessions(); }
-      else navigationView?.notify(t("sessions.openFailed", { error: result?.error ? fmtIpc(result.error) : t("common.unknown") }));
-      return;
-    }
-    row = { ...row, sessionId: id };
-    const navigation = ++navigationRequest;
-    ++modeSwitchRequest;
     setDrawer(false);
-    requestedMode = row.mode;
+    const navigation = ++navigationRequest;
+    // row.mode 仅用于兼容历史来源路由；统一主进程按 sessionId/path 打开，不再 setMode。
+    const context = {
+      ...modeContext(),
+      sessionId: id,
+      taskId: undefined,
+      mode: /** @type {"prep" | "combat"} */ (row.mode === "combat" ? "combat" : "prep"),
+    };
     try {
-      let result = await window.arcane.setMode(row.mode);
-      if (navigation !== navigationRequest) return;
-      if (!result?.ok) throw new Error(result?.error ? fmtIpc(result.error) : t("common.unknown"));
-      if (result.stale || !acceptModeSnapshot(result)) { requestedMode = currentMode; return; }
-      if (result.session?.id !== row.sessionId) {
-        result = await window.arcane.openSession(row.path, { mode: result.mode, generation: result.generation, sessionId: result.session?.id });
-        if (navigation !== navigationRequest) return;
+      const result = await window.arcane.openSession(row.path, context);
+      if (navigation !== navigationRequest) return false;
+      if (!result?.ok) {
+        navigationView?.notify(t("sessions.openFailed", { error: result?.error ? fmtIpc(result.error) : t("common.unknown") }));
+        return false;
       }
-      if (!result?.ok) throw new Error(result?.error ? fmtIpc(result.error) : t("common.unknown"));
+      if (result.stale || !acceptModeSnapshot(result)) return false;
       await installSnapshot(result, "latest", captured);
-      if (navigation !== navigationRequest) return;
-      requestedMode = currentMode;
+      if (navigation !== navigationRequest) return false;
       invalidateSlashItems();
-      refreshSessions();
-      focusActivityTarget(row, notice);
+      void refreshSessions();
+      if (notice) focusActivityTarget(row, notice);
+      return true;
     } catch (error) {
-      if (navigation === navigationRequest) {
-        requestedMode = currentMode;
-        addStatus(t("sessions.openFailed", { error: error.message }));
-      }
+      if (navigation === navigationRequest) addStatus(t("sessions.openFailed", { error: error.message }));
+      return false;
     }
   });
 }
 
-function focusActivityTarget(row, notice) {
-    const attentionId = notice?.attentionId ?? row.attentionIds?.find(id => id.startsWith("question:"))?.slice(9);
-    const approvalId = notice?.approvalId ?? row.attentionIds?.find(id => id.startsWith("approval:"))?.slice(9);
+// ---------- 深链定位与高亮 ----------
+let locatedTimer = null;
+
+function clearLocatedHighlights() {
+  clearTimeout(locatedTimer);
+  locatedTimer = null;
+  for (const node of messages.querySelectorAll(".located")) node.classList.remove("located");
+}
+
+function highlightLocated(node) {
+  if (!(node instanceof HTMLElement)) return false;
+  clearLocatedHighlights();
+  followLatest = false;
+  node.classList.add("located");
+  const reduced = window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches;
+  node.scrollIntoView({ block: "center", behavior: reduced ? "auto" : "smooth" });
+  locatedTimer = setTimeout(() => node.classList.remove("located"), 2600);
+  return true;
+}
+
+function noticeFallbackNode(kind = null) {
+  if (kind === "failed") {
+    const error = messages.querySelector(".msg .error-message");
+    if (error instanceof Element) return error.closest(".msg");
+    if (!taskIndicator.hidden && taskIndicator.textContent) return taskIndicator;
+  }
+  const assistants = messages.querySelectorAll(".msg.assistant:not(.streaming)");
+  if (assistants.length) return /** @type {HTMLElement} */ (assistants[assistants.length - 1]);
+  const error = messages.querySelector(".msg .error-message");
+  if (error instanceof Element) return error.closest(".msg");
+  if (!taskIndicator.hidden && taskIndicator.textContent) return taskIndicator;
+  return null;
+}
+
+function focusActivityTarget(row, notice = null) {
+  const kind = notice?.kind;
+  if (kind === "waiting_user" || notice?.attentionId || notice?.approvalId) {
+    const attentionId = notice?.attentionId ?? row?.attentionIds?.find(id => id.startsWith("question:"))?.slice(9);
+    const approvalId = notice?.approvalId ?? row?.attentionIds?.find(id => id.startsWith("approval:"))?.slice(9);
     const card = attentionId ? attentionCards.get(attentionId) : approvalId ? messages.querySelector('[data-approval-id="' + CSS.escape(approvalId) + '"]') : null;
-    if (card) { followLatest = false; card.scrollIntoView({ block: "center" }); }
+    if (!card) { navigationView?.notify(t("chat.notice.targetInvalid")); return false; }
+    return highlightLocated(card);
+  }
+  if (notice?.toolCallId) {
+    const card = toolCards.get(notice.toolCallId)?.card ?? messageNode(`tool:${notice.toolCallId}`);
+    if (card) return highlightLocated(card);
+  }
+  if (notice?.messageId) {
+    const node = messageNode(notice.messageId);
+    if (node) return highlightLocated(node);
+  }
+  if (notice?.targetId) {
+    const node = attentionCards.get(notice.targetId) ?? messageNode(notice.targetId) ?? messageNode(`tool:${notice.targetId}`);
+    if (node) return highlightLocated(node);
+  }
+  if (notice?.replyKey) {
+    const node = messageNode(notice.replyKey);
+    if (node) return highlightLocated(node);
+  }
+  const fallback = noticeFallbackNode(kind);
+  if (fallback) return highlightLocated(fallback);
+  if (kind || notice?.attentionId || notice?.toolCallId || notice?.messageId || notice?.targetId) navigationView?.notify(t("chat.notice.targetInvalid"));
+  return false;
+}
+
+// ---------- 跨会话任务 toast ----------
+const taskToasts = new Map(); // id -> entry (newest last; DOM prepends)
+let toastSeq = 0;
+let notificationsEnabled = true;
+let notificationsSupported = true;
+let notificationsDeliveryFailed = false;
+const TOAST_TIMEOUT_MS = 12000;
+const TOAST_NOTE_TIMEOUT_MS = 5000;
+const TOAST_MAX = 4;
+
+function taskNoticeKey(notice) {
+  return notice?.key ? `${notice.sessionId}:${notice.key}` : `${notice.sessionId}:${notice.taskId ?? ""}:${notice.kind ?? ""}`;
+}
+
+function taskNoticeLabel(kind) {
+  return t(kind === "waiting_user" ? "toast.kind.waiting" : kind === "failed" ? "toast.kind.failed" : "toast.kind.completed");
+}
+
+function taskToastAllowed(notice, state) {
+  if (!notice?.sessionId || !notice.kind) return false;
+  if (!state.enabled) return false;
+  if (state.deleted) return false;
+  if (state.hidden) return false;
+  if (notice.sessionId === state.selectedSessionId && state.hasFocus) return false;
+  return true;
+}
+
+function shouldShowTaskToast(notice) {
+  return taskToastAllowed(notice, {
+    enabled: notificationsEnabled,
+    selectedSessionId,
+    hasFocus: typeof document.hasFocus === "function" ? document.hasFocus() : true,
+    hidden: Boolean(document.hidden),
+    deleted: Boolean(notice?.sessionId && deletedSessions.has(notice.sessionId)),
+  });
+}
+
+function clearToastTimer(entry) {
+  if (entry.timer) { clearTimeout(entry.timer); entry.timer = null; }
+}
+
+function scheduleToastTimeout(entry, ms = TOAST_TIMEOUT_MS) {
+  clearToastTimer(entry);
+  if (!ms || ms <= 0) return;
+  if (!entry.stale && entry.scope === "permission") return;
+  entry.timer = setTimeout(() => dismissToast(entry.id, true), ms);
+}
+
+function dismissToast(id, notifyMain = false) {
+  const entry = taskToasts.get(id);
+  if (!entry) return;
+  clearToastTimer(entry);
+  entry.node?.remove();
+  if (entry.permissionNotice) {
+    const requestKey = `${entry.permissionNotice.sessionId ?? ""}:${entry.permissionNotice.requestId}`;
+    if (backgroundRequestNotices.get(requestKey) === entry.id) backgroundRequestNotices.delete(requestKey);
+  }
+  taskToasts.delete(id);
+  if (toastStack) toastStack.hidden = taskToasts.size === 0;
+  if (notifyMain && entry.mainId) {
+    try { window.arcane.dismissToast?.(entry.mainId)?.catch?.(() => {}); } catch { /* main may already have dropped it */ }
+  }
+}
+
+function clearTaskToasts() {
+  for (const entry of [...taskToasts.values()]) {
+    if (entry.scope === "task") dismissToast(entry.id, false);
+  }
+}
+
+function handleTaskToastEvent(event) {
+  if (event.action === "clear") { clearTaskToasts(); return; }
+  if (event.action === "remove") {
+    const id = event.key ?? event.id;
+    if (id != null) dismissToast(String(id), false);
+    return;
+  }
+  const toast = event.toast ?? event.notice ?? event;
+  showTaskToast(toast);
+}
+
+function showBackgroundRequestNotice(event, kind = "permission") {
+  if (!event || !event.requestId) return false;
+  const sessionId = event.sessionId ?? null;
+  if (sessionId && deletedSessions.has(sessionId)) return false;
+  if (sessionId && sessionId === selectedSessionId) return false;
+  const requestId = String(event.requestId);
+  const requestKey = `${sessionId ?? ""}:${requestId}`;
+  if (backgroundRequestNotices.has(requestKey)) return false;
+  const entry = {
+    id: `bg-${++toastSeq}`,
+    mainId: null,
+    key: requestKey,
+    notice: null,
+    noteText: null,
+    scope: "permission",
+    permissionNotice: {
+      kind: kind === "display" ? "display" : "permission",
+      sessionId,
+      requestId,
+      permission: event.permission,
+      mediaTypes: event.mediaTypes,
+      origin: event.origin,
+    },
+    node: null,
+    timer: null,
+    stale: false,
+    claiming: false,
+  };
+  backgroundRequestNotices.set(requestKey, entry.id);
+  addToastEntry(entry, 0);
+  return true;
+}
+
+function dismissBackgroundNoticesForSession(sessionId) {
+  if (!sessionId) return;
+  for (const entry of [...taskToasts.values()]) {
+    if (entry.permissionNotice?.sessionId === sessionId) dismissToast(entry.id, false);
+  }
+}
+
+function dismissBackgroundNoticeForRequest(requestId) {
+  const id = String(requestId ?? "");
+  if (!id) return;
+  for (const [key, toastId] of [...backgroundRequestNotices]) {
+    if (key.endsWith(`:${id}`)) dismissToast(toastId, false);
+  }
+}
+
+async function activateBackgroundRequestNotice(id) {
+  const entry = taskToasts.get(id);
+  if (!entry?.permissionNotice || entry.stale || entry.claiming) return;
+  const sessionId = entry.permissionNotice.sessionId;
+  if (!sessionId) { markToastStale(entry); return; }
+  entry.claiming = true;
+  let row = navigationView?.rows.get(sessionId);
+  if (!row) { await refreshSessions(); row = navigationView?.rows.get(sessionId); }
+  entry.claiming = false;
+  if (!row) {
+    markToastStale(entry);
+    if (deletedSessions.has(sessionId)) navigationView?.notify(t("navigation.deleted"));
+    else navigationView?.notify(t("chat.notice.targetInvalid"));
+    return;
+  }
+  const opened = await openActivity(row);
+  if (opened && taskToasts.has(id)) dismissToast(id, false);
+}
+
+function dismissSessionToasts(sessionId) {
+  if (!sessionId) return;
+  for (const entry of [...taskToasts.values()]) {
+    if (!entry.noteText && entry.notice?.sessionId === sessionId) dismissToast(entry.id);
+  }
+}
+
+/** @param {{ sessionId?: string | null, attentionId?: string | null, approvalId?: string | null }} target */
+function dismissWaitingToastsFor({ sessionId, attentionId, approvalId }) {
+  for (const entry of [...taskToasts.values()]) {
+    if (entry.noteText || entry.notice?.kind !== "waiting_user") continue;
+    if (sessionId && entry.notice.sessionId !== sessionId) continue;
+    if (attentionId && entry.notice.attentionId === attentionId) dismissToast(entry.id);
+    else if (approvalId && entry.notice.approvalId === approvalId) dismissToast(entry.id);
+  }
+}
+
+function buildToastNode(entry) {
+  const node = el("div", "toast");
+  if (entry.noteText) {
+    node.dataset.kind = "note";
+    const ico = el("span", "t-ico", "✦");
+    ico.setAttribute("aria-hidden", "true");
+    const main = el("button", "t-main");
+    main.type = "button";
+    const head = el("div", "t-head");
+    head.append(el("span", "t-session", t("toast.kind.note")));
+    main.append(head, el("div", "t-title", entry.noteText));
+    main.addEventListener("click", () => dismissToast(entry.id, false));
+    const close = el("button", "t-x", "✕");
+    close.type = "button"; close.title = t("toast.close"); close.setAttribute("aria-label", close.title);
+    close.addEventListener("click", () => dismissToast(entry.id, false));
+    node.append(ico, main, close);
+    return node;
+  }
+  if (entry.permissionNotice) {
+    const info = entry.permissionNotice;
+    node.dataset.kind = "waiting_user";
+    const ico = el("span", "t-ico", "!");
+    ico.setAttribute("aria-hidden", "true");
+    const main = el("button", "t-main");
+    main.type = "button";
+    const head = el("div", "t-head");
+    const row = info.sessionId ? navigationView?.rows.get(info.sessionId) : null;
+    const sessionName = row?.customTitle || row?.name || t("sessions.untitled");
+    head.append(el("span", "t-session", sessionName));
+    head.append(el("span", "state-chip t-kind waiting", t("chat.approval.waiting")));
+    const title = info.kind === "display"
+      ? t("displayPicker.title")
+      : t("permission.request.title", { label: permissionLabel(info.permission, info.mediaTypes ?? []) });
+    main.append(head, el("div", "t-title", title));
+    main.addEventListener("click", () => void activateBackgroundRequestNotice(entry.id));
+    const go = el("span", "t-go", t("toast.view"));
+    const close = el("button", "t-x", "✕");
+    close.type = "button"; close.title = t("toast.close"); close.setAttribute("aria-label", close.title);
+    close.addEventListener("click", () => dismissToast(entry.id, false));
+    node.append(ico, main, go, close);
+    return node;
+  }
+  const notice = entry.notice;
+  node.dataset.kind = notice.kind;
+  const ico = el("span", "t-ico", notice.kind === "completed" ? "✓" : notice.kind === "failed" ? "!" : "?");
+  ico.setAttribute("aria-hidden", "true");
+  const main = el("button", "t-main");
+  main.type = "button";
+  const head = el("div", "t-head");
+  const row = navigationView?.rows.get(notice.sessionId);
+  const sessionName = notice.name || row?.customTitle || row?.name || t("sessions.untitled");
+  head.append(el("span", "t-session", sessionName));
+  const chip = el("span", "state-chip t-kind " + (notice.kind === "completed" ? "ok" : notice.kind === "failed" ? "err" : "waiting"), taskNoticeLabel(notice.kind));
+  head.append(chip);
+  main.append(head, el("div", "t-title", t("toast.hint")));
+  main.addEventListener("click", () => void activateTaskToast(entry.id));
+  const go = el("span", "t-go", t("toast.view"));
+  const close = el("button", "t-x", "✕");
+  close.type = "button"; close.title = t("toast.close"); close.setAttribute("aria-label", close.title);
+  close.addEventListener("click", () => dismissToast(entry.id, true));
+  node.append(ico, main, go, close);
+  node.addEventListener("mouseenter", () => clearToastTimer(entry));
+  node.addEventListener("mouseleave", () => { if (taskToasts.has(entry.id)) scheduleToastTimeout(entry, 3000); });
+  node.addEventListener("focusin", () => clearToastTimer(entry));
+  node.addEventListener("focusout", () => { if (taskToasts.has(entry.id)) scheduleToastTimeout(entry, 3000); });
+  return node;
+}
+
+function addToastEntry(entry, timeoutMs) {
+  if (!toastStack) return;
+  entry.node = buildToastNode(entry);
+  taskToasts.set(entry.id, entry);
+  toastStack.prepend(entry.node);
+  toastStack.hidden = false;
+  while (taskToasts.size > TOAST_MAX) {
+    const victim = [...taskToasts.values()].find((item) => item.scope !== "permission");
+    if (!victim) break;
+    dismissToast(victim.id);
+  }
+  scheduleToastTimeout(entry, timeoutMs);
+}
+
+function showTaskToast(payload) {
+  if (!notificationsEnabled) return false;
+  const rawNotice = payload?.notice ?? payload ?? {};
+  const notice = { ...rawNotice, ...(payload?.target ?? {}) };
+  if (!notice.sessionId || !notice.kind) return false;
+  if (deletedSessions.has(notice.sessionId)) return false;
+  const mainId = typeof payload?.id === "string" && payload.id ? payload.id : null;
+  const id = mainId ?? `toast-${++toastSeq}`;
+  if (taskToasts.has(id)) return false;
+  for (const entry of taskToasts.values()) {
+    if (!entry.noteText && entry.notice && taskNoticeKey(entry.notice) === taskNoticeKey(notice) && !mainId) return false;
+  }
+  const entry = { id, mainId, key: taskNoticeKey(notice), notice, noteText: null, scope: "task", permissionNotice: null, node: null, timer: null, stale: false, claiming: false };
+  addToastEntry(entry, TOAST_TIMEOUT_MS);
+  return true;
+}
+
+function showNoticeToast(text) {
+  const entry = { id: `toast-${++toastSeq}`, mainId: null, key: `note:${toastSeq}`, notice: null, noteText: text, scope: "note", permissionNotice: null, node: null, timer: null, stale: false, claiming: false };
+  addToastEntry(entry, TOAST_NOTE_TIMEOUT_MS);
+}
+
+function markToastStale(entry) {
+  if (!entry || entry.stale) return;
+  entry.stale = true;
+  entry.node?.classList.add("stale");
+  const chip = entry.node?.querySelector(".t-kind");
+  if (chip) chip.textContent = entry.permissionNotice
+    ? `${t("chat.approval.waiting")} · ${t("toast.stale")}`
+    : `${taskNoticeLabel(entry.notice.kind)} · ${t("toast.stale")}`;
+  const main = entry.node?.querySelector(".t-main");
+  if (main instanceof HTMLButtonElement) main.disabled = true;
+  scheduleToastTimeout(entry, 3000);
+}
+
+async function activateTaskToast(id) {
+  const entry = taskToasts.get(id);
+  if (!entry || entry.stale || entry.noteText || entry.claiming) return;
+  const clickId = entry.mainId ?? entry.id;
+  if (typeof window.arcane.clickToast !== "function") { markToastStale(entry); return; }
+  entry.claiming = true;
+  let result;
+  try { result = await window.arcane.clickToast(clickId); }
+  catch { result = { ok: false, code: "VALIDATION_FAILED" }; }
+  entry.claiming = false;
+  if (!result?.ok) {
+    if (taskToasts.has(id)) markToastStale(entry);
+    else navigationView?.notify(t("chat.notice.targetInvalid"));
+    return;
+  }
+  // main 校验成功后 emit notification_target；由 openNotificationTarget 统一 take 并 openSession。
+  dismissToast(id, false);
+}
+
+function reconcileToastsWithActivity() {
+  if (!activityView?.rows) return;
+  for (const entry of [...taskToasts.values()]) {
+    if (entry.noteText || entry.stale || entry.permissionNotice) continue;
+    const notice = entry.notice;
+    const row = activityView.rows.get(notice.sessionId);
+    if (!row) { dismissToast(entry.id); continue; }
+    if (notice.kind === "waiting_user") {
+      const key = notice.attentionId ? `question:${notice.attentionId}` : notice.approvalId ? `approval:${notice.approvalId}` : null;
+      if (key && !row.attentionIds?.includes(key)) dismissToast(entry.id);
+    } else if (row.unread === false) {
+      dismissToast(entry.id);
+    }
+  }
+}
+
+function refreshTaskToastTexts() {
+  for (const entry of taskToasts.values()) {
+    if (!entry.node) continue;
+    const replacement = buildToastNode(entry);
+    entry.node.replaceWith(replacement);
+    entry.node = replacement;
+  }
 }
 
 let openingNotification = false;
+let pendingNotificationDrain = false;
+let pendingDirectNotification = null;
+async function openDirectNotificationTarget(event) {
+  const notice = { ...(event?.notice ?? {}), ...(event?.target ?? {}) };
+  const sessionId = notice.sessionId ?? event?.sessionId;
+  const row = sessionId ? navigationView?.rows.get(sessionId) : null;
+  return row ? openActivity(row, notice) : false;
+}
 async function openNotificationTarget() {
   if (openingNotification) return;
   openingNotification = true;
+  let handled = false;
   try {
     while (true) {
       const navigation = navigationRequest;
       const target = await window.arcane.takeNotificationTarget();
-      if (navigation !== navigationRequest) break;
+      if (navigation !== navigationRequest) {
+        if (target) await window.arcane.requeueNotificationTarget?.(target);
+        continue;
+      }
       if (target?.deleted) { navigationView?.notify(t("navigation.deleted")); continue; }
       if (!target?.row) break;
-      await openActivity(target.row, target.notice);
+      const notice = { ...(target.notice ?? {}), ...(target.target ?? {}) };
+      const opened = await openActivity(target.row, notice);
+      if (!opened) {
+        await window.arcane.requeueNotificationTarget?.(target);
+        break;
+      }
+      handled = true;
+    }
+    if (handled) pendingDirectNotification = null;
+    else if (pendingDirectNotification) {
+      const direct = pendingDirectNotification;
+      pendingDirectNotification = null;
+      await openDirectNotificationTarget(direct);
     }
   } catch { /* Activity navigation remains available if a window is being rebuilt. */ }
   finally { openingNotification = false; }
 }
 
-document.getElementById("sessions-toggle").addEventListener("click", () =>
-  setDrawer(!drawer.classList.contains("open"))
-);
+document.getElementById("sessions-toggle").addEventListener("click", async () => {
+  if (petModeActive) { const active = await togglePetMode(); if (active) return; }
+  setDrawer(!drawer.classList.contains("open"));
+});
 drawerBackdrop.addEventListener("click", () => setDrawer(false));
 document.addEventListener("pointerdown", event => {
   if (event.target instanceof Element && drawer.classList.contains("open") && !drawer.contains(event.target) && !event.target.closest("#sessions-toggle, dialog, .session-menu")) setDrawer(false);
 });
 document.addEventListener("keydown", event => { if (event.key === "Escape" && !document.querySelector("dialog[open]")) setDrawer(false); });
+petToggleBtn.addEventListener("click", () => { void togglePetMode(); });
 document.getElementById("session-search").addEventListener("click", () => navigationView?.search());
 document.getElementById("session-new").addEventListener("click", () => {
   const row = navigationView?.rows.get(selectedSessionId);
@@ -2527,12 +3220,25 @@ const telemetrySettingSwitch = /** @type {HTMLButtonElement} */ (document.getEle
 const telemetrySettingStatus = document.getElementById("telemetry-setting-status");
 const notificationsSwitch = /** @type {HTMLButtonElement} */ (document.getElementById("notifications-switch"));
 const notificationsStatus = document.getElementById("notifications-status");
+const notificationsSystemStatus = document.getElementById("notifications-system-status");
 function showNotificationSettings(status) {
-  notificationsSwitch.setAttribute("aria-checked", String(Boolean(status.enabled)));
-  notificationsSwitch.disabled = typeof status.enabled !== "boolean" || (!status.supported && !status.enabled);
-  notificationsStatus.textContent = t(!status.ok || status.storageError ? "notifications.saveFailed"
-    : !status.supported ? "notifications.unsupported" : status.deliveryFailed ? "notifications.deliveryFailed"
-      : status.enabled ? "notifications.enabled" : "notifications.disabled");
+  const known = typeof status?.enabled === "boolean";
+  notificationsEnabled = status?.enabled !== false;
+  notificationsSupported = Boolean(status?.supported);
+  notificationsDeliveryFailed = Boolean(status?.deliveryFailed);
+  notificationsSwitch.setAttribute("aria-checked", String(notificationsEnabled));
+  notificationsSwitch.classList.toggle("on", notificationsEnabled);
+  notificationsSwitch.disabled = !known;
+  notificationsStatus.textContent = t(
+    status?.ok === false ? "notifications.saveFailed"
+      : status?.storageError ? "notifications.storageError"
+        : notificationsEnabled ? "notifications.enabled" : "notifications.disabled");
+  notificationsSystemStatus.textContent = t(
+    typeof status?.supported !== "boolean" ? "notifications.system.unknown"
+      : !notificationsSupported ? "notifications.system.unsupported"
+        : notificationsDeliveryFailed ? "notifications.system.deliveryFailed"
+          : "notifications.system.available");
+  if (!notificationsEnabled) clearTaskToasts();
 }
 async function refreshNotificationSettings() {
   try { showNotificationSettings(await window.arcane.getDesktopNotifications()); }
@@ -2985,7 +3691,10 @@ async function openProviderSettings(providerId) {
   target.scrollIntoView({ block: "nearest" });
 }
 
-document.getElementById("settings-toggle").addEventListener("click", () => setSettingsOpen(true));
+document.getElementById("settings-toggle").addEventListener("click", async () => {
+  if (petModeActive) { const active = await togglePetMode(); if (active) return; }
+  await setSettingsOpen(true);
+});
 document.getElementById("settings-close").addEventListener("click", () => setSettingsOpen(false));
 settingsBackdrop.addEventListener("click", (event) => {
   if (event.target === settingsBackdrop) setSettingsOpen(false);
@@ -3524,7 +4233,7 @@ localeSelect.addEventListener("change", async () => {
 window.ArcaneShortcuts?.register("panel.reload", {
   chords: ["F5"],
   onTap: async () => {
-    const result = await window.arcane.reloadPanel?.();
+    const result = await window.arcane.reloadPanel?.(panelActionContext());
     if (result?.ok === false && result.error) addStatus(fmtIpc(result.error));
   },
 });
@@ -3535,7 +4244,9 @@ window.ArcaneI18n.onLocaleChange(() => {
   showTaskState(displayedTask);
   showRetry(displayedRetry);
   if (!syncIndicator.hidden && syncIndicator.dataset.status) showSyncStatus(syncIndicator.dataset.status);
-  applyModeUi(currentMode, lastPrepCwd);
+  applySessionUi(lastPrepCwd);
+  refreshPanelControls();
+  refreshTaskToastTexts();
   reflectThemeGlyph();
   if (currentModelLabel) updateModelLabels(currentModelLabel);
   window.__arcaneRefreshVoice?.();
@@ -3546,10 +4257,13 @@ window.ArcaneI18n.onLocaleChange(() => {
   activityView?.render();
 });
 
-// 首帧就用当前语言落一次模式徽章/目录 chip(applyI18n 对 dynamic 节点是跳过的)
-applyModeUi(currentMode, lastPrepCwd);
+// 首帧就用当前语言落一次目录 chip 与顶栏 surface/桌宠控件(applyI18n 对 dynamic 节点是跳过的)
+applySessionUi(lastPrepCwd);
+refreshPanelControls();
+renderPanelToggles();
 syncHomeLayout();
 refreshTelemetryConsent();
+void refreshNotificationSettings();
 
 input.focus();
 window.arcane.onEvent(receiveEvent);

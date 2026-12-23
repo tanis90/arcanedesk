@@ -5,11 +5,16 @@ const unavailable = () => Object.assign(new Error("Session is being deleted or h
 
 /** A mode's resident sessions. Navigation never disposes a running host. */
 export class SessionRegistry {
-  /** @param {{createHost: (cwd?: string) => any, cleanup?: (id: string) => any, navigation?: any, listStored?: () => Promise<any[]>}} options */
-  constructor({ createHost, cleanup = () => {}, navigation, listStored }) {
+  /**
+   * @param {{createHost: (cwd?: string) => any, cleanup?: (id: string) => any, navigation?: any,
+   *   listStored?: () => Promise<any[] | {sessions: any[], errors?: any[]}>, activate?: (host: any, context: any) => any}} options
+   */
+  constructor({ createHost, cleanup = () => {}, navigation, listStored, activate = null }) {
     this.createHost = createHost;
     this.listStored = listStored;
     this.cleanup = cleanup; this.navigation = navigation;
+    this.activate = activate;
+    this.listErrors = [];
     this.closing = false;
     this.hosts = new Map();
     this.activeHost = null;
@@ -28,6 +33,9 @@ export class SessionRegistry {
     return this.select(resident?.describeCurrent().path ?? null, false);
   }
 
+  /** 统一激活回调：每次 select 真正把 host 设为 activeHost 后调用。 */
+  setActivation(activate) { this.activate = activate; }
+  storageErrors() { return [...this.listErrors]; }
   allHosts() { return [...this.hosts.values()]; }
   get(id) { const host = this.hosts.get(id); if (host) host.lastUsedAt = Date.now(); return host; }
   async getOrLoad(id) {
@@ -111,7 +119,7 @@ export class SessionRegistry {
         if (wasSelected && !this.activeHost && this.selection === selectionAtDelete) {
           const selection = ++this.selection;
           const next = await this.select(null, true, selection);
-          if (next && selection === this.selection) next.emit({ type: "session_switched", ...next.currentPayload() });
+          if (next && selection === this.selection) next.emit({ type: "session_switched", ...next.currentPayload(), generation: next.generation });
         }
         return { ok: true, ...(warning ? { warning } : {}) };
       } catch (error) {
@@ -161,13 +169,17 @@ export class SessionRegistry {
     // A shared load can settle just before another caller starts deleting its host.
     if (host.deleting || host.retired) throw unavailable();
     if (selection !== this.selection) return this.activeHost;
+    const previous = this.activeHost;
     this.activeHost = host;
     host.lastUsedAt = Date.now();
+    if (typeof this.activate === "function") await this.activate(host, { previous, fresh, sessionPath, registry: this });
     return host;
   }
 
   async listSessions() {
-    const stored = this.listStored ? await this.listStored() : await this.activeHost?.listSessions() ?? [];
+    const result = this.listStored ? await this.listStored() : await this.activeHost?.listSessions() ?? [];
+    const stored = Array.isArray(result) ? result : (Array.isArray(result?.sessions) ? result.sessions : []);
+    this.listErrors = Array.isArray(result) || !Array.isArray(result?.errors) ? [] : [...result.errors];
     const rows = new Map(stored.map(row => [row.id, { ...row, active: false }]));
     for (const host of this.allHosts()) {
       const session = host.describeCurrent();
@@ -188,6 +200,9 @@ export class SessionRegistry {
       }
       rows.set(session.id, { ...row, ...live, busy: host.busy, deleting: Boolean(host.deleting), task: host.task, active: host === this.activeHost });
     }
-    return [...rows.values()].map(row => ({ ...row, ...this.navigation?.get(row.id), name: this.navigation?.get(row.id).customTitle ?? row.name }));
+    return [...rows.values()].map(row => {
+      const metadata = this.navigation?.get(row.id) ?? {};
+      return { ...row, ...metadata, name: metadata.customTitle ?? row.name };
+    });
   }
 }

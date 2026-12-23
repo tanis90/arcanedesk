@@ -2,7 +2,7 @@
 // Only the exposed tools and their matching routing instructions differ.
 module.exports = async function benchmark({ evaluate, report, save, root, runId, store, page, origin, revision, samples, setHost, resumePath, promptMode = "production", baselineRevision, baselinePath, comparison = "js", caseFilter }) {
   const assert=require("node:assert/strict"), path=require("node:path"), fs=require("node:fs"), crypto=require("node:crypto");
-  const productionPrep=fs.readFileSync(path.resolve(__dirname,"../../system-prompts/prep.md"),"utf8").trim();
+  const productionPrep=fs.readFileSync(path.resolve(__dirname,"../../system-prompts/unified.md"),"utf8").trim();
   const common="你是 ArcaneDesk 备团助手。遵循 DM 的明确要求。测试世界已经连接且 GM 就绪。使用精确世界对象和合集来源，避免重复创建。只用公开 Foundry Document API，等待每次写入完成，返回紧凑结果并确认实际变化。不确定写入不能重放。只操作用户指定的测试对象，不修改模块文件或包。缺少必要信息才提问。成功回复简洁，用中文。";
   const newTools=new Set(["world_status","foundry_play_context","foundry_conditions_set","foundry_content_search","foundry_compendium_browse","foundry_advancement_plan","foundry_actor_get","foundry_actor_create","foundry_actor_update","foundry_actor_grant_items","foundry_actor_advance","foundry_scene_get","foundry_scene_apply","foundry_image"]);
   const imageFile=path.join(__dirname,"prep-benchmark-assets/benchmark20260508180804.jpg");
@@ -74,7 +74,7 @@ module.exports = async function benchmark({ evaluate, report, save, root, runId,
   const source=await evaluate('(async()=>{const p=game.packs.get("dnd5e.monsters");const wolf=(await p.getIndex()).find(e=>e.name==="Wolf");const w=game.packs.get("arcane-dnd5e-2014-automation.basicweapons");const index=await w.getIndex();return {wolf:wolf._id,rapier:index.find(e=>/Rapier/.test(e.name))._id,bow:index.find(e=>/Longbow/.test(e.name))._id};})()');
   // Evaluator-only reference snapshot; never included in the model prompt or skill.
   const werewolfSources=cases.includes("npc_werewolf")?await evaluate('(async()=>{const refs={werewolf:"Compendium.dnd5e.monsters.Actor.7tRhrxuknTpHpYcA",werewolf24:"Compendium.dnd5e.actors24.Actor.mmWerewolf000000",surge:"Compendium.example-content.classfeatures.Item.0000000000000001",longbow:"Compendium.example-content.basicweapons.Item.0000000000000001"};return Object.fromEntries(await Promise.all(Object.entries(refs).map(async([key,ref])=>{const d=await fromUuid(ref);if(!d)throw Error("Missing transfer source "+ref);return [key,d.toObject()];})));})()'):null;
-  const setup=async label=>evaluate(`(async()=>{
+  const setup=async(label,caseId)=>evaluate(`(async()=>{
     const actors=[];for(let i=0;i<3;i++)actors.push(await Actor.create({name:${JSON.stringify(label)}+" 角色"+(i+1),type:"npc",flags:{arcanedesk:{prepBenchmark:${JSON.stringify(runId)}}},prototypeToken:{name:${JSON.stringify(label)}+" Token"+(i+1),actorLink:true},system:{attributes:{hp:{value:10,max:10},ac:{calc:"flat",flat:12}}}}));
     const protectedEffects=[];
     if(${JSON.stringify(label)}.endsWith("-conditions")){for(const actor of actors){const [effect]=await actor.createEmbeddedDocuments("ActiveEffect",[{name:"Benchmark unrelated effect",img:"icons/svg/shield.svg",disabled:false,changes:[],flags:{arcanedesk:{prepBenchmark:${JSON.stringify(runId)}}}}]);protectedEffects.push({actorId:actor.id,effectId:effect.id,name:effect.name});}}
@@ -116,7 +116,7 @@ module.exports = async function benchmark({ evaluate, report, save, root, runId,
     const nativeSkillArm=nativeRevision||arm.startsWith("native_skill");
     const implementation=arm==="baseline"?baselineRevision:revision;
     if(report.prepTrials.some(t=>t.sample===sample&&t.caseId===caseId&&t.arm===arm))continue;
-    const label=`PB${runId.split("-").at(-1)}-${sample}-${caseId}${npcCases.includes(caseId)?"-"+arm:""}`;const f=characterSuite?await character.setup(caseId,label):matrix?await matrix.setup(caseId,label):await setup(label);if(caseId==="npc_werewolf")f.werewolfSources={...werewolfSources,werewolves:[werewolfSources.werewolf,werewolfSources.werewolf24]};
+    const label=`PB${runId.split("-").at(-1)}-${sample}-${caseId}${npcCases.includes(caseId)?"-"+arm:""}`;const f=characterSuite?await character.setup(caseId,label):matrix?await matrix.setup(caseId,label):await setup(label,caseId);if(caseId==="npc_werewolf")f.werewolfSources={...werewolfSources,werewolves:[werewolfSources.werewolf,werewolfSources.werewolf24]};
     const trial={sample,caseId,arm,fixture:f,prompt:characterSuite?character.prompt(caseId,label):matrix?matrix.prompt(caseId,label):prompts(caseId,label),tools:[],usage:[],runtime:[],waits:[],state:"prepared"};report.prepTrials.push(trial);save();
     const cwd=path.join(root,runId,`${sample}-${caseId}-${arm}`);fs.mkdirSync(path.join(cwd,"tasks"),{recursive:true});
     if(["upload_image","portrait_only"].includes(caseId)){
@@ -187,7 +187,8 @@ module.exports = async function benchmark({ evaluate, report, save, root, runId,
     if(nativeSkillArm)host.session.setActiveToolsByName(host.session.getActiveToolNames().filter(n=>!["foundry_actor_create","foundry_actor_update"].includes(n)));
     if(arm==="native_skill_catalog_tool")host.session.setActiveToolsByName([...new Set([...host.session.getActiveToolNames(),"foundry_content_search","foundry_compendium_browse","foundry_advancement_plan"])]);
     trial.activeTools=host.session.getActiveToolNames();trial.thinking=host.session.thinkingLevel;
-    const expectedTools=implementation.prepToolNames.filter(n=>!((arm==="js"||arm==="matrix_js")&&newTools.has(n))&&!(arm==="native_skill_catalog_js"&&["foundry_content_search","foundry_compendium_browse","foundry_advancement_plan","foundry_actor_advance"].includes(n))&&!(nativeSkillArm&&["foundry_actor_create","foundry_actor_update"].includes(n)));
+    // This harness does not inject search credentials, so web tools are absent from its actual pool.
+    const expectedTools=implementation.prepToolNames.filter(n=>!["web_search","web_fetch"].includes(n)&&!((arm==="js"||arm==="matrix_js")&&newTools.has(n))&&!(arm==="native_skill_catalog_js"&&["foundry_content_search","foundry_compendium_browse","foundry_advancement_plan","foundry_actor_advance"].includes(n))&&!(nativeSkillArm&&["foundry_actor_create","foundry_actor_update"].includes(n)));
     const uniqueExpectedTools=[...new Set(expectedTools)];
     assert.deepEqual([...trial.activeTools].sort(),uniqueExpectedTools.sort(),"Ablated tool set changed");
     // A deliberate test-only prompt seam. Keep the SDK's generated tool preamble

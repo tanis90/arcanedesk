@@ -5,24 +5,24 @@
 interface ArcaneBridge {
   /** Send a user message to the agent session. images: [{ data: base64, mimeType }]. */
   prompt(text: string, images?: { data: string; mimeType: string }[], context?: ArcaneModeContext): Promise<any>;
-  /** Slash 候选:app 命令 + 当前会话的 skills / prompt 模板(按活动模式路由)。 */
+  /** Slash 候选:app 命令 + 当前会话的 skills / prompt 模板。 */
   listSlash(context?: ArcaneModeContext): Promise<any>;
   /** Abort the currently running agent turn. */
   abort(context?: ArcaneModeContext): Promise<any>;
-  /** 排队输入操作(备团):action = "cancel"(删除/编辑召回) | "steer"(立即发送)。 */
+  /** 排队输入操作:action = "cancel"(删除/编辑召回) | "steer"(立即发送)。 */
   updateQueuedInput(context: ArcaneModeContext, inputId: string, action: "cancel" | "steer"): Promise<any>;
-  /** Manually open/close the Foundry panel (same path as the agent's foundry_open). */
-  openPanel(): Promise<any>;
-  closePanel(): Promise<any>;
+  /** Manually open/close the Foundry panel for the selected session. */
+  openPanel(context?: { sessionId?: string | null; generation?: number | null }): Promise<any>;
+  closePanel(context?: { sessionId?: string | null; generation?: number | null }): Promise<any>;
   /** 当前面板档位快照:{ type, profileId, url, displayName };后续变化经 onEvent 的 panel_profile 推送。 */
   panelProfile(): Promise<any>;
   /** F5: reload the current right-pane surface (Foundry page, or re-read the open note). */
-  reloadPanel(): Promise<any>;
-  /** Switch the right pane between the existing Foundry page and the open note. */
-  switchPanelSurface(target: "foundry" | "reader"): Promise<{ ok: boolean; empty?: string; error?: string; state?: string }>;
+  reloadPanel(context?: { sessionId?: string | null; generation?: number | null }): Promise<any>;
+  /** Switch the right pane between Foundry and the reader for the selected session. */
+  switchPanelSurface(target: "foundry" | "reader", context?: { sessionId?: string | null; generation?: number | null }): Promise<{ ok: boolean; empty?: string; error?: string; state?: string }>;
   /** ② 打开右屏 Markdown 阅读器(md-reader-spec §7 信任边界 ①)。
       失败也在阅读器里出错误页,chat 侧不弹任何东西,所以返回值仅供调用方忽略。 */
-  openMdReader(path: string): Promise<{ ok: boolean; error?: string }>;
+  openMdReader(path: string, context?: { sessionId?: string | null; generation?: number | null }): Promise<{ ok: boolean; error?: string }>;
   sessionIdentities(): Promise<any>;
   /** Sync the chat column width during splitter drags (throttled by renderer). */
   setChatWidth(px: number): Promise<any>;
@@ -34,7 +34,7 @@ interface ArcaneBridge {
   /** 界面语言:pref = "auto" | "zh-CN" | "en-US";auto = 每次启动跟随系统。 */
   setLocale(pref: string): Promise<any>;
   getLocalePref(): Promise<{ pref: string; resolved: string }>;
-  /** Mode switch: combat (战斗) / prep (备团); both agent hosts stay resident. */
+  /** Compatibility snapshot; M0 unified assistant keeps mode fixed and mode:set is a no-op. */
   getMode(): Promise<any>;
   setMode(mode: string): Promise<any>;
   /** Prep mode working directory (cwd anchor: tools, skills scan, session bucket). */
@@ -57,6 +57,10 @@ interface ArcaneBridge {
   getDesktopNotifications(): Promise<any>;
   setDesktopNotifications(enabled: boolean): Promise<any>;
   takeNotificationTarget(): Promise<any>;
+  /** Validate and claim an in-app toast in main before the deep link is emitted. */
+  clickToast(id: string): Promise<{ ok: boolean; code?: string }>;
+  dismissToast(id: string): Promise<{ ok: boolean; code?: string }>;
+  requeueNotificationTarget(target: any): Promise<{ ok: boolean }>;
   activityOpened(sessionId: string): Promise<any>;
   respondToTask(request: { sessionId: string; taskId: string; attentionId: string; commandId: string; response: string }): Promise<any>;
   newSession(context?: ArcaneModeContext & { cwd?: string }): Promise<any>;
@@ -112,7 +116,9 @@ interface ArcaneBridge {
   /** macOS 首次录音前申请麦克风系统权限;其他平台恒 { ok: true }。 */
   ensureMicAccess(): Promise<any>;
   /** Respond to a pending write-approval card. */
-  respondApproval(approvalId: string, approved: boolean): Promise<any>;
+  respondApproval(approvalId: string, approved: boolean, context?: { sessionId?: string; generation?: number }): Promise<any>;
+  /** Reserved Pet mode toggle; main owns window/projection and reports state via pet_mode events. */
+  togglePetMode(context?: ArcaneModeContext): Promise<{ ok: boolean; active?: boolean; mode?: string; sessionId?: string; code?: string; error?: string }>;
   /** Subscribe to agent/bridge events; returns an unsubscribe fn. */
   onEvent(callback: (payload: any) => void): () => void;
 }
@@ -121,9 +127,33 @@ interface ArcaneModeContext {
   commandId?: string;
   sessionId?: string;
   taskId?: string;
+  /** Compatibility constant: M0 commands use "prep"; historical rows may still carry "combat". */
   mode: "combat" | "prep";
   generation: number;
 }
+
+interface ArcaneTaskNotice {
+  key?: string;
+  sessionId: string;
+  taskId?: string | null;
+  kind: "completed" | "failed" | "waiting_user";
+  name?: string;
+  mode?: string;
+  replyKey?: string | null;
+  attentionId?: string | null;
+  approvalId?: string | null;
+  target?: any;
+  clickable?: boolean;
+}
+
+interface ArcaneNotificationClaim {
+  ok: boolean;
+  target?: { row?: any; notice?: ArcaneTaskNotice };
+  deleted?: boolean;
+  code?: string;
+  error?: string;
+}
+
 
 interface ArcaneTelemetryConsentStatus {
   available: boolean;
@@ -203,8 +233,40 @@ interface ArcaneReaderApi {
   onLocale(callback: (locale: string) => void): () => void;
 }
 
+interface ArcanePetBridge {
+  snapshot(historyQuery?: any): Promise<any>;
+  prompt(text: string, images?: Array<{ data: string; mimeType: string }>, context?: any): Promise<any>;
+  abort(context?: { taskId?: string }): Promise<any>;
+  respond(request: { commandId: string; taskId?: string; attentionId: string; response: string }): Promise<any>;
+  queuedInput(context: any, inputId?: string, action?: "cancel" | "steer"): Promise<any>;
+  pickImages(): Promise<any>;
+  setExpanded(expanded: boolean): Promise<any>;
+  exit(reason?: string): Promise<any>;
+  openFullChat(payload?: any): Promise<any>;
+  moveBy(dx: number, dy: number): Promise<any>;
+  setPosition(position: { x: number; y: number } | number, y?: number): Promise<any>;
+  dragStart(): Promise<any>;
+  dragMove(): Promise<any>;
+  dragEnd(): Promise<any>;
+  dragCancel(): Promise<any>;
+  setPinned(pinned: boolean): Promise<any>;
+  setMenuState(state: any): Promise<any>;
+  setComposerState(state: { hasDraft?: boolean; hasAttachments?: boolean }): Promise<any>;
+  setDnd(dnd: boolean): Promise<any>;
+  showMenu(): Promise<any>;
+  ackOnboarding(): Promise<any>;
+  navigationDone(): Promise<any>;
+  switchSession(sessionId: string): Promise<any>;
+  activateNotification(notice: any): Promise<any>;
+  dismissNotification(id: string): Promise<any>;
+  retry(context?: any): Promise<any>;
+  onEvent(callback: (payload: any) => void): () => void;
+  subscribe(callback: (payload: any) => void): () => void;
+}
+
 interface Window {
   arcane: ArcaneBridge;
+  arcanePet?: ArcanePetBridge;
   /** 只在 readerView 里存在(preload-reader.cjs);chat 页取不到。 */
   arcaneReader?: ArcaneReaderApi;
   /** 只在加载了 markdown.js 的页面存在(index.html 与 md-reader.html)。 */

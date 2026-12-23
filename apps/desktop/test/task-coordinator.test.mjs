@@ -509,3 +509,113 @@ test("cancel and steer fail explicitly when the adapter has no queue control", a
   assert.equal(input.state, "queued"); // 不动 SDK 队列就不动状态
   gate.resolve(); await coordinator.run;
 });
+
+test("null submit-time capture freezes selection empty; world binds once for that input", async () => {
+  const world = { origin: "https://foundry.example", id: "world-a" };
+  let coordinator; let observed;
+  coordinator = new TaskCoordinator({ sessionId: "A", adapter: {
+    captureInput: () => null,
+    async prompt(text) {
+      coordinator.observe({ type: "message_start", message: { role: "user", content: text } });
+      coordinator.observe({ type: "message_start", message: { role: "assistant" } });
+      const binding = coordinator.currentInputBinding();
+      const before = await binding.metadata;
+      const frozen = coordinator.snapshotInputBinding(binding.inputId);
+      const first = await coordinator.bindInputWorld(binding.inputId, world);
+      const conflict = await coordinator.bindInputWorld(binding.inputId, { ...world, id: "world-b" });
+      const again = await coordinator.bindInputWorld(binding.inputId, { ...world });
+      const after = await coordinator.currentInputBinding().metadata;
+      observed = { inputId: binding.inputId, before, frozen, first, conflict, again, after,
+        snapshot: coordinator.snapshotInputBinding(binding.inputId) };
+    },
+  } });
+  const ack = coordinator.submit({ text: "go" });
+  await coordinator.run;
+  assert.equal(observed.inputId, ack.inputId);
+  assert.deepEqual(observed.before, { world: null, selectedTokenUuids: [], sceneUuid: null });
+  assert.equal(observed.frozen.selectionFrozen, true);
+  assert.deepEqual(observed.frozen.selectedTokenUuids, []);
+  assert.equal(observed.first.ok, true);
+  assert.equal(observed.conflict.code, "WORLD_CONFLICT");
+  assert.equal(observed.again.already, true);
+  assert.deepEqual(observed.after, { world, selectedTokenUuids: [], sceneUuid: null });
+  assert.deepEqual(observed.snapshot.selectedTokenUuids, []);
+  assert.deepEqual(observed.snapshot.world, world);
+});
+
+test("capture snapshot keeps selection separate from world and refuses cross-world binding", async () => {
+  const world = { origin: "https://foundry.example", id: "world-a" };
+  let coordinator; let seen;
+  coordinator = new TaskCoordinator({ sessionId: "A", adapter: {
+    captureInput: async () => ({ world, sceneUuid: "Scene.s", selectedTokenUuids: ["Token.a", "Token.a", "Token.b"] }),
+    async prompt(text) {
+      coordinator.observe({ type: "message_start", message: { role: "user", content: text } });
+      coordinator.observe({ type: "message_start", message: { role: "assistant" } });
+      const binding = coordinator.currentInputBinding();
+      const metadata = await binding.metadata;
+      const conflict = await coordinator.bindInputWorld(binding.inputId, { origin: world.origin, id: "world-b" });
+      const same = await coordinator.bindInputWorld(binding.inputId, { ...world });
+      seen = { metadata, conflict, same, snapshot: coordinator.snapshotInputBinding(binding.inputId) };
+    },
+  } });
+  coordinator.submit({ text: "go" }); await coordinator.run;
+  assert.deepEqual(seen.metadata, { world, selectedTokenUuids: ["Token.a", "Token.b"], sceneUuid: "Scene.s" });
+  assert.equal(seen.conflict.code, "WORLD_CONFLICT");
+  assert.equal(seen.same.already, true);
+  assert.deepEqual(seen.snapshot.selectedTokenUuids, ["Token.a", "Token.b"]);
+  assert.equal(seen.snapshot.sceneUuid, "Scene.s");
+});
+
+test("selection captured without a world stays frozen while the world binds later", async () => {
+  const world = { origin: "https://foundry.example", id: "world-a" };
+  let coordinator; let seen;
+  coordinator = new TaskCoordinator({ sessionId: "A", adapter: {
+    captureInput: () => ({ world: null, sceneUuid: "Scene.s", selectedTokenUuids: ["Token.a"] }),
+    async prompt(text) {
+      coordinator.observe({ type: "message_start", message: { role: "user", content: text } });
+      coordinator.observe({ type: "message_start", message: { role: "assistant" } });
+      const binding = coordinator.currentInputBinding();
+      const before = await binding.metadata;
+      const bound = await coordinator.bindInputWorld(binding.inputId, world);
+      const after = await coordinator.currentInputBinding().metadata;
+      seen = { before, bound, after };
+    },
+  } });
+  coordinator.submit({ text: "go" }); await coordinator.run;
+  assert.deepEqual(seen.before, { world: null, selectedTokenUuids: ["Token.a"], sceneUuid: "Scene.s" });
+  assert.equal(seen.bound.ok, true);
+  assert.deepEqual(seen.after, { world, selectedTokenUuids: ["Token.a"], sceneUuid: "Scene.s" });
+});
+
+test("failed capture locks selection empty like null", async () => {
+  const seen = [];
+  let coordinator;
+  coordinator = new TaskCoordinator({ sessionId: "A", adapter: {
+    captureInput: () => Promise.reject(new Error("page not ready")),
+    async prompt(text) {
+      coordinator.observe({ type: "message_start", message: { role: "user", content: text } });
+      coordinator.observe({ type: "message_start", message: { role: "assistant" } });
+      seen.push(await coordinator.currentInputBinding().metadata);
+    },
+  } });
+  coordinator.submit({ text: "go" }); await coordinator.run;
+  assert.deepEqual(seen, [{ world: null, selectedTokenUuids: [], sceneUuid: null }]);
+});
+
+test("world binding rejects stale, stopping and invalid requests", async () => {
+  const gate = deferred(), abortGate = deferred();
+  const coordinator = new TaskCoordinator({ sessionId: "A", adapter: {
+    captureInput: () => null,
+    prompt: () => gate.promise,
+    abort: async () => { await abortGate.promise; },
+  } });
+  const ack = coordinator.submit({ text: "go" }); await tick();
+  assert.equal((await coordinator.bindInputWorld("missing", { origin: "https://foundry.example", id: "w" })).code, "STALE_INPUT");
+  assert.equal((await coordinator.bindInputWorld(ack.inputId, { origin: "", id: "w" })).code, "WORLD_INVALID");
+  const stopping = coordinator.stop(ack.taskId); await tick();
+  assert.equal(coordinator.task.state, "stopping");
+  assert.equal((await coordinator.bindInputWorld(ack.inputId, { origin: "https://foundry.example", id: "w" })).code, "TASK_STOPPING");
+  abortGate.resolve(); gate.resolve(); await stopping;
+  assert.equal(coordinator.task.state, "stopped");
+  assert.equal((await coordinator.bindInputWorld(ack.inputId, { origin: "https://foundry.example", id: "w" })).code, "STALE_INPUT");
+});

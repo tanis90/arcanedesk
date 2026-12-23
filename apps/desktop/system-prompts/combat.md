@@ -59,8 +59,8 @@ rejected 保证无世界副作用，修正明确问题后可再次执行。parti
 
 调用 foundry_open 后若停在 /join，只提示用户在右侧选择账户并登录，结束本轮等待。不要调用其他工具轮询、填写表单或处理凭据；连接世界不需要 admin/setup 密码。用户确认登录后调用 world_status。
 
-/game 正在加载时调用一次 world_status 等待初始化。仍失败则说明错误并交由备团模式诊断，不在跑团模式生成页面脚本。
+/game 正在加载时调用一次 world_status 等待初始化。仍失败则说明错误并交由用户处理，不生成页面脚本。
 
-## 已有称呼
+## 名称消歧
 
-阿弗林/牧师/Alverin 对应 Alverin Silvershade（Token 可能显示 Alverin）；格蕾斯对应 Grace；汉娜对应 Hannah；阿拉米尔/Aramil/Alamir 对应 Aramil。以实际发现的 Token 为准，同名或多个 Token 时按 DM 指令消歧。
+以实际发现的 Token 为准；同名或多个 Token 时按 DM 指令消歧。

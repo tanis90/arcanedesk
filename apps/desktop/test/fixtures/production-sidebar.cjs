@@ -29,7 +29,8 @@ module.exports = async ({ window, scratch, streams, requests, until, ui, evaluat
   };
   window.setSize(1400, 900); window.showInactive();
   await run("applyPanelLayout(); setDrawer(true); refreshSessions()");
-  await ui("navigationView.rows.size >= 2");
+  // 统一库存启动只有一个会话；第二个会话仍通过真实按钮创建。
+  await ui("navigationView.rows.size >= 1");
   assert.equal(await run('document.getElementById("drawer-close")'), null);
   const originalId = await run('selectedSessionId');
   await click("#session-new");
@@ -78,12 +79,14 @@ module.exports = async ({ window, scratch, streams, requests, until, ui, evaluat
   await cdp("Input.dispatchMouseEvent", { type: "mousePressed", button: "left", clickCount: 1, x: 10, y: 850 });
   await cdp("Input.dispatchMouseEvent", { type: "mouseReleased", button: "left", clickCount: 1, x: 10, y: 850 });
   await ui('!document.querySelector(".session-search")');
-  // Cross-mode navigation is exercised through the visible row, never a prompt.
-  const combat = globalThis.__arcaneHosts.combat.activeHost.describeCurrent().id;
-  await click(row(combat) + " .s-body");
-  await ui(`currentMode === "combat" && selectedSessionId === ${JSON.stringify(combat)}`);
+  // Cross-session navigation is exercised through visible rows, never a prompt; unified mode stays prep.
+  await click(row(originalId) + " .s-body");
+  await ui(`selectedSessionId === ${JSON.stringify(originalId)} && modeContext().mode === "prep"`);
+  assert.equal(await run(`navigationView.rows.get(${JSON.stringify(originalId)}).mode`), "prep");
+  assert.equal(await run(`navigationView.rows.get(${JSON.stringify(originalId)}).sourceMode`), "prep");
   await click(row(bid) + " .s-body");
-  await ui(`currentMode === "prep" && selectedSessionId === ${JSON.stringify(bid)} && messages.textContent.includes("B partial")`);
+  await ui(`selectedSessionId === ${JSON.stringify(bid)} && messages.textContent.includes("B partial") && modeContext().mode === "prep"`);
+  assert.equal(await run(`navigationView.rows.get(${JSON.stringify(bid)}).sourceMode`), "prep");
   await run('input.value = "B retained draft"; saveWorkspace(); globalThis.sidebarRows = [...document.querySelectorAll("#session-list .session-item")]');
   streams.get("A").finish(); streams.get("B").finish();
   await ui('!busy && messages.textContent.includes("B final result")');
@@ -150,9 +153,20 @@ module.exports = async ({ window, scratch, streams, requests, until, ui, evaluat
     await new Promise(resolve => setTimeout(resolve, 150));
     const shot = await cdp("Page.captureScreenshot", { format: "png" }); writeFileSync(path.join(output, name + ".png"), Buffer.from(shot.data, "base64"));
     assert.ok(await run('document.body.scrollWidth <= innerWidth'), name + " has no horizontal document overflow");
-    if (panel) { await click("#drawer-backdrop"); await ui('!drawer.classList.contains("open")'); }
+    if (panel) {
+      await ui('document.querySelector("#drawer-backdrop").getBoundingClientRect().width > 0');
+      const point = await run(`(() => {
+        const rect = document.getElementById("drawer-backdrop").getBoundingClientRect();
+        const drawerRight = document.getElementById("session-drawer").getBoundingClientRect().right;
+        return { x: Math.min(rect.right - 4, drawerRight + 24), y: rect.y + rect.height / 2 };
+      })()`);
+      await cdp("Input.dispatchMouseEvent", { type: "mouseMoved", ...point });
+      await cdp("Input.dispatchMouseEvent", { type: "mousePressed", button: "left", clickCount: 1, ...point });
+      await cdp("Input.dispatchMouseEvent", { type: "mouseReleased", button: "left", clickCount: 1, ...point });
+      await ui('!drawer.classList.contains("open")');
+    }
   }
-  writeFileSync(path.join(output, "result.json"), JSON.stringify({ requests, passed: true, checks: ["CDP real pointer menus", "same-name distinct projects", "cross-mode navigation", "stable streaming rows", "busy archive rejected", "archived submit rejected", "rename", "archive history and draft", "reload", "restore", "undo", "confirmed permanent delete preserves files", "layout screenshots"] }, null, 2));
+  writeFileSync(path.join(output, "result.json"), JSON.stringify({ requests, passed: true, checks: ["CDP real pointer menus", "same-name distinct projects", "cross-session navigation", "stable streaming rows", "busy archive rejected", "archived submit rejected", "rename", "archive history and draft", "reload", "restore", "undo", "confirmed permanent delete preserves files", "layout screenshots"] }, null, 2));
   await run(`openActivity(navigationView.rows.get(${JSON.stringify(cid)}))`);
   await ui(`selectedSessionId === ${JSON.stringify(cid)} && workspaceReady.has(selectedSessionId)`);
   await run('input.value = "Restart retained draft"; saveWorkspace()');
@@ -169,7 +183,7 @@ module.exports = async ({ window, scratch, streams, requests, until, ui, evaluat
     assert.equal(requests.length, 2);
     assert.equal((await run(`window.arcane.archiveSession(${JSON.stringify(cid)})`)).ok, true);
   } finally { renameSync(moved, second); }
-  const collapsed = await run(`navigationView.rows.get(${JSON.stringify(combat)}).projectKey`);
+  const collapsed = await run(`navigationView.rows.get(${JSON.stringify(originalId)}).projectKey`);
   await run(`navigationView.collapsed.add(${JSON.stringify(collapsed)}); navigationView.saveCollapse(); true`);
   writeFileSync(path.join(scratch, "sidebar-checkpoint.json"), JSON.stringify({ a: aid, c: cid, cwd: second, collapsed }));
   wc.debugger.detach();

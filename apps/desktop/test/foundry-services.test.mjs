@@ -29,6 +29,7 @@ test("one lease, bound selection, alias resolution and operation lookup without 
   assert.equal(f.calls.length, 1);
   assert.deepEqual(f.calls[0].args.selectedTokenUuids, ["Scene.s.Token.original"]);
   assert.deepEqual(f.calls[0].args.conditions, [{ key: "prone", active: true }]);
+  assert.equal(f.calls[0].args.mode, "combat");
   assert.deepEqual(await f.service.readPlay({ view: "operation", operationRef: result.operationRef }), result);
   assert.equal(f.calls.length, 1);
 });
@@ -53,8 +54,8 @@ test("independent image operations need no Actor handle, bind world and replay o
 });
 
 test("missing admission world and cancellation never dispatch", async t => {
-  const f = fixture(t), params = { targets: [], conditions: [] };
-  assert.equal((await f.service.setConditions(params, { taskId: "t", metadata: Promise.resolve(null) }, "call")).status, "rejected");
+  const f = fixture(t), params = { targets: [{ kind: "actor", actorUuid: "Actor.a" }], conditions: [{ key: "prone", active: true }] };
+  assert.equal((await f.service.setConditions(params, { taskId: "t", metadata: Promise.resolve(null) }, "call")).code, "INPUT_WORLD_UNAVAILABLE");
   const controller = new AbortController(); controller.abort();
   assert.equal((await f.service.setConditions(params, f.binding, "call", controller.signal)).code, "ABORTED");
   assert.equal(f.calls.length, 0);
@@ -361,4 +362,116 @@ test("scene import forwards UVTT and pure image sources with bounded internal pa
   assert.equal(journal.includes(png.toString("base64")), false);
   assert.equal(journal.includes("sceneJson"), false);
   assert.equal(journal.includes("resolution"), false);
+});
+
+test("conditionsSet derives prep/combat from target class, ignoring service mode, and rejects mixed/unknown/empty before dispatch", async t => {
+  const f = fixture(t); f.service.mode = "prep"; // 旧 prep 值不能绕过现场保护，也不能决定派生 mode
+  const conditions = [{ key: "prone", active: true }];
+  const actor = await f.service.setConditions({ targets: [{ kind: "actor", actorUuid: "Actor.a" }, { kind: "name", name: "Guard", scope: "actors" }], conditions }, f.binding, "world");
+  assert.equal(actor.status, "completed");
+  assert.equal(f.calls.at(-1).args.mode, "prep");
+  const live = await f.service.setConditions({ targets: [{ kind: "token", tokenUuid: "Scene.s.Token.t" }, { kind: "selected" }, { kind: "name", name: "Guard", scope: "focus" }], conditions }, f.binding, "live");
+  assert.equal(live.status, "completed");
+  assert.equal(f.calls.at(-1).args.mode, "combat");
+  assert.deepEqual(f.calls.at(-1).args.selectedTokenUuids, ["Scene.s.Token.original"]);
+  const before = f.calls.length;
+  for (const [id, targets] of [
+    ["empty", []],
+    ["mixed", [{ kind: "actor", actorUuid: "Actor.a" }, { kind: "selected" }]],
+    ["unknown", [{ kind: "mystery" }]],
+    ["missing-scope", [{ kind: "name", name: "Guard" }]],
+    ["bad-scope", [{ kind: "name", name: "Guard", scope: "other" }]],
+    ["missing-id", [{ kind: "actor" }]],
+    ["not-object", [null]],
+  ]) {
+    const result = await f.service.setConditions({ targets, conditions }, f.binding, id);
+    assert.equal(result.status, "rejected", id);
+    assert.equal(result.code, "INPUT_INVALID", id);
+  }
+  assert.equal(f.calls.length, before, "invalid targets never dispatch");
+  // Replaying the same invalid model input still yields INPUT_INVALID before any stored receipt.
+  assert.equal((await f.service.setConditions({ targets: [], conditions }, f.binding, "empty")).code, "INPUT_INVALID");
+});
+
+test("late world binding: empty submit selection stays frozen, ready page binds world once, cross-world is refused", async t => {
+  const directory = mkdtempSync(path.join(os.tmpdir(), "arcane-late-world-"));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  let liveWorld = null, binds = 0;
+  const boundByInput = new Map();
+  const calls = [];
+  const service = new FoundryServices({ sessionId: "late", directory, mode: "prep",
+    captureWorld: async () => liveWorld,
+    bindInputWorld: async (inputId, world) => {
+      binds++;
+      const existing = boundByInput.get(inputId);
+      if (existing && (existing.origin !== world.origin || existing.id !== world.id)) return { ok: false, code: "WORLD_CONFLICT" };
+      if (existing) return { ok: true, already: true, world: existing };
+      boundByInput.set(inputId, world);
+      return { ok: true, world };
+    },
+    withPage: async (_signal, fn) => fn(),
+    call: async (action, args) => {
+      calls.push({ action, args });
+      return { status: "completed", steps: [], verification: [], warnings: [] };
+    } });
+  const binding = { taskId: "task", inputId: "input-1", metadata: Promise.resolve({ world: null, selectedTokenUuids: [], sceneUuid: null }) };
+  const params = { targets: [{ kind: "selected" }], conditions: [{ key: "prone", active: true }] };
+  const waiting = await service.setConditions(params, binding, "call-1");
+  assert.equal(waiting.code, "INPUT_WORLD_UNAVAILABLE");
+  assert.equal(calls.length, 0);
+  liveWorld = { origin: "https://f.test", id: "w1" };
+  const bound = await service.setConditions(params, binding, "call-2");
+  assert.equal(bound.status, "completed");
+  assert.equal(binds, 1);
+  assert.deepEqual(calls[0].args.world, { origin: "https://f.test", id: "w1" });
+  assert.deepEqual(calls[0].args.selectedTokenUuids, [], "selection is never re-captured after submit");
+  assert.equal(calls[0].args.mode, "combat");
+  // Same input, same world: reuses the one-time binding without asking the coordinator again.
+  const again = await service.setConditions({ targets: [{ kind: "selected" }], conditions: [{ key: "prone", active: false }] }, binding, "call-3");
+  assert.equal(again.status, "completed");
+  assert.equal(binds, 1);
+  // Same input, different world: refused before dispatch.
+  liveWorld = { origin: "https://f.test", id: "w2" };
+  const conflictBinding = { taskId: "task", inputId: "input-1", metadata: Promise.resolve({ world: null, selectedTokenUuids: [] }) };
+  const conflict = await service.setConditions({ targets: [{ kind: "selected" }], conditions: [{ key: "poisoned", active: true }] }, conflictBinding, "call-4");
+  assert.equal(conflict.code, "WORLD_CONFLICT");
+  assert.equal(calls.length, 2);
+});
+
+test("injected credential store survives host rebuild for the same browser generation and clears on navigation", async t => {
+  const directory = mkdtempSync(path.join(os.tmpdir(), "arcane-credential-store-"));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  const { FoundryCredentialStore } = await import("../src/main/foundry-services.js");
+  const store = new FoundryCredentialStore({ sessionId: "S", browserGeneration: 1 });
+  let generation = 1;
+  const readState = { actorUuid: "Actor.a", fields: { name: "Guard" } };
+  const make = () => new FoundryServices({ sessionId: "S", directory, mode: "prep", credentialStore: store,
+    getBrowserGeneration: () => generation, withPage: async (_signal, fn) => fn(),
+    call: async (action) => action === "actorRead" ? { actorUuid: "Actor.a", readState }
+      : action === "playContext" ? { contextRef: "c", combatants: [] }
+      : { status: "completed", steps: [], verification: [], warnings: [] } });
+  const first = make();
+  const read = await first.actorRead({ actorUuid: "Actor.a" });
+  await first.readStatic();
+  await first.readPlay({ view: "turn" });
+  assert.ok(store.readRefs.has(read.readRef));
+  assert.ok(store.staticSnapshot);
+  assert.ok(store.turnSnapshot);
+  // Host evicted and rebuilt: same generation reuses readRef and static/turn snapshots.
+  const second = make();
+  const binding = { taskId: "task", metadata: Promise.resolve({ world: { origin: "https://f.test", id: "w" } }) };
+  const written = await second.writeActor("actorEdit", { actorUuid: "Actor.a", readRef: read.readRef, changes: { name: "New" } }, binding, "edit");
+  assert.equal(written.status, "completed");
+  assert.equal((await second.readPlay({ view: "operation", operationRef: "missing" })).code, "OPERATION_NOT_FOUND");
+  assert.ok(store.staticSnapshot);
+  // Navigation/reload/crash/reclaim bumps the generation and invalidates every credential.
+  generation = 2;
+  const third = make();
+  assert.equal(store.staticSnapshot, null);
+  assert.equal(store.turnSnapshot, null);
+  assert.equal(store.readRefs.size, 0);
+  assert.equal((await third.writeActor("actorEdit", { actorUuid: "Actor.a", readRef: read.readRef, changes: { name: "Old" } }, binding, "edit-2")).code, "READ_REF_INVALID");
+  // A store injected for another session is rejected instead of leaking handles.
+  assert.throws(() => new FoundryServices({ sessionId: "other", directory, mode: "prep", credentialStore: store,
+    withPage: async (_s, fn) => fn(), call: async () => ({}) }), /FOUNDRY_CREDENTIAL_STORE_MISMATCH/);
 });

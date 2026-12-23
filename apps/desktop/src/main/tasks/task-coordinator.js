@@ -6,6 +6,21 @@ const activeStates = new Set(["running", "stopping", "waiting_user", "queued"]);
 const pendingStates = new Set(["accepted", "queued", "dispatching", "context"]);
 const messageText = message => typeof message?.content === "string" ? message.content
   : (message?.content ?? []).filter(p => p.type === "text").map(p => p.text).join("");
+const normalizeWorld = world => {
+  if (typeof world?.origin !== "string" || !world.origin || typeof world.id !== "string" || !world.id) return null;
+  return { origin: world.origin, id: world.id };
+};
+const sameWorld = (left, right) => Boolean(left && right && left.origin === right.origin && left.id === right.id);
+const normalizeSelection = metadata => ({
+  selectedTokenUuids: Array.isArray(metadata?.selectedTokenUuids)
+    ? [...new Set(metadata.selectedTokenUuids.filter(uuid => typeof uuid === "string" && uuid))] : [],
+  sceneUuid: typeof metadata?.sceneUuid === "string" ? metadata.sceneUuid : null,
+});
+const metadataView = input => ({
+  world: input.world ? { ...input.world } : null,
+  selectedTokenUuids: [...(input.selectedTokenUuids ?? [])],
+  sceneUuid: input.sceneUuid ?? null,
+});
 
 /** One owner for a session's commands and task lifecycle. No view selection state. */
 export class TaskCoordinator {
@@ -112,7 +127,13 @@ export class TaskCoordinator {
         ({ id, commandId, taskId, state, text, images: state === "interrupted" ? images : undefined, messageKey }));
   }
   setTaskState(state, error = null) {
-    this.task = { ...this.task, state, error, endedAt: activeStates.has(state) ? null : Date.now() };
+    this.task = { ...this.task, state, error, endedAt: activeStates.has(state) ? null : Date.now(), queued: null };
+    this.emit({ type: "task_state", task: { ...this.task } });
+  }
+  updateQueued(info) {
+    const queued = info ? { ...info } : null;
+    if (this.task.state === "queued" && JSON.stringify(this.task.queued ?? null) === JSON.stringify(queued)) return;
+    this.task = { ...this.task, state: "queued", error: null, endedAt: null, queued };
     this.emit({ type: "task_state", task: { ...this.task } });
   }
   setInputState(input, state) {
@@ -141,8 +162,9 @@ export class TaskCoordinator {
     // 记录即事实:声明 followUp 但缺该方法的 adapter 实际走 steer,delivery 也记 steer。
     const declared = streaming ? this.adapter.streamingDelivery?.() ?? "steer" : null;
     const delivery = declared === "followUp" && !this.adapter.followUp ? "steer" : declared;
-    const task = supplement ? this.task : { id: randomUUID(), state: this.scheduler ? "queued" : "running", startedAt: Date.now(), endedAt: null, modelToApply: this.pendingModel };
-    const input = { id: randomUUID(), commandId, taskId: task.id, text, executionText, images, state: "accepted", expandedText: null, delivery };
+    const task = supplement ? this.task : { id: randomUUID(), state: this.scheduler ? "queued" : "running", startedAt: Date.now(), endedAt: null, queued: null, modelToApply: this.pendingModel };
+    const input = { id: randomUUID(), commandId, taskId: task.id, text, executionText, images, state: "accepted", expandedText: null, delivery,
+      world: null, selectedTokenUuids: [], sceneUuid: null, selectionFrozen: false, captureSettled: false, metadata: null };
     const ack = { ok: true, status: "accepted", commandId, inputId: input.id, sessionId: this.sessionId,
       taskId: task.id, disposition: supplement ? "supplement" : "new_task", delivery };
     const record = { type: "accepted", commandId, fingerprint, input, task, ack };
@@ -152,21 +174,35 @@ export class TaskCoordinator {
     if (replaceId) this.inputs.delete(replaceId);
     this.commands.set(commandId, record);
     this.inputs.set(input.id, input);
+    // Selection is frozen by this submit-time capture only. A null/failed capture locks it
+    // empty forever; only the world identity may be bound later, once, for this input.
     if (this.adapter.captureInput) {
-      // Start before scheduling or steering; the metadata lands on the input when the page read resolves.
       let capture;
       try { capture = this.adapter.captureInput(); } catch { capture = null; }
       const binding = Promise.resolve(capture).catch(() => null).then(metadata => {
-        input.metadata = metadata;
-        return metadata;
+        const selection = normalizeSelection(metadata);
+        input.selectedTokenUuids = selection.selectedTokenUuids;
+        input.sceneUuid = selection.sceneUuid;
+        input.selectionFrozen = true;
+        const capturedWorld = normalizeWorld(metadata?.world);
+        if (capturedWorld && !input.world) input.world = capturedWorld;
+        input.captureSettled = true;
+        input.metadata = metadataView(input);
+        return input.metadata;
       });
       this.inputBindings.set(input.id, binding);
       binding.catch(() => {}); // Tools/dispatch observe capture failures, never unhandled rejection.
+    } else {
+      input.selectionFrozen = true;
+      input.captureSettled = true;
+      input.metadata = metadataView(input);
     }
     this.task = task;
     if (!supplement && this.scheduler) this.admission = new TaskAdmission(this.scheduler,
-      { sessionId: this.sessionId, taskId: task.id }, state => {
-        if (this.task?.id === task.id && this.busy && this.task.state !== "stopping" && this.task.state !== state) this.setTaskState(state);
+      { sessionId: this.sessionId, taskId: task.id }, (state, info) => {
+        if (this.task?.id !== task.id || !this.busy || this.task.state === "stopping") return;
+        if (state === "queued") { this.updateQueued(info); return; }
+        if (this.task.state !== state) this.setTaskState(state);
       });
     this.emit({ type: "task_state", task: { ...task } });
     this.emit({ type: "input_state", inputId: input.id, commandId, taskId: task.id, state: "accepted" });
@@ -190,14 +226,61 @@ export class TaskCoordinator {
     this.run.catch(() => {});
   }
 
+  inputMetadata(input) {
+    const capture = this.inputBindings.get(input.id);
+    const settled = capture ? Promise.resolve(capture).catch(() => null) : Promise.resolve();
+    // Read the view after the submit-time capture settled so a later one-time world bind is visible.
+    return settled.then(() => metadataView(input));
+  }
+
   /** Snapshot the input identity now, before an awaited tool can consume later steering. */
   currentInputBinding() {
     const input = [...this.inputs.values()].filter(value => value.taskId === this.task?.id
       && ["context", "consumed"].includes(value.state)).at(-1);
     if (!input) return { inputId: null, taskId: this.task?.id, metadata: Promise.resolve(null) };
-    return { inputId: input.id, taskId: input.taskId,
-      metadata: this.inputBindings.get(input.id) ?? Promise.resolve(input.metadata ?? null) };
+    return { inputId: input.id, taskId: input.taskId, metadata: this.inputMetadata(input) };
   }
+
+  snapshotInputBinding(inputId) {
+    const input = this.inputs.get(inputId);
+    if (!input) return null;
+    return {
+      inputId: input.id, taskId: input.taskId,
+      world: input.world ? { ...input.world } : null,
+      selectedTokenUuids: [...(input.selectedTokenUuids ?? [])],
+      sceneUuid: input.sceneUuid ?? null,
+      selectionFrozen: Boolean(input.selectionFrozen), captureSettled: Boolean(input.captureSettled),
+      metadata: metadataView(input),
+    };
+  }
+
+  /**
+   * One-time world binding for an input whose submit-time capture had no ready page.
+   * Selection stays frozen as captured; a second, different world is always refused.
+   * The host performs the actual page read; this only records the binding.
+   */
+  async bindInputWorld(inputId, world) {
+    const input = typeof inputId === "string" ? this.inputs.get(inputId) : null;
+    if (!input || input.taskId !== this.task?.id || !this.busy) return { ok: false, code: "STALE_INPUT" };
+    if (this.task.state === "stopping") return { ok: false, code: "TASK_STOPPING" };
+    const normalized = normalizeWorld(world);
+    if (!normalized) return { ok: false, code: "WORLD_INVALID" };
+    const capture = this.inputBindings.get(input.id);
+    if (capture) await capture.catch(() => null);
+    if (!this.inputs.has(input.id) || input.taskId !== this.task?.id || !this.busy) return { ok: false, code: "STALE_INPUT" };
+    if (this.task.state === "stopping") return { ok: false, code: "TASK_STOPPING" };
+    if (input.world) {
+      if (sameWorld(input.world, normalized)) return { ok: true, inputId: input.id, world: { ...input.world }, already: true };
+      return { ok: false, code: "WORLD_CONFLICT", inputId: input.id, world: { ...input.world } };
+    }
+    input.world = normalized;
+    input.metadata = metadataView(input);
+    this.emit({ type: "input_binding", inputId: input.id, taskId: input.taskId, world: { ...normalized },
+      selectedTokenUuids: [...(input.selectedTokenUuids ?? [])] });
+    return { ok: true, inputId: input.id, world: { ...normalized } };
+  }
+
+  bindWorld(inputId, world) { return this.bindInputWorld(inputId, world); }
 
   queueInput(input) {
     this.queueing = input;

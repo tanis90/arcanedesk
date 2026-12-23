@@ -6,8 +6,9 @@ import path from "node:path";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
 import { AgentHost } from "../src/main/agent-host.js";
 import { SessionNavigation } from "../src/main/conversations/session-navigation.js";
-import { forkStoredSession } from "../src/main/conversations/session-fork.js";
-import { claimSessionMode, readSessionMode } from "../src/main/session-mode.js";
+import { forkStoredSession, forkUnifiedStoredSession } from "../src/main/conversations/session-fork.js";
+import { listUnifiedStoredSessions } from "../src/main/conversations/session-catalog.js";
+import { claimSessionMode, readSessionMode, readUnifiedStoredSession, sessionDirForMode } from "../src/main/session-mode.js";
 
 /** 仿 AgentHost.createSessionManager：marker 与 header 在首个 turn 前抢先落盘。 */
 function fixture() {
@@ -17,7 +18,16 @@ function fixture() {
   const manager = SessionManager.create(cwd, sessionDir);
   claimSessionMode(manager, "prep");
   manager.appendMessage({ role: "user", timestamp: 1, content: "整理法术位" });
-  manager.appendMessage({ role: "assistant", timestamp: 2, content: [{ type: "text", text: "已备好" }] });
+  manager.appendMessage({
+    role: "assistant",
+    timestamp: 2,
+    content: [{ type: "text", text: "已备好" }],
+    api: "openai-completions",
+    provider: "test",
+    model: "test",
+    usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
+    stopReason: "stop",
+  });
   manager.appendModelChange("kimi", "k3-256k");
   manager.appendSessionInfo("整理法术位");
   const file = manager.getSessionFile();
@@ -52,7 +62,7 @@ test("AgentHost.fork 在忙碌/有在途操作时拒绝，空闲时 flush 后分
   const { cwd, sessionDir, manager } = fixture();
   const host = new AgentHost({ sendToRenderer() {}, log() {} });
   host.sessionManager = manager; host.cwd = () => cwd; host.sessionDir = () => sessionDir;
-  host.tasks = { busy: true };
+  host.tasks = /** @type {any} */ ({ busy: true });
   await assert.rejects(() => host.fork(), { code: "SESSION_BUSY" });
   host.tasks = null; host.operations = 1;
   await assert.rejects(() => host.fork(), { code: "SESSION_BUSY" });
@@ -80,4 +90,65 @@ test("forkStoredSession 把底层文件系统错误归一为 SESSION_FORK_FAILED
   const blocker = path.join(mkdtempSync(path.join(tmpdir(), "arcane-fork-")), "not-a-dir");
   writeFileSync(blocker, "");
   assert.throws(() => forkStoredSession({ sourcePath: file, cwd, sessionDir: blocker }), { code: "SESSION_FORK_FAILED" });
+});
+
+
+test("forkUnifiedStoredSession 把历史 combat 分叉写入 prep，保留 marker/谱系且不改写源文件", async () => {
+  const root = mkdtempSync(path.join(tmpdir(), "arcane-unified-fork-"));
+  const agentDir = path.join(root, "agent"); mkdirSync(agentDir, { recursive: true });
+  const cwd = path.join(root, "project"); mkdirSync(cwd, { recursive: true });
+  const combatDir = sessionDirForMode(agentDir, "combat");
+  const prepDir = sessionDirForMode(agentDir, "prep");
+  const manager = SessionManager.create(cwd, combatDir);
+  claimSessionMode(manager, "combat");
+  manager.appendMessage({ role: "user", timestamp: 1, content: "旧跑团记录" });
+  manager.appendMessage({
+    role: "assistant",
+    timestamp: 2,
+    content: [{ type: "text", text: "继续" }],
+    api: "openai-completions",
+    provider: "test",
+    model: "test",
+    usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
+    stopReason: "stop",
+  });
+  manager.appendSessionInfo("旧跑团");
+  const source = manager.getSessionFile();
+  writeFileSync(source, [manager.getHeader(), ...manager.getEntries()].map(entry => JSON.stringify(entry)).join("\n") + "\n");
+  const before = readFileSync(source, "utf8");
+
+  const forked = forkUnifiedStoredSession({ sourcePath: source, cwd, agentDir });
+  assert.notEqual(forked.id, manager.getSessionId());
+  assert.ok(forked.path.startsWith(prepDir), "historical combat fork lands in unified prep directory");
+  assert.equal(readFileSync(source, "utf8"), before, "historical combat file is never rewritten");
+
+  const copy = SessionManager.open(forked.path, prepDir);
+  assert.equal(readSessionMode(copy), "combat");
+  assert.equal(copy.getHeader().parentSession, path.resolve(source));
+  assert.equal(copy.getSessionName(), "旧跑团");
+  assert.equal(readUnifiedStoredSession({ agentDir, sessionPath: forked.path }).sourceMode, "combat");
+
+  const again = forkUnifiedStoredSession({ sourcePath: forked.path, cwd, agentDir });
+  assert.ok(again.path.startsWith(prepDir));
+  assert.equal(readUnifiedStoredSession({ agentDir, sessionPath: again.path }).sourceMode, "combat");
+
+  const inventory = await listUnifiedStoredSessions(agentDir);
+  assert.deepEqual(inventory.errors, []);
+  const rows = new Map(inventory.sessions.map(row => [row.id, row]));
+  assert.equal(rows.get(manager.getSessionId()).sourceMode, "combat");
+  assert.equal(rows.get(forked.id).sourceMode, "combat");
+  assert.equal(rows.get(forked.id).directory, "prep");
+  assert.equal(rows.get(again.id).sourceMode, "combat");
+});
+
+test("forkUnifiedStoredSession 拒绝受信目录之外的来源", () => {
+  const root = mkdtempSync(path.join(tmpdir(), "arcane-unified-fork-outside-"));
+  const agentDir = path.join(root, "agent"); mkdirSync(agentDir, { recursive: true });
+  const outsideDir = path.join(root, "outside"); mkdirSync(outsideDir, { recursive: true });
+  const manager = SessionManager.create(root, outsideDir);
+  claimSessionMode(manager, "combat");
+  manager.appendMessage({ role: "user", timestamp: 1, content: "outside" });
+  const source = manager.getSessionFile();
+  writeFileSync(source, [manager.getHeader(), ...manager.getEntries()].map(entry => JSON.stringify(entry)).join("\n") + "\n");
+  assert.throws(() => forkUnifiedStoredSession({ sourcePath: source, cwd: root, agentDir }), { code: "SESSION_PATH_OUTSIDE_UNIFIED_DIR" });
 });

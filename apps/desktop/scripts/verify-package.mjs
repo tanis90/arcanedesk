@@ -18,10 +18,19 @@ export const requiredFiles = [
   "NOTICE",
   "THIRD_PARTY_NOTICES.md",
   "preload.cjs",
+  "src/main/preload-pet.cjs",
+  "src/main/pet-integration.js",
+  "src/main/pet-mode-controller.js",
+  "src/main/pet-window.js",
+  "src/renderer/pet.html",
+  "src/renderer/pet.js",
+  "src/renderer/pet.css",
+  "src/renderer/pet-renderer-utils.js",
   "src/main/main.js",
   "src/main/fvtt-ops-runtime.mjs",
   "system-prompts/combat.md",
   "system-prompts/prep.md",
+  "system-prompts/unified.md",
   "skills/prep/bundle.json",
   "skills/prep/arcane-fvtt-ops/SKILL.md",
   "skills/prep/arcane-fvtt-setup/SKILL.md",
@@ -100,7 +109,7 @@ const forbiddenPaths = [
 ];
 
 export const exactDirectories = new Map([
-  ["system-prompts", ["combat.md", "prep.md"]],
+  ["system-prompts", ["combat.md", "prep.md", "unified.md"]],
   ["skills/prep", ["arcane-actor-update", "arcane-builder-source-attach", "arcane-compendium-discovery", "arcane-content-catalog", "arcane-dnd5e-rules", "arcane-file-reader", "arcane-fvtt-mods", "arcane-fvtt-ops", "arcane-fvtt-setup", "arcane-item-update", "arcane-journal-update", "arcane-module-reader", "arcane-module-style-marking", "arcane-module-to-fvtt", "arcane-mt-lobby", "arcane-mt-packs", "arcane-scene-import", "arcane-world-create", "arcane-world-import", "bundle.json"]],
   ["skills/prep/arcane-fvtt-mods/scripts", ["archive-zip.mjs", "mod-manager.mjs", "node_modules"]],
   ["scripts", ["archive-zip.mjs", "archive.mjs"]],
@@ -116,11 +125,12 @@ export function packagedLayout(region) {
   if (region !== "intl") return { required: requiredFiles, exact: exactDirectories };
   const exact = new Map(exactDirectories);
   exact.set("generated", [...exactDirectories.get("generated"), "system-prompts-intl"]);
-  exact.set("generated/system-prompts-intl", ["combat.md", "prep.md"]);
+  exact.set("generated/system-prompts-intl", ["combat.md", "prep.md", "unified.md"]);
   const required = [
     ...requiredFiles,
     "generated/system-prompts-intl/combat.md",
     "generated/system-prompts-intl/prep.md",
+    "generated/system-prompts-intl/unified.md",
   ];
   return { required, exact };
 }

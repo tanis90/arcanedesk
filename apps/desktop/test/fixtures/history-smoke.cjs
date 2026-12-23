@@ -9,10 +9,12 @@ app.setPath("userData", mkdtempSync(path.join(tmpdir(), "arcane-history-smoke-")
 app.disableHardwareAcceleration();
 
 app.whenReady().then(async () => {
+  console.log("SMOKE history: app ready; importing AgentHost");
   const { AgentHost } = await import(pathToFileURL(path.join(desktop, "src/main/agent-host.js")));
+  console.log("SMOKE history: AgentHost imported; loading SessionManager");
   const { SessionManager } = await import("@earendil-works/pi-coding-agent");
   const { SessionProjection } = await import(pathToFileURL(path.join(desktop, "src/main/sync/session-projection.js")));
-  let window, mode = "prep", generation = 0, failPage = false, delayed = null;
+  let window, selected = "prep", generation = 0, failPage = false, delayed = null;
   const queries = [];
   const hosts = {};
   for (const name of ["prep", "combat"]) {
@@ -28,12 +30,23 @@ app.whenReady().then(async () => {
     hosts[name] = host;
   }
   const aId = hosts.prep.describeCurrent().id, bId = hosts.combat.describeCurrent().id;
-  const payload = (host, query) => ({ ok: true, mode: host.profile.mode, generation, ...host.currentPayload(query) });
+  const payload = (host, query) => ({ ok: true, mode: "prep", sourceMode: host.profile.mode, generation, ...host.currentPayload(query) });
+  const navigationRows = () => Object.entries(hosts).map(([name, host]) => ({
+    id: host.describeCurrent().id, name, path: host.describeCurrent().path ?? name + ".jsonl",
+    mode: "prep", sourceMode: name, projectKey: name, cwd: "C:/test/" + name, activity: null,
+  }));
   const channels = [...readFileSync(path.join(desktop, "preload.cjs"), "utf8").matchAll(/invoke\("([^"]+)"/g)].map(match => match[1]);
   for (const channel of new Set(channels)) ipcMain.handle(channel, async (_event, input, query) => {
     if (channel === "app:ready") return { ok: true };
-    if (channel === "sessions:current") return payload(hosts[mode]);
-    if (channel === "mode:set") { mode = input; generation++; return payload(hosts[mode]); }
+    if (channel === "sessions:current") return payload(hosts[selected]);
+    if (channel === "sessions:open") {
+      const row = navigationRows().find(row => row.id === input?.sessionId || row.path === input?.path);
+      if (!row) return { ok: false, code: "SESSION_NOT_FOUND" };
+      selected = row.name; generation++;
+      return payload(hosts[selected]);
+    }
+    if (channel === "mode:get") return { mode: "prep", generation };
+    if (channel === "mode:set") return { ...payload(hosts[selected]), requestedMode: "prep", stale: false };
     if (channel === "sessions:snapshot") {
       queries.push(query);
       const host = Object.values(hosts).find(host => host.describeCurrent().id === input);
@@ -41,7 +54,8 @@ app.whenReady().then(async () => {
       if (failPage) return { ok: false, code: "HISTORY_LOAD_FAILED" };
       try { return payload(host, query); } catch (error) { return { ok: false, code: error.code }; }
     }
-    if (channel === "sessions:list" || channel === "sessions:navigation") return { ok: true, sessions: [] };
+    if (channel === "sessions:navigation") return { ok: true, sessions: navigationRows() };
+    if (channel === "sessions:list") return { ok: true, sessions: navigationRows() };
     if (channel === "voice:get-config") return { enabled: false };
     if (channel === "ui:get-locale") return { pref: "en-US", resolved: "en-US" };
     if (channel === "slash:list") return { skills: [], templates: [], commands: [] };
@@ -59,6 +73,8 @@ app.whenReady().then(async () => {
   try {
     await window.loadFile(path.join(desktop, "src/renderer/index.html"));
     await until('activityReady && historyPage?.total === 1200');
+    await until(`navigationView?.rows.get(${JSON.stringify(bId)})?.mode === "prep" && navigationView.rows.get(${JSON.stringify(bId)})?.sourceMode === "combat"`);
+    assert.equal(await evaluate('modeContext().mode'), "prep");
     assert.equal(await evaluate('messages.querySelectorAll(".msg").length'), 100);
     assert.equal(await evaluate('historyPage.firstKey'), "message:prep-1100");
     await evaluate('input.value = "long history draft"; input.dispatchEvent(new Event("input")); pendingImages = [{data:"aGVsbG8=",mimeType:"image/png"}]; saveWorkspace();');
@@ -69,8 +85,8 @@ app.whenReady().then(async () => {
     assert.equal(await evaluate('pendingImages.length'), 1);
     await evaluate('toolCards.get("old-tool").card.classList.remove("open"); saveWorkspace();');
     await evaluate('messages.scrollTo({top:300,behavior:"instant"}); messages.dispatchEvent(new Event("scroll")); saveWorkspace();');
-    await evaluate('switchMode("combat")'); await until(`selectedSessionId === ${JSON.stringify(bId)} && activityReady`);
-    await evaluate('switchMode("prep")'); await until(`selectedSessionId === ${JSON.stringify(aId)} && activityReady && !restoringView`);
+    await evaluate(`openActivity(navigationView.rows.get(${JSON.stringify(bId)}))`); await until(`selectedSessionId === ${JSON.stringify(bId)} && activityReady`);
+    await evaluate(`openActivity(navigationView.rows.get(${JSON.stringify(aId)}))`); await until(`selectedSessionId === ${JSON.stringify(aId)} && activityReady && !restoringView`);
     assert.equal(await evaluate('historyPage.firstKey'), "message:prep-1100");
     assert.equal(await evaluate('followLatest'), true);
     assert.equal(queries.some(query => query?.around), false);
@@ -106,7 +122,7 @@ app.whenReady().then(async () => {
     let release;
     delayed = { promise: new Promise(resolve => { release = resolve; }) };
     await evaluate('document.querySelector(".history-page-button").click()');
-    await evaluate('switchMode("combat")'); await until(`selectedSessionId === ${JSON.stringify(bId)} && activityReady`);
+    await evaluate(`openActivity(navigationView.rows.get(${JSON.stringify(bId)}))`); await until(`selectedSessionId === ${JSON.stringify(bId)} && activityReady`);
     release(); await evaluate('new Promise(resolve => setTimeout(resolve, 80))');
     assert.equal(await evaluate('selectedSessionId'), bId);
     assert.equal(await evaluate('messages.textContent.includes("Message prep")'), false);
@@ -116,7 +132,7 @@ app.whenReady().then(async () => {
     assert.equal(restored.images[0].data, "saved image");
     assert.equal(await evaluate('eventInbox.pending.size'), 0);
     assert.equal(await evaluate('"cache" in workspaceStore'), false);
-    await evaluate('switchMode("prep")');
+    await evaluate(`openActivity(navigationView.rows.get(${JSON.stringify(aId)}))`);
     await until(`selectedSessionId === ${JSON.stringify(aId)} && activityReady && !historyPage.hasNewer && input.value === "long history draft"`);
     assert.equal(await evaluate('pendingImages.length'), 1);
     await evaluate('showHistoryPage({}, "latest")');
@@ -143,4 +159,4 @@ app.whenReady().then(async () => {
     console.log("PASS Electron history: bounded pages, latest on reopen, durable drafts/images, background output, retry and stale page rejection");
     app.exit(0);
   } catch (error) { console.error(error); app.exit(1); }
-});
+}).catch(error => { console.error("FAIL history startup", error); app.exit(1); });

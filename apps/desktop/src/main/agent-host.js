@@ -1,11 +1,10 @@
-// AgentHost — Pi coding agent session: agent loop is the core of the app.
-// Tools come in two layers:
-//   界面层:foundry_open;browser_evaluate 仅备团
-//   运维视觉层:foundry_screenshot(仅备团/运维模式,返回当前 Foundry viewport)
-//   数据层:world_status + foundry_*(固定页面 runtime,备团／跑团,四态)
-//   兜底 eval:map_page_eval(A3,仅 mtcompat 档备团;pageEval 回执带 touched/missing 注记)
-//   大厅层:map_lobby_*/map_api_*(仅 mtcompat 档备团;声明随真实页面档位动态激活)
+// AgentHost — unified Pi coding-agent session: one host owns each conversation.
+//   会话界面:foundry_open/open_document，后台只操作自己的隐藏空间。
+//   视觉与数据:foundry_screenshot/world_status/foundry_*（固定 runtime、四态回执）。
+//   兜底 eval:browser_evaluate/map_page_eval（公开 Document API，谨慎写入）。
+//   大厅与运维:map_lobby_*/map_api_*（按该会话的页面档位激活）。
 // 审批门默认关闭(ARCANE_APPROVALS=1 恢复 R2 审批卡)。
+import { AsyncLocalStorage } from "node:async_hooks";
 import { randomUUID } from "node:crypto";
 import { readFileSync, statSync, openSync, writeFileSync, fsyncSync, closeSync } from "node:fs";
 import { unlink } from "node:fs/promises";
@@ -17,16 +16,18 @@ import { capturePageNavigationSafe, encodeFoundryScreenshot } from "./foundry-sc
 import { evaluateNavigationSafe, readFoundryPageState } from "./foundry-web.js";
 import { jsonSafe } from "./json-safe.js";
 import { err, errorToIpc, I18nError } from "./i18n-error.mjs";
-import { claimSessionMode, isPathInside, readSessionMode, sessionDirForMode, SessionModeError } from "./session-mode.js";
+import { ARCANE_SESSION_MARKER, ARCANE_SESSION_SCHEMA_VERSION, attachUnifiedSession, createUnifiedSessionManager, isPathInside, openUnifiedSessionManager, persistNewUnifiedSession, readSessionMode, sessionDirectoryForPath, sessionDirForMode, SessionModeError } from "./session-mode.js";
 import { applyArcaneFvttOpsEnvironment } from "./subprocess-env.mjs";
 import { SessionProjection } from "./sync/session-projection.js";
 import { MessageIdentity, messageKey } from "./sync/message-identity.js";
 import { HistoryIndex } from "./sync/history-index.js";
-import { forkStoredSession } from "./conversations/session-fork.js";
+import { forkStoredSession, forkUnifiedStoredSession } from "./conversations/session-fork.js";
+import { listUnifiedStoredSessions } from "./conversations/session-catalog.js";
+import { loadNotePayload } from "./md-reader-note.js";
 import { ensureSessionChainIntact } from "./conversations/session-integrity.js";
 import { TaskCoordinator } from "./tasks/task-coordinator.js";
-import { captureFoundryInputContext } from "./foundry-input-context.js";
-import { FoundryServices } from "./foundry-services.js";
+import { captureFoundryInputContext, captureFoundryWorld } from "./foundry-input-context.js";
+import { BrowserBindingCredentialStore, FoundryCredentialStore, FoundryServices } from "./foundry-services.js";
 import { createFoundryTools } from "./foundry-tools.js";
 import { createLobbyTools } from "./lobby-tools.js";
 import { createBuilderSourceTools } from "./builder-source.js";
@@ -70,20 +71,26 @@ const APPROVAL_TIMEOUT_MS = 120_000;
 // ---- 模式 profile(M2):行为差异全部收敛到这里,战斗模式走默认值 ----
 
 /**
- * 备团模式的系统提示 = pi 默认 coding prompt + system-prompts/prep.md(append,不覆盖)。
- * 单一真相就是这个文件;缺失时退化为纯 pi 默认 prompt,不让 app 起不来。
+ * 统一模式的系统提示 = pi 默认 coding prompt + system-prompts/unified.md(append,不覆盖)。
+ * 单一真相就是这个文件;intl 目录尚未生成 unified.md 时退回同目录 prep.md,
+ * 仍缺失则退化为纯 pi 默认 prompt,不让 app 起不来。
  */
 function loadPrepPreamble(log) {
-  try {
-    const promptPath = path.join(__dirname, "..", "..", SYSTEM_PROMPTS_DIR, "prep.md");
-    const body = readFileSync(promptPath, "utf8").trim();
-    if (!body) throw new Error("prep preamble is empty");
-    log(`[agent] prep preamble: ${SYSTEM_PROMPTS_DIR}/prep.md (${body.length} chars)`);
-    return body;
-  } catch (error) {
-    log(`[agent] prep preamble unavailable, fallback to bare SDK default prompt: ${error.message}`);
-    return null;
+  const candidates = ["unified.md", "prep.md"];
+  let lastError = null;
+  for (const name of candidates) {
+    try {
+      const promptPath = path.join(__dirname, "..", "..", SYSTEM_PROMPTS_DIR, name);
+      const body = readFileSync(promptPath, "utf8").trim();
+      if (!body) throw new Error(`${name} is empty`);
+      log(`[agent] unified preamble: ${SYSTEM_PROMPTS_DIR}/${name} (${body.length} chars)`);
+      return body;
+    } catch (error) {
+      lastError = error;
+    }
   }
+  log(`[agent] unified preamble unavailable, fallback to bare SDK default prompt: ${lastError?.message ?? "missing"}`);
+  return null;
 }
 
 /**
@@ -138,17 +145,37 @@ function makeCwdFence(getCwd) {
   };
 }
 
-/** 战斗模式的行为默认值；cwd 必须由应用层显式注入稳定目录。 */
-const COMBAT_PROFILE = {
-  mode: "combat",
+/**
+ * 统一助手 profile（M0）：以原 prep profile 为统一基座，默认不再回退旧战斗行为。
+ * 旧调用方传入的 prep/combat 兼容键（builtinTools/systemPrompt/fence/streamingInput/
+ * mode 等）只保留兼容接受，不再裁剪内置工具、skills、cwd 围栏或 followUp 能力。
+ */
+export const UNIFIED_PROFILE = Object.freeze({
+  mode: "prep",
   getCwd: null, // main 必须注入稳定 cwd；禁止用随启动方式变化的 process.cwd()
-  builtinTools: false, // false = tools allowlist 只放 custom tools,禁全部内置
-  systemPrompt: "combat", // "combat" = combat.md 全文替换;"append" = pi 默认 prompt + prep.md
-  skillPaths: [], // prep: 用 getSkillPaths() 现取(SkillsUpdater 激活副本优先于包内基线)
+  builtinTools: true,
+  systemPrompt: "append", // pi 默认 coding prompt + 统一说明；不用 combat.md 全文替换
+  skillPaths: [],
   getSkillPaths: null,
-  fence: false, // prep: true 挂 cwd 围栏
-  streamingInput: "steer", // 流式期间输入投递:"steer" 软打断(战斗默认);"followUp" 排队(prep)
-};
+  fence: true,
+  streamingInput: "followUp",
+});
+
+function resolveUnifiedProfile(profile) {
+  const input = profile ?? {};
+  return {
+    ...input,
+    ...UNIFIED_PROFILE,
+    getCwd: input.getCwd ?? UNIFIED_PROFILE.getCwd,
+    skillPaths: input.skillPaths ?? UNIFIED_PROFILE.skillPaths,
+    getSkillPaths: input.getSkillPaths ?? UNIFIED_PROFILE.getSkillPaths,
+    mode: "prep",
+    builtinTools: true,
+    systemPrompt: "append",
+    fence: true,
+    streamingInput: "followUp",
+  };
+}
 
 // 内置工具名单的单一来源在 foundry-tool-policy.js;这里保留导出供既有测试/调用方使用。
 export { builtinToolNamesForPlatform } from "./foundry-tool-policy.js";
@@ -321,6 +348,7 @@ export class AgentHost {
    *   foundryRuntime?: any,
    *   getFoundryView?: () => any,
    *   openFoundry?: (url?: string) => Promise<any> | any,
+   *   showFoundryPanel?: (sessionId: string) => Promise<any> | any,
    *   openMdReader?: (rawPath: string) => any,
    *   sendToRenderer?: (payload: any) => void,
    *   providerStore?: any,
@@ -337,9 +365,15 @@ export class AgentHost {
    *   operationStorageDir?: string,
    *   scheduler?: any,
    *   search?: { store: import("./search/store.js").SearchStore, spark: () => any, ownChatKeys?: () => any, fetchImpl?: any } | null,
+   *   foundryCredentials?: FoundryCredentialStore | ((sessionId: string) => FoundryCredentialStore) | { forSession?: (sessionId: string) => FoundryCredentialStore } | null,
+   *   foundryCredentialStore?: FoundryCredentialStore | ((sessionId: string) => FoundryCredentialStore) | { forSession?: (sessionId: string) => FoundryCredentialStore } | null,
+   *   credentialStore?: FoundryCredentialStore | ((sessionId: string) => FoundryCredentialStore) | { forSession?: (sessionId: string) => FoundryCredentialStore } | null,
+   *   getBrowserGeneration?: ((sessionId?: string | null) => any) | null,
+   *   browserSessions?: import("./browser-session-manager.js").BrowserSessionManager | null,
+   *   browserSessionManager?: import("./browser-session-manager.js").BrowserSessionManager | null,
    * }} [deps]
    */
-  constructor({ foundryRuntime, getFoundryView, openFoundry, openMdReader, sendToRenderer, providerStore, telemetry, runtimeReady, log = console.log, profile, getLocale, getPanelProfileId, mtcompatSurfaceFile, lobbyClient, getLobbyMirrorRoots, taskStorageDir, operationStorageDir, scheduler, search } = {}) {
+  constructor({ foundryRuntime, getFoundryView, openFoundry, showFoundryPanel, openMdReader, sendToRenderer, providerStore, telemetry, runtimeReady, log = console.log, profile, getLocale, getPanelProfileId, mtcompatSurfaceFile, lobbyClient, getLobbyMirrorRoots, taskStorageDir, operationStorageDir, scheduler, search, foundryCredentials, foundryCredentialStore, credentialStore, getBrowserGeneration, browserSessions, browserSessionManager } = {}) {
     this.scheduler = scheduler;
     this.closing = false;
     this.lastUsedAt = Date.now(); this.retired = false; this.operations = 0;
@@ -348,9 +382,12 @@ export class AgentHost {
     this.searchDeps = search ?? null;
     this.searchCache = new SearchRunCache();
     this._searchRun = 0;
-    this.foundryRuntime = foundryRuntime;
-    this.getFoundryView = getFoundryView;
-    this.openFoundry = openFoundry;
+    this.browserSessions = browserSessions ?? browserSessionManager ?? null;
+    this._toolBinding = new AsyncLocalStorage();
+    this._legacyFoundryRuntime = foundryRuntime ?? null;
+    this._legacyGetFoundryView = typeof getFoundryView === "function" ? getFoundryView : null;
+    this._legacyOpenFoundry = typeof openFoundry === "function" ? openFoundry : null;
+    this._showFoundryPanel = typeof showFoundryPanel === "function" ? showFoundryPanel : null;
     this.openMdReader = openMdReader ?? null;
     this.sendToRenderer = sendToRenderer;
     this.providerStore = providerStore ?? null;
@@ -386,9 +423,11 @@ export class AgentHost {
     this.taskStorageDir = taskStorageDir;
     this.operationStorageDir = operationStorageDir;
     this._foundryServices = null;
+    this.foundryCredentials = foundryCredentials ?? foundryCredentialStore ?? credentialStore ?? null;
+    this.getBrowserGeneration = typeof getBrowserGeneration === "function" ? getBrowserGeneration : null;
     this.approvals = new Map();
     this.approvalSnapshots = new Map();
-    this.profile = { ...COMBAT_PROFILE, ...(profile ?? {}) };
+    this.profile = resolveUnifiedProfile(profile);
     // 本轮最近一次模型/重试错误(agent_start 时重置);AgentSession 无 errorMessage 属性,
     // 错误只能从 assistant 消息与 auto_retry 事件里跟踪。
     this._lastError = null;
@@ -398,6 +437,81 @@ export class AgentHost {
     /** 全新会话要继承的模型 { providerId, modelId }(registry 在 start 前写入;只在首次 attach 时消费) */
     this.inheritModelRef = null;
     this.operationWaiters = [];
+  }
+
+  currentToolBinding() {
+    return this._toolBinding.getStore()?.binding ?? null;
+  }
+
+  currentBrowserBinding() {
+    if (!this.browserSessions) return null;
+    const store = this._toolBinding.getStore();
+    if (store && "binding" in store) return store.binding;
+    const sessionId = this.describeCurrent?.()?.id ?? null;
+    return sessionId ? this.browserSessions.forSession(sessionId) : null;
+  }
+
+  getFoundryView() {
+    if (this.browserSessions) {
+      const binding = this.currentBrowserBinding();
+      return binding?.getMyView?.() ?? null;
+    }
+    return this._legacyGetFoundryView?.() ?? null;
+  }
+
+  get foundryRuntime() {
+    if (this.browserSessions) {
+      const binding = this.currentBrowserBinding();
+      return binding?.getMyRuntime?.() ?? null;
+    }
+    return this._legacyFoundryRuntime ?? null;
+  }
+
+  set foundryRuntime(value) {
+    this._legacyFoundryRuntime = value ?? null;
+  }
+
+  async withBrowserLease(kind, signal, operation, { binding = this.currentBrowserBinding(), ensure = false, optional = false } = {}) {
+    if (!binding) {
+      if (this.browserSessions) throw new Error("Foundry session is unavailable for this chat");
+      return operation();
+    }
+    const store = this._toolBinding.getStore();
+    const active = store?.leases?.find((lease) => lease && lease.released !== true && lease.kind === kind);
+    if (active) return operation();
+    if (ensure && typeof binding.ensure === "function") {
+      const ensured = await binding.ensure({ ...(signal ? { signal } : {}) });
+      if (ensured && ensured.ok === false) {
+        const error = Object.assign(new Error(ensured.error ?? ensured.code ?? "Foundry page is unavailable"),
+          { code: ensured.code ?? "CAPABILITY_UNAVAILABLE" });
+        throw error;
+      }
+    }
+    let lease = null;
+    if (typeof binding.acquire === "function") {
+      let shouldAcquire = true;
+      if (optional && typeof binding.getMyView === "function") shouldAcquire = Boolean(binding.getMyView());
+      if (shouldAcquire) lease = binding.acquire(kind, signal);
+      if (!lease && !optional && (binding.stale || ensure)) {
+        const error = Object.assign(new Error(binding.stale
+          ? "The Foundry page generation changed; the operation was not dispatched."
+          : "The Foundry page is unavailable; open the panel first."),
+        { code: binding.stale ? "STALE_GENERATION" : "CAPABILITY_UNAVAILABLE" });
+        throw error;
+      }
+    }
+    if (store && lease) (store.leases ??= []).push(lease);
+    try {
+      return await operation();
+    } finally {
+      if (lease) {
+        try { lease.release?.(`${kind}-end`); } catch { /* release is best effort */ }
+        if (store?.leases) {
+          const index = store.leases.indexOf(lease);
+          if (index >= 0) store.leases.splice(index, 1);
+        }
+      }
+    }
   }
 
   /** 本 host 的工作目录:session 分桶、内置工具、skills 扫描全部以它为锚。 */
@@ -417,12 +531,16 @@ export class AgentHost {
    * 返回 null——策略层与蒸馏段一律按 foundry 开放默认档处理。
    */
   panelProfileId() {
+    if (this.browserSessions) {
+      const binding = this.currentBrowserBinding();
+      return binding?.getMyPanelProfileId?.() ?? null;
+    }
     return this.getPanelProfileId?.() ?? null;
   }
 
   /**
    * mtcompat 档的支持面蒸馏段（A2，Tier 0 背诵级）：面板当前档位决定，foundry 档/无产物
-   * 返回 null。段落挂在模式 prompt 与 eval 工具描述上，两处共用同一份文本。
+   * 返回 null。段落只挂在模式 prompt 上；eval 工具描述保持档位无关。
    * 产物损坏只记日志并降级为"无段落"——包内数据把会话建不起来，代价与收益不成比例；
    * 构建期由 prepare 链保证 schema，损坏会被日志直接指出。
    */
@@ -437,9 +555,13 @@ export class AgentHost {
 
   /** 共享大厅通道；未注入时按宿主页面懒建（测试/无面板路径）。 */
   lobbyClient() {
+    if (this.browserSessions) {
+      const binding = this.currentBrowserBinding();
+      return binding?.getMyLobbyClient?.() ?? null;
+    }
     if (!this.lobbyClientInstance) {
       this.lobbyClientInstance = new MtLobbyClient({
-        getWebContents: () => this.getFoundryView?.()?.webContents ?? null,
+        getWebContents: () => this._legacyGetFoundryView?.()?.webContents ?? null,
         log: message => this.log(`[agent:${this.profile.mode}] ${message}`),
       });
       this.ownsLobbyClient = true;
@@ -447,19 +569,59 @@ export class AgentHost {
     return this.lobbyClientInstance;
   }
 
+  async openFoundry(url) {
+    if (!this.browserSessions) return this._legacyOpenFoundry?.(url);
+    const binding = this.currentBrowserBinding();
+    if (!binding) return { ok: false, code: "SESSION_UNAVAILABLE", error: "Foundry session is unavailable", summary: "Foundry session is unavailable" };
+    const sessionId = binding.sessionId ?? this.describeCurrent?.()?.id ?? null;
+    let lease = null;
+    if (typeof binding.acquire === "function") {
+      const shouldAcquire = typeof binding.getMyView === "function" ? Boolean(binding.getMyView()) : true;
+      if (shouldAcquire) lease = binding.acquire("tool");
+      if (!lease && binding.stale) {
+        return { ok: false, code: "STALE_GENERATION", error: "The Foundry page generation changed", summary: "The Foundry page generation changed", sessionId };
+      }
+    }
+    try {
+      const outcome = await binding.openMyFoundry(url);
+      const result = outcome && typeof outcome === "object" ? { ...outcome } : { ok: false, error: "Foundry panel failed to open" };
+      const resultSessionId = result.sessionId ?? sessionId;
+      if (result.ok && this._showFoundryPanel && this.browserSessions.projectedSessionId === resultSessionId) {
+        const shown = await this._showFoundryPanel(resultSessionId);
+        if (shown?.ok === false) {
+          return { ...result, ok: false, code: shown.code ?? "PROJECTION_FAILED",
+            error: shown.error ?? "Unable to show the Foundry panel", summary: shown.error ?? "Unable to show the Foundry panel",
+            sessionId: resultSessionId, hidden: true };
+        }
+      }
+      const panelOpen = Boolean(resultSessionId && this.browserSessions.panelState?.(resultSessionId)?.panelOpen);
+      const projected = Boolean(resultSessionId && this.browserSessions.projectedSessionId === resultSessionId);
+      return { ...result, sessionId: resultSessionId, hidden: !(projected && panelOpen) };
+    } finally {
+      if (lease) { try { lease.release?.("tool-end"); } catch { /* best effort */ } }
+    }
+  }
+
   /**
    * 页面 runtime 调用的唯一出口：会话遥测（AsyncLocalStorage 跟随调用方）与模式随调用
    * 走，串行队列/超时/中断语义全部由 SDK 客户端持有。typed 工具与大厅工具共用，绝不
    * 另建队列或绕到 pageEval。
    */
-  callFoundryRuntime(action, args, options) {
-    const runtime = this.foundryRuntime;
-    if (!runtime || (typeof runtime.call !== "function" && typeof runtime.callForSession !== "function")) {
-      throw new Error("Foundry page runtime is unavailable. Open the Foundry panel and wait for the world to finish loading.");
+  callFoundryRuntime(action, args, options = {}) {
+    const invoke = (runtime) => {
+      if (!runtime || (typeof runtime.call !== "function" && typeof runtime.callForSession !== "function")) {
+        throw new Error("Foundry page runtime is unavailable. Open the Foundry panel and wait for the world to finish loading.");
+      }
+      return typeof runtime.callForSession === "function"
+        ? runtime.callForSession(this.telemetry, this.profile.mode, action, args, options)
+        : runtime.call(action, args, options);
+    };
+    if (this.browserSessions) {
+      const binding = this.currentBrowserBinding();
+      if (!binding) throw new Error("Foundry page runtime is unavailable. Open the Foundry panel and wait for the world to finish loading.");
+      return this.withBrowserLease("tool", options?.signal, () => invoke(binding.getMyRuntime?.() ?? null), { binding });
     }
-    return typeof runtime.callForSession === "function"
-      ? runtime.callForSession(this.telemetry, this.profile.mode, action, args, options)
-      : runtime.call(action, args, options);
+    return invoke(this._legacyFoundryRuntime);
   }
 
   /** 本地文件通道的允许根：当前 prep cwd + 已有镜像暂存缓存（main.js 注入）。 */
@@ -477,7 +639,7 @@ export class AgentHost {
 
   /** 当前档位 × 模式的完整声明名单（loadout 的唯一计算入口；恢复会话也走这里）。 */
   toolLoadout(profileId = this.panelProfileId()) {
-    return activeToolNamesForPoolInProfile(this.profile.mode, this._toolPool, normalizePolicyProfile(profileId));
+    return activeToolNamesForPoolInProfile("prep", this._toolPool, normalizePolicyProfile(profileId));
   }
 
   getActiveToolNames() {
@@ -534,23 +696,27 @@ export class AgentHost {
     return run;
   }
 
+  _customSessionDir() {
+    const dir = path.resolve(this.sessionDir());
+    const defaultDir = path.resolve(sessionDirForMode(getAgentDir(), "prep"));
+    return dir === defaultDir ? null : this.sessionDir();
+  }
+
   createSessionManager() {
-    const manager = SessionManager.create(this.cwd(), this.sessionDir());
-    claimSessionMode(manager, this.profile.mode);
-    // The SDK defers the first file until an assistant message finishes. Persist
-    // the identity before accepting work, so a crash during turn one is recoverable.
-    // Reopen through the public API to put the SDK in append mode (no private flags).
-    const file = manager.getSessionFile();
-    const fd = openSync(file, "wx");
-    try { writeFileSync(fd, [manager.getHeader(), ...manager.getEntries()].map(entry => JSON.stringify(entry)).join("\n") + "\n"); fsyncSync(fd); }
-    finally { closeSync(fd); }
-    return SessionManager.open(file, this.sessionDir());
+    const agentDir = getAgentDir();
+    const custom = this._customSessionDir();
+    if (!custom) return createUnifiedSessionManager({ cwd: this.cwd(), agentDir, SessionManager });
+    const manager = SessionManager.create(this.cwd(), custom);
+    manager.appendCustomEntry(ARCANE_SESSION_MARKER, { mode: "prep", schemaVersion: ARCANE_SESSION_SCHEMA_VERSION });
+    return persistNewUnifiedSession(manager, custom, { SessionManager });
   }
 
   openSessionManager(sessionPath) {
-    if (!isPathInside(this.sessionDir(), sessionPath)) {
-      throw new SessionModeError("SESSION_PATH_OUTSIDE_MODE_DIR", "会话文件不在当前模式目录内");
-    }
+    const agentDir = getAgentDir();
+    const custom = this._customSessionDir();
+    const trusted = Boolean(sessionDirectoryForPath(agentDir, sessionPath))
+      || Boolean(custom && isPathInside(custom, sessionPath));
+    if (!trusted) throw new SessionModeError("SESSION_PATH_OUTSIDE_UNIFIED_DIR", "会话文件不在统一的会话目录内");
     if (!statSync(sessionPath).isFile()) throw new Error("Session path is not a file");
     // 落盘失败（序列化抛错/EPIPE/磁盘满）会在链上留下幻影 parentId，
     // 重启后 Pi 回溯到断点静默截断，整段历史看似丢失。先就地修复再打开。
@@ -560,26 +726,37 @@ export class AgentHost {
     } catch (error) {
       this.log(`[agent:${this.profile.mode}] session integrity check failed (opening anyway): ${error.message}`);
     }
-    const manager = SessionManager.open(sessionPath, this.sessionDir());
-    claimSessionMode(manager, this.profile.mode);
+    if (sessionDirectoryForPath(agentDir, sessionPath)) {
+      return openUnifiedSessionManager({ sessionPath, agentDir, sessionDir: sessionDirForMode(agentDir, "prep"), SessionManager });
+    }
+    const manager = SessionManager.open(sessionPath, custom);
+    if (!readSessionMode(manager)) throw new SessionModeError("SESSION_MODE_MISSING", "已有会话缺少 Arcane 模式标记");
     return manager;
   }
 
-  /** 目录与 JSONL marker 双重验证；损坏/误放文件不进入 UI，也不会被自动认领。 */
+  /** 统一库存：两个受信目录都枚举，按来源规则校验；损坏/重复文件隔离为错误。 */
   async listOwnedSessionInfos() {
-    // The explicit mode directory contains multiple projects. SDK list(cwd, dir)
-    // filters by cwd even with an explicit directory; listAll(dir) preserves the project index.
-    const list = await SessionManager.listAll(this.sessionDir());
-    return list.filter((sessionInfo) => {
-      try {
-        if (!isPathInside(this.sessionDir(), sessionInfo.path)) return false;
-        const manager = SessionManager.open(sessionInfo.path, this.sessionDir());
-        return readSessionMode(manager) === this.profile.mode;
-      } catch (error) {
-        this.log(`[agent:${this.profile.mode}] ignored invalid session ${sessionInfo.path}: ${error.message}`);
-        return false;
-      }
-    });
+    const custom = this._customSessionDir();
+    if (custom) {
+      // 兼容显式 sessionDir 覆盖（测试/旧调用方）：只读该目录内带合法 marker 的文件。
+      const list = await SessionManager.listAll(custom);
+      return list.filter((sessionInfo) => {
+        try {
+          if (!isPathInside(custom, sessionInfo.path)) return false;
+          const manager = SessionManager.open(sessionInfo.path, custom);
+          const mode = readSessionMode(manager);
+          return mode === "prep" || mode === "combat";
+        } catch (error) {
+          this.log(`[agent:${this.profile.mode}] ignored invalid session ${sessionInfo.path}: ${error.message}`);
+          return false;
+        }
+      });
+    }
+    const inventory = await listUnifiedStoredSessions(getAgentDir());
+    for (const error of inventory.errors ?? []) {
+      this.log(`[agent:${this.profile.mode}] ignored invalid session ${error.path ?? "?"}: ${error.message}`);
+    }
+    return inventory.sessions;
   }
 
   /** 统一出站口:所有事件带 mode 标签,renderer 按活动模式过滤。 */
@@ -593,7 +770,7 @@ export class AgentHost {
     }
     // World state belongs to the shared Foundry runtime, not a conversation stream.
     if (payload.type === "world_info") {
-      this.sendToRenderer({ ...payload, mode: this.profile.mode });
+      this.sendToRenderer({ ...payload, mode: this.profile.mode, sessionId: this.describeCurrent()?.id });
       return;
     }
     this.sendToRenderer(this.projection.publish({ ...payload, mode: this.profile.mode, taskId: this.task?.id ?? null }));
@@ -647,17 +824,36 @@ export class AgentHost {
   /** 用给定 SessionManager 建 agent session;new/open 会话都走这里。 */
   async attach(sessionManager) {
     const cwd = this.cwd();
-    claimSessionMode(sessionManager, this.profile.mode);
-    // 战斗只带 desktop custom tools;备团保留 pi 内置工具,再叠加
-    // foundry_open/foundry_screenshot/browser_evaluate,直接操作右侧已登录的 GM 页面。
+    const agentDir = getAgentDir();
+    const sessionFile = sessionManager.getSessionFile?.();
+    const custom = this._customSessionDir();
+    if (!sessionFile) {
+      if (!readSessionMode(sessionManager)) {
+        sessionManager.appendCustomEntry(ARCANE_SESSION_MARKER, { mode: "prep", schemaVersion: ARCANE_SESSION_SCHEMA_VERSION });
+      }
+    } else if (sessionDirectoryForPath(agentDir, sessionFile)) {
+      attachUnifiedSession(sessionManager, { agentDir });
+    } else if (custom && isPathInside(custom, sessionFile)) {
+      const mode = readSessionMode(sessionManager);
+      if (!mode) {
+        let exists = false;
+        try { exists = statSync(sessionFile).isFile(); } catch { exists = false; }
+        if (exists) throw new SessionModeError("SESSION_MODE_MISSING", "已有会话缺少 Arcane 模式标记");
+        sessionManager.appendCustomEntry(ARCANE_SESSION_MARKER, { mode: "prep", schemaVersion: ARCANE_SESSION_SCHEMA_VERSION });
+      }
+    } else {
+      attachUnifiedSession(sessionManager, { agentDir });
+    }
+    // 统一会话注册全部定制工具；实际激活集合由 foundry-tool-policy 按面板档位计算。
     // Pi tools intentionally carry heterogeneous TypeBox schemas. Widen the
     // inferred empty-schema union before adding the native shell tool.
     const customTools = /** @type {any[]} */ (this.buildTools());
     if (this.profile.builtinTools) {
-      if (!this.fvttOpsNode) throw new Error("Arcane FVTT Node is unavailable for the Agent shell");
+      const shellNode = this.fvttOpsNode ?? process.execPath;
+      if (!shellNode) throw new Error("Arcane FVTT Node is unavailable for the Agent shell");
       // SDK custom tools override built-ins with the same name. This keeps Pi's
       // native shell behavior/rendering while enforcing our spawn environment.
-      customTools.push(...[arcaneShellTool(cwd, this.fvttOpsNode), createReadTool(cwd), createWriteTool(cwd), createEditTool(cwd)]);
+      customTools.push(...[arcaneShellTool(cwd, shellNode), createReadTool(cwd), createWriteTool(cwd), createEditTool(cwd)]);
     }
     const options = /** @type {import("@earendil-works/pi-coding-agent").CreateAgentSessionOptions} */ ({
       cwd,
@@ -734,7 +930,7 @@ export class AgentHost {
     // prompt loader 在 createAgentSession 之前求值；若创建期间档位变化，先按当前
     // 档位重算序言，再落 tool loadout，避免 attach 残留旧档位说明。
     if (this._resourceLoader && promptProfileId !== this._activeToolProfileId) await this._resourceLoader.reload();
-    const initialTools = activeToolNamesForPoolInProfile(this.profile.mode, customTools, this._activeToolProfileId);
+    const initialTools = activeToolNamesForPoolInProfile("prep", customTools, this._activeToolProfileId);
     session.setActiveToolsByName(initialTools);
     try { verifyActiveTools(session, initialTools); }
     catch (error) { session.dispose(); throw error; }
@@ -899,8 +1095,12 @@ export class AgentHost {
 
   async deleteSession(path) {
     if (!path) return { ok: false, error: "empty path" };
-    if (!isPathInside(this.sessionDir(), path)) {
-      return { ok: false, code: "SESSION_PATH_OUTSIDE_MODE_DIR", error: err("err.session.pathOutside") };
+    const agentDir = getAgentDir();
+    const custom = this._customSessionDir();
+    const trusted = Boolean(sessionDirectoryForPath(agentDir, path))
+      || Boolean(custom && isPathInside(custom, path));
+    if (!trusted) {
+      return { ok: false, code: "SESSION_PATH_OUTSIDE_UNIFIED_DIR", error: err("err.session.pathOutside") };
     }
     if (this.sessionManager?.getSessionFile?.() === path) {
       await this.newSession(); // 删除当前会话:先切到一场新的
@@ -1036,19 +1236,61 @@ export class AgentHost {
   get task() { return this.tasks?.task ?? null; }
   get busy() { return this.tasks?.busy ?? false; }
 
+  /**
+   * Per-session credential store: an injected store (or factory / manager slot) is
+   * reused across host rebuilds for the same sessionId and browser generation; a
+   * different session always gets its own store, never the previous session's handles.
+   */
+  credentialStoreForSession(sessionId) {
+    if (this.browserSessions) {
+      if (!sessionId) return new FoundryCredentialStore({ sessionId });
+      const active = this.currentToolBinding();
+      const binding = active?.sessionId === sessionId ? active : this.browserSessions.forSession(sessionId);
+      if (binding && typeof binding.credentials === "function") binding.credentials();
+      return new BrowserBindingCredentialStore({
+        sessionId,
+        getBinding: () => this.currentBrowserBinding() ?? binding,
+      });
+    }
+    const source = /** @type {any} */ (this.foundryCredentials);
+    if (!source) return new FoundryCredentialStore({ sessionId });
+    if (typeof source === "function") return source(sessionId) ?? new FoundryCredentialStore({ sessionId });
+    if (typeof source.forSession === "function") return source.forSession(sessionId) ?? new FoundryCredentialStore({ sessionId });
+    if (typeof source.credentialStoreForSession === "function") return source.credentialStoreForSession(sessionId) ?? new FoundryCredentialStore({ sessionId });
+    if (typeof source.getCredentialStore === "function") return source.getCredentialStore(sessionId) ?? new FoundryCredentialStore({ sessionId });
+    if (typeof source.get === "function") return source.get(sessionId) ?? new FoundryCredentialStore({ sessionId });
+    if (source.sessionId && sessionId && source.sessionId !== sessionId) {
+      return new FoundryCredentialStore({ sessionId });
+    }
+    if (!source.sessionId) source.sessionId = sessionId;
+    return source;
+  }
+
   foundryServices() {
     if (this._foundryServices) return this._foundryServices;
     const sessionId = this.describeCurrent()?.id;
     this._foundryServices = new FoundryServices({ sessionId, directory: this.operationStorageDir,
-      mode: this.profile.mode,
-      withPage: (signal, operation) => operation(),
+      mode: "prep",
+      credentialStore: this.credentialStoreForSession(sessionId),
+      getBrowserGeneration: this.browserSessions
+        ? () => this.currentBrowserBinding()?.generation ?? this.browserSessions.currentGeneration?.(sessionId) ?? null
+        : (this.getBrowserGeneration ? () => this.getBrowserGeneration(sessionId) : null),
+      captureWorld: () => {
+        if (this.browserSessions) {
+          const view = this.currentBrowserBinding()?.getMyView?.() ?? null;
+          return captureFoundryWorld(view?.webContents ?? null);
+        }
+        return captureFoundryWorld(this._legacyGetFoundryView?.()?.webContents ?? null);
+      },
+      bindInputWorld: (inputId, world) => this.tasks?.bindInputWorld?.(inputId, world),
+      withPage: (signal, operation) => this.withBrowserLease("tool", signal, operation, { ensure: true }),
       getCwd: () => this.cwd(),
-      withAssets: (cwd, signal, operation) => operation(),
+      withAssets: (cwd, signal, operation) => this.withBrowserLease("tool", signal, operation, { ensure: true }),
       decodeImage: async (bytes, mimeType, signal) => {
         // Chromium decodes all three supported formats, including WebP. This fixed read
         // runs inside the outer combined lease; no model-generated page code is involved.
         const dataUrl = `data:${mimeType};base64,${bytes.toString("base64")}`;
-        const outcome = await evaluateNavigationSafe(this.getFoundryView?.()?.webContents, `(async () => {
+        const outcome = await evaluateNavigationSafe(this.getFoundryView()?.webContents, `(async () => {
           const response = await fetch(${JSON.stringify(dataUrl)});
           const bitmap = await createImageBitmap(await response.blob());
           try { return { width: bitmap.width, height: bitmap.height }; }
@@ -1058,10 +1300,12 @@ export class AgentHost {
         return outcome.value;
       },
       call: (action, args, options) => {
-        if (!this.foundryRuntime?.call) throw new Error("Foundry runtime unavailable");
-        return this.foundryRuntime.callForSession
-          ? this.foundryRuntime.callForSession(this.telemetry, this.profile.mode, action, args, options)
-          : this.foundryRuntime.call(action, args, options);
+        if (this.browserSessions) return this.callFoundryRuntime(action, args, options);
+        const runtime = this._legacyFoundryRuntime;
+        if (!runtime?.call) throw new Error("Foundry runtime unavailable");
+        return runtime.callForSession
+          ? runtime.callForSession(this.telemetry, this.profile.mode, action, args, options)
+          : runtime.call(action, args, options);
       } });
     return this._foundryServices;
   }
@@ -1081,7 +1325,7 @@ export class AgentHost {
         this.emit(event);
       },
       adapter: {
-        captureInput: () => captureFoundryInputContext(this.getFoundryView?.()?.webContents),
+        captureInput: () => captureFoundryInputContext(this.getFoundryView()?.webContents ?? null),
         beginTask: async (pending) => {
           if (!pending) return;
           const result = await this.setCurrentModel(pending.providerId, pending.modelId, true);
@@ -1091,7 +1335,7 @@ export class AgentHost {
         prompt: (text, images) => this.session.prompt(text, images?.length ? { images } : undefined),
         steer: (text, images) => this.session.steer(text, images?.length ? images : undefined),
         followUp: (text, images) => this.session.followUp(text, images?.length ? images : undefined),
-        streamingDelivery: () => this.profile.streamingInput ?? "steer",
+        streamingDelivery: () => this.profile.streamingInput ?? "followUp",
         isStreaming: () => Boolean(this.session?.isStreaming),
         clearQueue: () => this.session?.clearQueue?.(),
         abort: async () => {
@@ -1155,7 +1399,15 @@ export class AgentHost {
     if (this.canEvict()) this.persistForEviction();
     const current = this.describeCurrent();
     if (!current?.path) throw Object.assign(new Error("Session is not persisted"), { code: "SESSION_NOT_FOUND" });
-    return forkStoredSession({ sourcePath: current.path, cwd: this.cwd(), sessionDir: this.sessionDir() });
+    const agentDir = getAgentDir();
+    if (sessionDirectoryForPath(agentDir, current.path)) {
+      return forkUnifiedStoredSession({ sourcePath: current.path, cwd: this.cwd(), agentDir });
+    }
+    const custom = this._customSessionDir();
+    if (custom && isPathInside(custom, current.path)) {
+      return forkStoredSession({ sourcePath: current.path, cwd: this.cwd(), sessionDir: custom });
+    }
+    return forkUnifiedStoredSession({ sourcePath: current.path, cwd: this.cwd(), agentDir });
   }
 
   // ---- approval gate(opt-in,默认关闭) ----
@@ -1309,7 +1561,7 @@ export class AgentHost {
 
   buildTools() {
     const host = this;
-    const prepWorldEdit = host.profile.mode === "prep";
+    const prepWorldEdit = true;
     const requestUserInput = defineTool({
       name: "request_user_input", label: "Ask the user",
       description: "Ask a concrete question when user input is necessary to continue. The task waits for the user's answer. Use options for concise choices; free-text answers are always allowed. Do not add unnecessary approval requests.",
@@ -1336,15 +1588,55 @@ export class AgentHost {
       }),
       executionMode: "sequential",
       execute: async (_id, params) => {
-        if (typeof host.openMdReader !== "function") {
-          return textResult("ERROR: the right-side document reader is unavailable in this session.");
+        const manager = host.browserSessions;
+        if (!manager) {
+          if (typeof host.openMdReader !== "function") {
+            return textResult("ERROR: the right-side document reader is unavailable in this session.");
+          }
+          const outcome = await host.openMdReader(params.path);
+          if (!outcome?.ok) throw new Error(outcome?.error ?? outcome?.code ?? "Failed to open the document reader");
+          const note = outcome.error
+            ? ` WARNING: the document could not be loaded (${outcome.error}); the reader is showing an error page.`
+            : " The document is now visible next to the chat.";
+          return textResult(`Opened ${params.path} in the right-side reader panel.${note}`, outcome);
         }
-        const outcome = host.openMdReader(params.path);
-        if (!outcome?.ok) throw new Error(outcome?.error ?? outcome?.code ?? "Failed to open the document reader");
-        const note = outcome.error
-          ? ` WARNING: the document could not be loaded (${outcome.error}); the reader is showing an error page.`
-          : " The document is now visible next to the chat.";
-        return textResult(`Opened ${params.path} in the right-side reader panel.${note}`, outcome);
+        const binding = host.currentBrowserBinding();
+        const sessionId = binding?.sessionId ?? host.describeCurrent?.()?.id ?? null;
+        const projected = Boolean(sessionId && manager.projectedSessionId === sessionId);
+        if (projected && typeof host.openMdReader === "function") {
+          const outcome = await host.openMdReader(params.path);
+          if (!outcome?.ok) throw new Error(outcome?.error ?? outcome?.code ?? "Failed to open the document reader");
+          const note = outcome.error
+            ? ` WARNING: the document could not be loaded (${outcome.error}); the reader is showing an error page.`
+            : " The document is now visible next to the chat.";
+          return textResult(`Opened ${params.path} in the right-side reader panel.${note}`, { ...outcome, sessionId, hidden: false });
+        }
+        let baseDir;
+        try { baseDir = host.cwd(); } catch { baseDir = undefined; }
+        let payload;
+        try { payload = loadNotePayload(params.path, baseDir); }
+        catch (error) { payload = { error: "missing", detail: error?.message ?? String(error) }; }
+        if (!payload || typeof payload !== "object") payload = { error: "missing" };
+        const snapshot = {
+          rawPath: params.path,
+          absolute: !payload.error && typeof payload.absolute === "string" ? payload.absolute : null,
+          baseDir: !payload.error && typeof payload.baseDir === "string" ? payload.baseDir : null,
+          payload: { ...payload },
+          scrollTop: 0,
+        };
+        if (sessionId) {
+          if (typeof manager.updatePanelState === "function") {
+            manager.updatePanelState(sessionId, { panelOpen: true, preferredSurface: "reader", readerSnapshot: snapshot });
+          } else if (typeof manager.panelState === "function") {
+            manager.panelState(sessionId);
+          }
+        }
+        const note = payload.error
+          ? ` WARNING: the document could not be loaded (${payload.error}); the reader will show an error page.`
+          : " The document is saved for this chat's right-side reader.";
+        return textResult(`Opened ${params.path} in the right-side reader panel.${note}`, {
+          ok: true, state: "reader", error: payload.error ?? null, sessionId, hidden: !projected, snapshot,
+        });
       },
     });
 
@@ -1386,8 +1678,12 @@ export class AgentHost {
         const activation = activatedTools.length > 0
           ? `\nActivated for the next model request (${activatedTools.length}): ${activatedTools.join(", ")}.`
           : "";
+        const sessionId = host.currentBrowserBinding()?.sessionId ?? host.describeCurrent?.()?.id ?? null;
+        const hidden = Boolean(host.browserSessions && sessionId != null && host.browserSessions.projectedSessionId !== sessionId);
         return textResult(`${outcome.summary}${activation}`, {
           ...outcome,
+          sessionId: outcome.sessionId ?? sessionId,
+          hidden: outcome.hidden ?? hidden,
           profile,
           activatedTools,
           activeTools: active,
@@ -1416,73 +1712,72 @@ export class AgentHost {
             "ERROR: the current model does not support image input, so it cannot inspect a Foundry screenshot. Select a vision-capable model before retrying."
           );
         }
-        const view = host.getFoundryView();
-        const webContents = view?.webContents;
-        if (!webContents || webContents.isDestroyed?.()) {
-          return textResult("ERROR: no Foundry panel is open yet — call foundry_open first.");
-        }
+        const binding = host.currentBrowserBinding();
+        return host.withBrowserLease("screenshot", signal, async () => {
+          const view = binding ? binding.getMyView?.() : host.getFoundryView();
+          const webContents = view?.webContents;
+          if (!webContents || webContents.isDestroyed?.()) {
+            return textResult("ERROR: no Foundry panel is open yet — call foundry_open first.");
+          }
 
-        const inspected = await readFoundryPageState(webContents, { timeoutMs: 3_000, signal });
-        if (!inspected.ok) {
-          throw new Error(`Foundry page could not be inspected before capture: ${inspected.error ?? inspected.status}`);
-        }
-        if (!inspected.state?.detected) {
-          throw new Error("The current panel is not a detected Foundry page; screenshot capture was blocked");
-        }
+          const inspected = await readFoundryPageState(webContents, { timeoutMs: 3_000, signal });
+          if (!inspected.ok) {
+            throw new Error(`Foundry page could not be inspected before capture: ${inspected.error ?? inspected.status}`);
+          }
+          if (!inspected.state?.detected) {
+            throw new Error("The current panel is not a detected Foundry page; screenshot capture was blocked");
+          }
 
-        const outcome = await capturePageNavigationSafe(webContents, { signal });
-        if (outcome.status === "aborted") throw new Error("foundry_screenshot was aborted");
-        if (outcome.status === "timeout") {
-          throw new Error(`Foundry screenshot timed out after ${outcome.timeoutMs}ms; restore the ArcaneDesk window before one retry`);
-        }
-        if (outcome.status === "navigated") {
-          throw new Error(`Foundry navigated to ${outcome.url} during capture; inspect the new page before one retry`);
-        }
-        if (outcome.status !== "completed") {
-          throw new Error(outcome.error ?? "Foundry screenshot failed");
-        }
+          const outcome = await capturePageNavigationSafe(webContents, { signal });
+          if (outcome.status === "aborted") throw new Error("foundry_screenshot was aborted");
+          if (outcome.status === "timeout") {
+            throw new Error(`Foundry screenshot timed out after ${outcome.timeoutMs}ms; restore the ArcaneDesk window before one retry`);
+          }
+          if (outcome.status === "navigated") {
+            throw new Error(`Foundry navigated to ${outcome.url} during capture; inspect the new page before one retry`);
+          }
+          if (outcome.status !== "completed") {
+            throw new Error(outcome.error ?? "Foundry screenshot failed");
+          }
 
-        const image = encodeFoundryScreenshot(outcome.image);
-        const details = {
-          url: outcome.url || inspected.state.url || "",
-          path: inspected.state.path ?? null,
-          width: image.width,
-          height: image.height,
-          sourceWidth: image.sourceWidth,
-          sourceHeight: image.sourceHeight,
-          mimeType: image.mimeType,
-          bytes: image.bytes,
-        };
-        return {
-          content: [
-            {
-              type: "text",
-              text:
-                `Captured the current visible Foundry viewport at ${details.url || "the active panel"} ` +
-                `(${details.width}x${details.height}, ${details.mimeType}). ` +
-                "Use the image for visual diagnosis and verify exact state through a structured read.",
-            },
-            { type: "image", data: image.data, mimeType: image.mimeType },
-          ],
-          details,
-        };
+          const image = encodeFoundryScreenshot(outcome.image);
+          const details = {
+            url: outcome.url || inspected.state.url || "",
+            path: inspected.state.path ?? null,
+            width: image.width,
+            height: image.height,
+            sourceWidth: image.sourceWidth,
+            sourceHeight: image.sourceHeight,
+            mimeType: image.mimeType,
+            bytes: image.bytes,
+          };
+          return {
+            content: [
+              {
+                type: "text",
+                text:
+                  `Captured the current visible Foundry viewport at ${details.url || "the active panel"} ` +
+                  `(${details.width}x${details.height}, ${details.mimeType}). ` +
+                  "Use the image for visual diagnosis and verify exact state through a structured read.",
+              },
+              { type: "image", data: image.data, mimeType: image.mimeType },
+            ],
+            details,
+          };
+        }, { binding });
       },
     });
 
     // mtcompat 档:蒸馏段挂在 eval 工具描述尾部(A2,Tier 0/1/2 三层纪律的入口文本);
     // foundry 档段为 null,描述逐字节不变。
-    const browserEvaluateDescription = prepWorldEdit
-      ? "Run JavaScript inside the controlled Foundry page and return the JSON-serialized result. " +
-        "In prep mode this tool MAY read or change the current world when the DM explicitly asks for content synchronization. " +
-        "Use public Foundry Document APIs (for example Actor.create/document.update/createEmbeddedDocuments), await writes, and return a compact verification value. " +
+    const browserEvaluateDescription =
+        "Run JavaScript inside the controlled Foundry page and return the JSON-serialized result. " +
+        "This tool MAY read or change the current world when the DM explicitly asks for an operation the structured tools do not cover. " +
+        "Prefer structured tools first; use this as a diagnostic, content-sync or fallback path only when no structured tool covers the capability. " +
+        "Use public Foundry Document APIs (for example Actor.create/document.update/createEmbeddedDocuments), await every write, confirm the target before writing, read back when possible, and return a compact verification value. " +
+        "If a write times out, navigates, or has an uncertain result, do not retry blindly: query the actual state first before deciding a new action, and never blindly replay, double-charge or switch execution paths. " +
         "Call foundry_open first; require a ready GM /game page. Never submit /join or handle credentials. " +
-        "Do not perform live combat actions. Provide ONE expression or an async IIFE that returns a value."
-      : "Run JavaScript inside the Foundry page and return the JSON-serialized result. " +
-        "Use it only for bounded diagnostics of page/game initialization. " +
-        "Do not use it to submit the /join form or handle credentials; the user logs in directly in the Foundry panel. " +
-        "Do not use it to bypass world_status or the structured combat tools for reads or writes. " +
-        "Provide ONE expression or an async IIFE that returns a value. " +
-        "For structured combat data always use world_status/combat_*.";
+        "Provide ONE expression or an async IIFE that returns a value.";
 
     const browserEvaluate = defineTool({
       name: "browser_evaluate",
@@ -1492,18 +1787,13 @@ export class AgentHost {
         code: Type.String({ description: "JS expression or async IIFE returning a value" }),
       }),
       executionMode: "sequential",
-      promptGuidelines: prepWorldEdit
-        ? [
-            "Connecting to a world NEVER requires the admin/setup password. On /join, ask the user to log in directly in the right-hand Foundry panel. Do not navigate to /setup.",
-            "Before a world write, verify game.ready && game.user.isGM, inspect collisions and source compendium entries, then use the smallest public Document API mutation and read it back.",
-            "If a write times out, navigates, or has an uncertain result, do not retry blindly. Query the world to determine whether it already completed.",
-            "Never request, inspect, guess or brute-force passwords through model tools.",
-          ]
-        : [
-            "Connecting to a world NEVER requires the admin/setup password. On /join, ask the user to log in directly in the right-hand Foundry panel. Do not navigate to /setup.",
-            "Use browser_evaluate only for bounded diagnostics. Never use arbitrary JavaScript to replace world_status or combat_* reads/writes.",
-            "Never request, inspect, guess or brute-force passwords through model tools.",
-          ],
+      promptGuidelines: [
+        "Connecting to a world NEVER requires the admin/setup password. On /join, ask the user to log in directly in the right-hand Foundry panel. Do not navigate to /setup.",
+        "Prefer structured tools first. Use browser_evaluate for bounded diagnostics, content synchronization, or fallback operations the user explicitly requested when structured tools do not cover the capability.",
+        "Before a world write, verify game.ready && game.user.isGM, confirm the target and inspect collisions/source entries, then use the smallest public Document API mutation and read it back when possible.",
+        "If a write times out, navigates, or has an uncertain result, do not retry blindly. Query the actual world state first before deciding a new action; never blindly replay, double-charge or switch execution paths.",
+        "Never request, inspect, guess or brute-force passwords through model tools.",
+      ],
       execute: async (_toolCallId, params, signal) => {
         const approved = await host.maybeRequestApproval({
           tool: "browser_evaluate",
@@ -1511,24 +1801,27 @@ export class AgentHost {
           args: params,
         });
         if (!approved) return textResult("DM declined this code; do not retry it.");
-        const view = host.getFoundryView();
-        if (!view) return textResult("ERROR: no Foundry panel is open yet — call foundry_open first.");
-        const outcome = await evaluateNavigationSafe(view.webContents, params.code, {
-          signal,
-          timeoutMs: prepWorldEdit ? 60_000 : undefined,
-        });
-        if (outcome.status === "completed") {
-          return textResult(safeJson(outcome.value), { result: outcome.value });
-        }
-        if (outcome.status === "navigated") {
-          return textResult(
-            safeJson({ navigated: true, url: outcome.url, note: "Navigation was requested; inspect the new page in a new call." }),
-            outcome
-          );
-        }
-        if (outcome.status === "aborted") throw new Error("browser_evaluate was aborted");
-        if (outcome.status === "timeout") throw new Error(`browser_evaluate timed out after ${outcome.timeoutMs}ms`);
-        throw new Error(outcome.error ?? "browser_evaluate failed");
+        const binding = host.currentBrowserBinding();
+        return host.withBrowserLease("tool", signal, async () => {
+          const view = binding ? binding.getMyView?.() : host.getFoundryView();
+          if (!view) return textResult("ERROR: no Foundry panel is open yet — call foundry_open first.");
+          const outcome = await evaluateNavigationSafe(view.webContents, params.code, {
+            signal,
+            timeoutMs: prepWorldEdit ? 60_000 : undefined,
+          });
+          if (outcome.status === "completed") {
+            return textResult(safeJson(outcome.value), { result: outcome.value });
+          }
+          if (outcome.status === "navigated") {
+            return textResult(
+              safeJson({ navigated: true, url: outcome.url, note: "Navigation was requested; inspect the new page in a new call." }),
+              outcome
+            );
+          }
+          if (outcome.status === "aborted") throw new Error("browser_evaluate was aborted");
+          if (outcome.status === "timeout") throw new Error(`browser_evaluate timed out after ${outcome.timeoutMs}ms`);
+          throw new Error(outcome.error ?? "browser_evaluate failed");
+        }, { binding });
       },
     });
 
@@ -1550,7 +1843,7 @@ export class AgentHost {
           "inside this tool's code (returns {revision, defaultPolicy, entries[]}; a face the manifest never mentions is treated as absent); " +
           "(3) always read the `touched`/`missing` annotations in the result — when they report a stub you stepped on, rewrite the call per the note instead of retrying. " +
           "On the mt-compat page prefer this tool over browser_evaluate: only this receipt carries the annotations. " +
-          "Await every write: this receipt only covers what settled before it returned. " +
+          "Await every write: this receipt only covers what settled before it returned; confirm the target before writing, read back when possible, and when a result is uncertain query the actual state before deciding a new action — never blindly replay or double-charge. " +
           "Requires a ready GM page (call foundry_open first); never submit /join or handle credentials; keep the code bounded and disclose what it changed.",
       parameters: Type.Object({
         code: Type.String({ description: "Non-empty JS function body; top-level await works. Return the value to inspect." }),
@@ -1561,6 +1854,7 @@ export class AgentHost {
         "Prefer typed actions; use pageEval only for surfaces no typed action covers.",
         "Query the declaration before touching an unfamiliar domain: __MT_AGENT_RUNTIME__(\"apiSurface\", {prefix:\"<domain>\"}).",
         "Read the touched/missing annotations in every receipt; a reported stub means rewrite per its note.",
+        "Confirm the target before a write, read back when possible, and after an uncertain result query actual state before deciding a new action; never blind replay.",
       ],
       execute: async (_toolCallId, params, signal) => {
         let panel = null;
@@ -1581,16 +1875,19 @@ export class AgentHost {
           args: params,
         });
         if (!approved) return textResult("DM declined this code; do not retry it.");
-        let receipt;
-        try {
-          receipt = await runtimeCall("pageEval", {
-            code: params.code,
-            ...(params.requestId ? { requestId: params.requestId } : {}),
-          }, { signal, executionTimeoutMs: 60_000 });
-        } catch (error) {
-          return { ...textResult(pageEvalFailureText(error), { error: error?.code ?? "PAGE_EVAL_FAILED" }), isError: true };
-        }
-        return textResult(pageEvalResultText(receipt), receipt);
+        const binding = host.currentBrowserBinding();
+        return host.withBrowserLease("tool", signal, async () => {
+          let receipt;
+          try {
+            receipt = await runtimeCall("pageEval", {
+              code: params.code,
+              ...(params.requestId ? { requestId: params.requestId } : {}),
+            }, { signal, executionTimeoutMs: 60_000 });
+          } catch (error) {
+            return { ...textResult(pageEvalFailureText(error), { error: error?.code ?? "PAGE_EVAL_FAILED" }), isError: true };
+          }
+          return textResult(pageEvalResultText(receipt), receipt);
+        }, { binding });
       },
     });
 
@@ -1718,9 +2015,44 @@ export class AgentHost {
       },
     }) : null;
 
-    // Pool is the union for both modes; per-mode activation is options.tools = activeToolNames(mode).
-    return [foundryOpen, foundryScreenshot, browserEvaluate, foundryPageEval, worldStatus, ...createFoundryTools(host), ...createLobbyTools(host), ...createBuilderSourceTools(host), ...createMapApiTools(host), ...createModMirrorTools(host), requestUserInput, openDocument,
+    // Unified profile: tools stay in one pool; activation is setActiveToolsByName.
+    const conditionTargetsDescription = "Set or remove named system conditions, including explicitly ending concentration. Supply active true/false, never toggle. " +
+      "World-document targets are {kind:'actor', actorUuid} or {kind:'name', name, scope:'actors'} (example: {\"targets\":[{\"kind\":\"actor\",\"actorUuid\":\"Actor.ID\"}],\"conditions\":[{\"key\":\"prone\",\"active\":true}]}). " +
+      "Live targets are {kind:'token', tokenUuid}, {kind:'selected'} or {kind:'name', name, scope:'focus'}; selected means the Tokens selected when the user submitted their message and live targets must be in the current focus. " +
+      "One call must use one target class; mixed, empty, unknown or scope-less targets are rejected before writing. Source-managed effects are protected.";
+    const foundryTools = createFoundryTools(host).map(tool => tool.name === "foundry_conditions_set"
+      ? { ...tool, description: conditionTargetsDescription } : tool);
+    const tools = [foundryOpen, foundryScreenshot, browserEvaluate, foundryPageEval, worldStatus, ...foundryTools, ...createLobbyTools(host), ...createBuilderSourceTools(host), ...createMapApiTools(host), ...createModMirrorTools(host), requestUserInput, openDocument,
       ...(webSearch ? [webSearch] : []),
       ...(webFetch ? [webFetch] : [])];
+    const leased = new Set(["map_lobby_import_start", "map_lobby_import_job", "map_lobby_return",
+      "map_api_search", "map_api_call", "map_builder_source_attach"]);
+    return tools.map(tool => host.wrapBrowserTool(tool, { leased: leased.has(tool.name) }));
+  }
+
+  /**
+   * Capture one session-bound browser binding at tool entry and keep it for the
+   * whole invocation (AsyncLocalStorage). Nested page operations share the same
+   * binding and lease; generation changes fail closed through that binding.
+   */
+  wrapBrowserTool(tool, { leased = false } = {}) {
+    const host = this;
+    const execute = tool?.execute;
+    if (typeof execute !== "function") return tool;
+    return {
+      ...tool,
+      execute: (toolCallId, params, signal, update, context) => {
+        const sessionId = host.describeCurrent?.()?.id ?? null;
+        const binding = host.browserSessions && sessionId ? host.browserSessions.forSession(sessionId) : null;
+        const store = { binding, leases: [] };
+        return host._toolBinding.run(store, () => {
+          const run = () => execute(toolCallId, params, signal, update, context);
+          if (leased && binding) {
+            return host.withBrowserLease("tool", signal, run, { binding, optional: true });
+          }
+          return run();
+        });
+      },
+    };
   }
 }

@@ -116,6 +116,7 @@ function reconcileHarness() {
     selectedSessionId: "old", selectedTaskId: null, snapshotRequest: 0, historyPageRequest: 0,
     historyPage: null, historyRetry: null, draftRevision: 0, attentionDrafts: new Map(), attentionAttempts: new Map(),
     input: {}, resetConversation() { reset.push("reset"); }, renderAttachStrip() {}, showTaskState() {}, showPendingModel() {},
+    dismissSessionToasts() {}, sessionPanelStates: new Map(), dismissBackgroundNoticesForSession() {}, resetRequestState() {},
     messages: { append: node => notes.push(node) }, el: (tag, cls, text) => ({ tag, cls, text }), t: key => key,
   });
   vm.runInContext(source, context);
@@ -182,4 +183,394 @@ test("model lines take (context:N) next to (vision) in any order and keep unknow
   assert.equal(format("visionSuffix", { id: "deepseek-flash", vision: true, contextWindow: 1000000 }), "deepseek-flash (vision)");
   assert.equal(format("savedModelLine", { id: "deepseek-flash", vision: true, contextWindow: 900000 }), "deepseek-flash (vision) (context:900000)");
   assert.equal(format("savedModelLine", { id: "deepseek-flash", vision: false }), "deepseek-flash");
+});
+
+function chatSlice(startMarker, endMarker) {
+  const start = chatSource.indexOf(startMarker);
+  const end = chatSource.indexOf(endMarker, start);
+  assert.ok(start >= 0 && end > start, `slice markers not found: ${startMarker}`);
+  return chatSource.slice(start, end);
+}
+
+test("background hidden-view receipts are recognized from events and tool result envelopes", () => {
+  const source = chatSlice("function hiddenReceipt(event, text) {", "/** Try to pull a Turn Protocol");
+  const context = vm.createContext({});
+  vm.runInContext(source, context);
+  assert.equal(context.hiddenReceipt({ hidden: true }, ""), true);
+  assert.equal(context.hiddenReceipt({}, JSON.stringify({ hidden: true, status: "completed" })), true);
+  assert.equal(context.hiddenReceipt(null, JSON.stringify({ data: { hidden: true } })), true);
+  assert.equal(context.hiddenReceipt({}, JSON.stringify({ hidden: false, status: "completed" })), false);
+  assert.equal(context.hiddenReceipt({}, "plain text"), false);
+});
+
+test("cross-session toast routing keeps current chat, disabled preference and background silent", () => {
+  const source = chatSlice("function taskNoticeKey(notice) {", "function clearToastTimer(entry) {");
+  const context = vm.createContext({ t: key => key });
+  vm.runInContext(source, context);
+  const notice = { sessionId: "A", taskId: "t1", kind: "completed", key: "task:t1:completed" };
+  const base = { enabled: true, selectedSessionId: "B", hasFocus: true, hidden: false, deleted: false };
+  assert.equal(context.taskToastAllowed(notice, base), true);
+  assert.equal(context.taskToastAllowed(notice, { ...base, selectedSessionId: "A" }), false, "current chat uses in-flow state");
+  assert.equal(context.taskToastAllowed(notice, { ...base, enabled: false }), false, "master switch disables toasts");
+  assert.equal(context.taskToastAllowed(notice, { ...base, hidden: true }), false, "background uses system notification");
+  assert.equal(context.taskToastAllowed(notice, { ...base, deleted: true }), false, "deleted session never toasts");
+  assert.equal(context.taskNoticeKey(notice), "A:task:t1:completed");
+});
+
+test("unified renderer no longer switches modes or derives panel state from mode", () => {
+  assert.doesNotMatch(chatSource, /window\.arcane\.setMode/);
+  assert.doesNotMatch(chatSource, /modeSegs|mode-seg-prep|mode-seg-combat|applyModeUi/);
+  assert.match(chatSource, /function modeContext\(\) \{\s*return \{ mode: "prep", generation: currentModeGeneration,/);
+  assert.match(chatSource, /const sessionPanelStates = new Map\(\);/);
+  assert.match(chatSource, /function handlePanelStatus\(event\)/);
+});
+
+
+class FakeClassList {
+  constructor(element) { this.element = element; }
+  add(...names) {
+    const set = new Set(this.element.className.split(/\s+/).filter(Boolean));
+    for (const name of names) set.add(name);
+    this.element.className = [...set].join(" ");
+  }
+  remove(...names) {
+    const set = new Set(this.element.className.split(/\s+/).filter(Boolean));
+    for (const name of names) set.delete(name);
+    this.element.className = [...set].join(" ");
+  }
+  contains(name) { return this.element.className.split(/\s+/).includes(name); }
+}
+
+class FakeElement {
+  constructor(tag) {
+    this.tagName = String(tag).toUpperCase();
+    this.children = [];
+    this.parent = null;
+    this.dataset = {};
+    this.attributes = {};
+    this.listeners = new Map();
+    this.hidden = false;
+    this.disabled = false;
+    this.className = "";
+    this.title = "";
+    this.style = {};
+    this._text = "";
+    this.classList = new FakeClassList(this);
+  }
+  get textContent() { return this._text; }
+  set textContent(value) {
+    this._text = String(value ?? "");
+    if (this._text === "") this.children = [];
+  }
+  appendChild(child) { child.parent = this; this.children.push(child); return child; }
+  append(...children) { for (const child of children) this.appendChild(child); }
+  prepend(child) { child.parent = this; this.children.unshift(child); return child; }
+  replaceWith(node) {
+    if (!this.parent) return;
+    const index = this.parent.children.indexOf(this);
+    if (index >= 0) { node.parent = this.parent; this.parent.children[index] = node; }
+  }
+  remove() {
+    if (!this.parent) return;
+    const index = this.parent.children.indexOf(this);
+    if (index >= 0) this.parent.children.splice(index, 1);
+    this.parent = null;
+  }
+  setAttribute(name, value) { this.attributes[name] = String(value); }
+  getAttribute(name) { return this.attributes[name]; }
+  addEventListener(type, fn) {
+    const list = this.listeners.get(type) ?? [];
+    list.push(fn);
+    this.listeners.set(type, list);
+  }
+  dispatch(type) {
+    for (const fn of [...(this.listeners.get(type) ?? [])]) fn({ preventDefault() {}, stopPropagation() {}, target: this });
+  }
+  click() { if (!this.disabled) this.dispatch("click"); }
+  querySelectorAll(selector) {
+    const out = [];
+    const matches = (node) => {
+      if (selector.startsWith(".")) return String(node.className).split(/\s+/).includes(selector.slice(1));
+      return node.tagName === selector.toUpperCase();
+    };
+    const walk = (node) => {
+      for (const child of node.children ?? []) {
+        if (!(child instanceof FakeElement)) continue;
+        if (matches(child)) out.push(child);
+        walk(child);
+      }
+    };
+    walk(this);
+    return out;
+  }
+  querySelector(selector) { return this.querySelectorAll(selector)[0] ?? null; }
+}
+
+class FakeButtonElement extends FakeElement {}
+
+function fakeDom() {
+  const document = {
+    hidden: false,
+    hasFocus: () => true,
+    createElement: (tag) => tag === "button" ? new FakeButtonElement(tag) : new FakeElement(tag),
+    createTextNode: (text) => { const node = new FakeElement("#text"); node._text = String(text); return node; },
+  };
+  return document;
+}
+
+const fakeEl = (tag, className, text) => {
+  const node = tag === "button" ? new FakeButtonElement(tag) : new FakeElement(tag);
+  if (className) node.className = className;
+  if (text != null) node.textContent = text;
+  return node;
+};
+
+const fakeT = (key, params) => params ? `${key}|${JSON.stringify(params)}` : key;
+const tick = () => new Promise(resolve => setTimeout(resolve, 0));
+
+function permissionHarness() {
+  const source = chatSource.slice(
+    chatSource.indexOf("function permissionLabel("),
+    chatSource.indexOf('document.addEventListener("keydown"', chatSource.indexOf("function permissionLabel(")),
+  );
+  assert.ok(source.includes("applySnapshotRequestState"), "permission/display slice incomplete");
+  const document = fakeDom();
+  const permissionCenter = new FakeElement("div");
+  const displayPickerBackdrop = new FakeElement("div");
+  displayPickerBackdrop.hidden = true;
+  const responded = [];
+  const context = vm.createContext({
+    selectedSessionId: "A",
+    deletedSessions: new Set(),
+    permissionRequests: new Map(),
+    permissionQueue: [],
+    displaySourceRequests: new Map(),
+    displaySourceQueue: [],
+    displaySourceRequest: null,
+    permissionCenter,
+    displayPickerBackdrop,
+    document,
+    el: fakeEl,
+    t: fakeT,
+    dismissBackgroundNoticesForSession() {},
+    window: {
+      arcane: {
+        respondPermission: async (requestId, decision) => { responded.push(["permission", requestId, decision]); return { ok: true }; },
+        respondDisplaySource: async (requestId, sourceId, includeAudio) => { responded.push(["display", requestId, sourceId, includeAudio]); return { ok: true }; },
+      },
+    },
+  });
+  vm.runInContext(source, context);
+  return { context, permissionCenter, displayPickerBackdrop, responded };
+}
+
+const permissionRequest = (requestId, sessionId, overrides = {}) => ({
+  requestId, sessionId, origin: "http://localhost:30000", permission: "media", mediaTypes: ["audio"], canPersist: true, ...overrides,
+});
+const displayRequest = (requestId, sessionId, overrides = {}) => ({
+  requestId, sessionId, origin: "http://localhost:30000", audioAvailable: false,
+  sources: [{ id: "screen:1", name: "Main Screen", kind: "screen", thumbnail: "", appIcon: "" }], ...overrides,
+});
+
+test("permission snapshot renders cards, merges re-push without duplication, and rejects stale sessions", async () => {
+  const h = permissionHarness();
+  h.context.selectedSessionId = "A";
+  h.context.applySnapshotRequestState("A", {
+    panel: {
+      pendingPermissionRequests: [permissionRequest("r1", "A", { mediaTypes: ["audio", "video"] }), permissionRequest("r2", "A", { permission: "notifications", canPersist: false })],
+      pendingDisplayRequests: [],
+    },
+  }, true);
+  assert.equal(h.permissionCenter.children.length, 1);
+  const card = h.permissionCenter.children[0];
+  assert.equal(card.dataset.requestId, "r1");
+  assert.equal(card.dataset.sessionId, "A");
+  const buttons = card.querySelector(".permission-actions").querySelectorAll("button");
+  assert.equal(buttons.length, 3, "allow-session, allow-persist, deny should be actionable");
+  buttons[0].click();
+  await tick();
+  assert.deepEqual(h.responded[0], ["permission", "r1", "allow-session"]);
+
+  // A stale background session event must not replace or append to the current card.
+  assert.equal(h.context.receivePermissionRequest(permissionRequest("b1", "B")), false);
+  assert.equal(h.permissionCenter.children[0].dataset.requestId, "r1");
+  assert.deepEqual(h.context.permissionQueue, ["r1", "r2"]);
+
+  // Switching restores the target session's snapshot; a foreground re-push of the same request
+  // replaces the pending entry in place instead of appending a duplicate.
+  h.context.selectedSessionId = "B";
+  h.context.applySnapshotRequestState("B", {
+    panel: { pendingPermissionRequests: [permissionRequest("b1", "B", { background: true })], pendingDisplayRequests: [] },
+  }, true);
+  assert.equal(h.permissionCenter.children[0].dataset.requestId, "b1");
+  assert.deepEqual(h.context.permissionQueue, ["b1"]);
+  assert.equal(h.context.receivePermissionRequest(permissionRequest("b1", "B", { background: false })), true);
+  assert.deepEqual(h.context.permissionQueue, ["b1"], "re-push must not add a second entry");
+  assert.equal(h.permissionCenter.children.length, 1);
+
+  // Snapshot descriptors that belong to another session are ignored.
+  h.context.applyPermissionSnapshot("B", [permissionRequest("stale", "A"), permissionRequest("b2", "B")]);
+  assert.deepEqual(h.context.permissionQueue, ["b2"]);
+  assert.equal(h.permissionCenter.children[0].dataset.requestId, "b2");
+
+  h.context.applySnapshotRequestState("B", { panel: { pendingPermissionRequests: [], pendingDisplayRequests: [] } }, true);
+  assert.equal(h.permissionCenter.children.length, 0);
+});
+
+test("display source snapshot restores the picker and stale session events do not cross cards", async () => {
+  const h = permissionHarness();
+  h.context.selectedSessionId = "B";
+  h.context.applySnapshotRequestState("B", {
+    panel: {
+      pendingPermissionRequests: [],
+      pendingDisplayRequests: [displayRequest("d1", "B", { audioAvailable: true })],
+    },
+  }, true);
+  assert.equal(h.displayPickerBackdrop.hidden, false);
+  assert.equal(h.displayPickerBackdrop.children.length, 1);
+  const picker = h.displayPickerBackdrop.children[0];
+  assert.equal(picker.dataset.requestId, "d1");
+  assert.equal(picker.dataset.sessionId, "B");
+  const sourceButton = picker.querySelector(".display-source");
+  assert.ok(sourceButton, "display source card should be rendered");
+  const shareButton = picker.querySelector(".primary");
+  assert.equal(shareButton.disabled, true);
+  sourceButton.click();
+  assert.equal(shareButton.disabled, false);
+  shareButton.click();
+  await tick();
+  assert.deepEqual(h.responded[0], ["display", "d1", "screen:1", false]);
+
+  // Duplicate foreground re-push keeps one picker and one queue entry.
+  assert.equal(h.context.receiveDisplaySourceRequest(displayRequest("d1", "B", { background: false })), true);
+  assert.equal(h.displayPickerBackdrop.children.length, 1);
+  assert.deepEqual([...h.context.displaySourceQueue], ["d1"]);
+
+  // Stale session event is rejected.
+  assert.equal(h.context.receiveDisplaySourceRequest(displayRequest("d2", "A")), false);
+  assert.equal(h.displayPickerBackdrop.children[0].dataset.requestId, "d1");
+
+  // Snapshot switch replaces pending display facts.
+  h.context.selectedSessionId = "A";
+  h.context.applySnapshotRequestState("A", {
+    panel: { pendingPermissionRequests: [], pendingDisplayRequests: [] },
+  }, true);
+  assert.equal(h.displayPickerBackdrop.hidden, true);
+  assert.equal(h.displayPickerBackdrop.children.length, 0);
+  assert.equal(h.context.displaySourceRequest, null);
+});
+
+function backgroundHarness() {
+  const start = chatSource.indexOf("function taskNoticeKey(notice) {");
+  const end = chatSource.indexOf("let openingNotification = false;", start);
+  assert.ok(start >= 0 && end > start, "toast slice incomplete");
+  const toastStack = new FakeElement("div");
+  toastStack.hidden = true;
+  const rows = new Map([["B", { id: "B", name: "Session B", path: "/tmp/b" }]]);
+  const opened = [];
+  const notifications = [];
+  const context = vm.createContext({
+    taskToasts: new Map(),
+    backgroundRequestNotices: new Map(),
+    toastSeq: 0,
+    notificationsEnabled: true,
+    selectedSessionId: "A",
+    deletedSessions: new Set(),
+    toastStack,
+    navigationView: { rows, notify: (text) => notifications.push(text) },
+    refreshSessions: async () => {},
+    openActivity: async (row) => { opened.push(row); return true; },
+    activityView: { rows: new Map() },
+    document: fakeDom(),
+    el: fakeEl,
+    t: fakeT,
+    permissionLabel: (permission) => `label:${permission}`,
+    permissionCenter: new FakeElement("div"),
+    window: { arcane: {} },
+    HTMLButtonElement: FakeButtonElement,
+    setTimeout,
+    clearTimeout,
+    TOAST_TIMEOUT_MS: 12000,
+    TOAST_NOTE_TIMEOUT_MS: 5000,
+    TOAST_MAX: 4,
+  });
+  vm.runInContext(chatSource.slice(start, end), context);
+  return { context, toastStack, rows, opened, notifications };
+}
+
+test("background request events show one cross-session notice that opens the target session", async () => {
+  const h = backgroundHarness();
+  const event = { requestId: "r1", sessionId: "B", origin: "http://localhost:30000", permission: "media", mediaTypes: ["audio"] };
+  assert.equal(h.context.showBackgroundRequestNotice(event, "permission"), true);
+  assert.equal(h.context.showBackgroundRequestNotice(event, "permission"), false, "duplicate background notice is ignored");
+  assert.equal(h.toastStack.hidden, false);
+  assert.equal(h.context.taskToasts.size, 1);
+  const [entry] = [...h.context.taskToasts.values()];
+  assert.equal(entry.scope, "permission");
+  assert.match(entry.node.querySelector(".t-title").textContent, /permission\.request\.title/);
+  assert.match(entry.node.querySelector(".t-session").textContent, /Session B/);
+
+  // A background request for the already-selected session is not a cross-session notice.
+  assert.equal(h.context.showBackgroundRequestNotice({ ...event, requestId: "r2", sessionId: "A" }, "permission"), false);
+
+  entry.node.querySelector(".t-main").click();
+  await tick();
+  assert.equal(h.opened.length, 1);
+  assert.equal(h.opened[0].id, "B");
+  assert.equal(h.context.taskToasts.size, 0);
+});
+
+test("disabling task notifications clears only task toasts, preserving permission facts and notices", () => {
+  const h = backgroundHarness();
+  h.context.handleTaskToastEvent({
+    toast: {
+      id: "A:task:t1:completed",
+      notice: { sessionId: "A", taskId: "t1", kind: "completed", key: "task:t1:completed", name: "Session A" },
+      target: { kind: "completed", replyKey: null },
+    },
+  });
+  h.context.showBackgroundRequestNotice({ requestId: "r9", sessionId: "B", origin: "http://localhost:30000", permission: "media", mediaTypes: ["audio"] }, "permission");
+  assert.equal(h.context.taskToasts.size, 2);
+  const scopes = [...h.context.taskToasts.values()].map(entry => entry.scope).sort();
+  assert.deepEqual(scopes, ["permission", "task"]);
+
+  h.context.handleTaskToastEvent({ action: "clear" });
+  assert.equal(h.context.taskToasts.size, 1);
+  const [remaining] = [...h.context.taskToasts.values()];
+  assert.equal(remaining.scope, "permission");
+  assert.equal(remaining.permissionNotice.requestId, "r9");
+
+  h.context.dismissBackgroundNoticeForRequest("r9");
+  assert.equal(h.context.taskToasts.size, 0);
+  assert.equal(h.toastStack.hidden, true);
+});
+
+test("renderer statically wires snapshot pending facts and background request events", () => {
+  assert.match(chatSource, /applySnapshotRequestState\(id, payload, changed\)/);
+  assert.match(chatSource, /pendingPermissionRequests/);
+  assert.match(chatSource, /pendingDisplayRequests/);
+  assert.match(chatSource, /event\.type === "background_permission_request"[\s\S]*showBackgroundRequestNotice\(event, "permission"\)/);
+  assert.match(chatSource, /event\.type === "background_display_request"[\s\S]*showBackgroundRequestNotice\(event, "display"\)/);
+  assert.match(chatSource, /if \(entry\.scope === "task"\) dismissToast\(entry\.id, false\)/);
+});
+
+
+test("Pet direct links locate tool, message and attention anchors", () => {
+  const tool = { id: "tool-card" };
+  const message = { id: "message-card" };
+  const attention = { id: "attention-card" };
+  const located = [];
+  const context = {
+    toolCards: new Map([["call-1", { card: tool }]]),
+    attentionCards: new Map([["question-1", attention]]),
+    messageNode: key => key === "assistant:1" ? message : null,
+    highlightLocated: node => { located.push(node); return true; },
+    navigationView: { notify: () => { throw new Error("unexpected stale target"); } },
+  };
+  vm.createContext(context);
+  vm.runInContext(chatSource.slice(chatSource.indexOf("function focusActivityTarget"), chatSource.indexOf("// ---------- 跨会话任务 toast")), context);
+  assert.equal(context.focusActivityTarget({}, { toolCallId: "call-1" }), true);
+  assert.equal(context.focusActivityTarget({}, { messageId: "assistant:1" }), true);
+  assert.equal(context.focusActivityTarget({}, { attentionId: "question-1" }), true);
+  assert.deepEqual(located, [tool, message, attention]);
 });

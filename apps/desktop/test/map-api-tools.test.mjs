@@ -242,3 +242,12 @@ test("login-required guidance forbids lobby and auth page evaluation", async () 
   assert.match(result.content[0].text, /never evaluate the lobby or auth page/);
   assert.match(result.content[0].text, /map_page_eval/);
 });
+
+test("unavailable Map API capabilities explain the capability instead of asking to switch modes", async () => {
+  const tools = new Map(createMapApiTools({ profile: { mode: "combat" }, lobbyClient: () => ({ classifyPanelUrl: () => ({ kind: "lobby" }) }) })
+    .map(tool => [tool.name, tool]));
+  const result = await tools.get("map_api_search").execute("s", {});
+  assert.equal(result.details.code, "PROFILE_MISMATCH");
+  assert.match(result.content[0].text, /mt-compat page capabilities/);
+  assert.equal(/switch to prep mode/i.test(result.content[0].text), false);
+});
