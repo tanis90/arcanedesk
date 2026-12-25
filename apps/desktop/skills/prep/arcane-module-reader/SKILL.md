@@ -101,7 +101,7 @@ skill 不规定读法。
 
 | 图 | Mermaid 类型 | 回答的问题 |
 |---|---|---|
-| 一页总览 | `mindmap` | 模组里有什么（目录性质，别深于两层） |
+| 一页总览 | `flowchart TD` | 模组里有什么（目录性质，别深于两层） |
 | 剧情骨架 | `flowchart` | 事件先后、哪里分支/汇合、哪里有门（升级、解锁） |
 | 线索流向 | `flowchart` | 在哪能得知什么、指向哪 |
 | NPC 关系 | `graph` | 谁和谁是什么关系 |
@@ -146,3 +146,12 @@ skill 不规定读法。
 写清：资料库绝对路径、备份位置（如有）、质量备注；使用的解析模式与分段数、占位符
 段落、本次安装指纹（如新装了 CLI）取自 `arcane-file-reader` 的报告。不要打印 Token、
 完整 CLI 配置或任何凭据。
+
+---
+
+<!-- target adapter: desktop -->
+
+## 桌面端（ArcaneDesk）工具对齐
+
+- 给 DM 展示资料库文档一律走 `open_document` 进右侧阅读器，不用系统 `open`/`start` 甩给 Obsidian。
+- 资料库建在备团工作目录内；模组建世界接 `arcane-module-to-fvtt`，样式标记接 `arcane-module-style-marking`，PDF 解析接 `arcane-file-reader`。

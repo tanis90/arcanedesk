@@ -108,7 +108,7 @@ topic 页面一次只表达一个 topic，需要结合仓库描述、README 和�
 
 ## 第四步：使用 web_search 补充发现
 
-GitHub API 和直接页面不可用、结果过少或候选信息不足时，使用 `web_search` 搜索：
+GitHub API 和直接页面不可用、结果过少或候选信息不足时，仅在 `web_search` 已在当前工具列表激活时使用 `web_search` 搜索（未激活则跳过本步，不要假设其它搜索工具）：
 
 - 规则名称、版本、语言和目标平台；
 - “合集包”“内容包”“Compendium”“模组包”等同义词；
@@ -189,6 +189,15 @@ GitHub token、cookie 或其他凭据。
 - 用户提供本地 module ZIP 并要求上传或替换奥法地图个人内容包：加载
   `arcane-mt-packs`，遵守其大厅读取、文件边界和写入审批流程。
 - 用户改为查询运行中 Foundry 的职业、法术、物品或来源 UUID：加载
-  `arcane-content-catalog`。
+  `arcane-actor`。
 - 用户在最初请求中就要求“找到并安装/导入”：发现阶段仍保持只读，确定候选后
   按实际物料和目标平台加载对应执行 skill，不以发现授权替代安装或导入授权。
+
+---
+
+<!-- target adapter: desktop -->
+
+## 桌面端（ArcaneDesk）工具对齐
+
+- 发现阶段只读，不下载 ZIP；本机安装交 `arcane-fvtt-mods`，本地 module ZIP 上传/替换奥法地图个人内容包交 `arcane-mt-packs`，运行中世界的职业/法术/物品/UUID 查询交 `arcane-actor`。
+- 输出记录实际发现入口、项目公开 URL 与核实证据；只读到摘要的线索不得写成已验证候选。

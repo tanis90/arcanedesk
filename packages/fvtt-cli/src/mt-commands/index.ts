@@ -17,29 +17,6 @@ export interface MtCommandContext {
 
 export const MT_COMPAT_HANDLERS: Record<string, MtHandler> = {};
 
-export const MT_COMPAT_UNSUPPORTED_ALTERNATIVES: Record<string, string[]> = {
-  "actor-search": ["content-search"],
-  "actor-get": ["actor-read"],
-  "actor-update": ["actor-edit"],
-  "actor-create-from-compendium": ["actor-create"],
-  "actor-add-items": ["actor-grant-items"],
-  "actor-add-items-from-compendium": ["actor-grant-items"],
-  "actor-set-image": ["image-apply"],
-  "use-action": ["execute-action"],
-  "apply-token-state": ["actor-edit", "conditions-set"],
-  "scene-snapshot": ["scene-read"],
-  "combat-snapshot": ["play-context"],
-  "create-token": ["scene-apply"],
-  "delete-token": ["scene-apply"],
-  "start-combat": ["execute-action", "execute-turn"],
-  "next-turn": ["execute-turn"],
-  "advance-turn": ["execute-turn"],
-  "asset-upload": ["image-apply"],
-  "debug-eval": ["page-eval"],
-  "profile-execute-turn": ["page-eval"],
-  "page-reload": ["navigate"],
-};
-
 interface RouteGlobalOptions {
   host: string;
   port: string;
@@ -153,13 +130,9 @@ export async function routeMtmOrFoundry(
     });
   }
 
-  const alternatives = MT_COMPAT_UNSUPPORTED_ALTERNATIVES[name] ?? [];
-  const message = alternatives.length
-    ? `${name} is not supported on mtcompat pages; use ${alternatives.join(" or ")}`
-    : `${name} is not supported on mtcompat pages`;
   throw new CliError(
-    "UNSUPPORTED_ON_MTCOMPAT",
-    message,
+    "CAPABILITY_UNAVAILABLE",
+    `${name} is not supported on mtcompat pages`,
     {
       command: name,
       page: selection.page,
@@ -168,8 +141,7 @@ export async function routeMtmOrFoundry(
         title: selection.target.title,
         url: selection.target.url,
       },
-    },
-    { alternatives }
+    }
   );
 }
 

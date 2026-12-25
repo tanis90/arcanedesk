@@ -228,9 +228,13 @@ export function createFakePage(options: {
     hostname: "",
     port: "",
     assign(url: string): void {
+      const hook = sandbox.__FAKE_LOCATION_ASSIGN__;
+      if (typeof hook === "function") hook(url);
       page.setUrl(url);
     },
     replace(url: string): void {
+      const hook = sandbox.__FAKE_LOCATION_ASSIGN__;
+      if (typeof hook === "function") hook(url);
       page.setUrl(url);
     },
     toString(): string {

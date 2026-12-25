@@ -1,13 +1,13 @@
 ---
 name: arcane-module-to-fvtt
-description: 把已建立 Obsidian 资料库的 D&D 5e 模组系统性维护进 Foundry VTT 世界。当用户要求"把模组做进/维护进 Foundry/FVTT"、"建世界"、"同步模组内容到 FVTT"，或提供模组资料库要求建场景/怪物/预设卡/速查卡时使用。前置条件：模组资料库已由 arcane-module-reader 建成。单个角色的修补用 arcane-actor-update；服务器安装运维用 arcane-fvtt-setup/ops；本 skill 只管内容建设工程。
+description: 把已建立 Obsidian 资料库的 D&D 5e 模组系统性维护进 Foundry VTT 世界。当用户要求"把模组做进/维护进 Foundry/FVTT"、"建世界"、"同步模组内容到 FVTT"，或提供模组资料库要求建场景/怪物/预设卡/速查卡时使用。前置条件：模组资料库已由 arcane-module-reader 建成。单个角色的修补用 arcane-actor；服务器安装运维用 arcane-fvtt-setup/ops；本 skill 只管内容建设工程。
 ---
 
 # 模组 → FVTT 世界维护
 
 把模组资料库变成可直接开团的 FVTT 世界。这是一个**验收表驱动**的工程流程：先和 DM 拍板、立验收契约，再逐行建设，最后全局走查。
 
-边界：本 skill 只面向本地或自托管的 FVTT 世界。目标若是奥法地图大厅，世界包上传转 `arcane-world-import`，个人内容包与战役选包转 `arcane-mt-packs`；不要套用这里的本地 Data 目录、安装与写入流程，也不要在 `lobby.html` 或 `/auth/**` 调用 `world_status`、`map_page_eval` 或本 skill 的游戏写入工具。
+边界：本 skill 只面向本地或自托管的 FVTT 世界。目标若是奥法地图大厅，世界包上传转 `arcane-mt-campaigns`，个人内容包与战役选包转 `arcane-mt-packs`；不要套用这里的本地 Data 目录、安装与写入流程，也不要在 `lobby.html` 或 `/auth/**` 调用 `world_status`、`map_page_eval` 或本 skill 的游戏写入工具。
 
 ## 用户交互预算
 
@@ -51,7 +51,7 @@ description: 把已建立 Obsidian 资料库的 D&D 5e 模组系统性维护进 
 把模组拆成五类资产逐行列入验收表：Scene / Actor（自建 vs 引合集）/ Item / RollTable / Journal（DM 速查卡 + 玩家 handout + 规则卡）。自建还是引合集的判定：
 
 - 合集已有 → 引用，**不重复自建**。
-- 引用的条目一律从 compendium 文档拷贝，不凭记忆手写；先按阶段 0 的 Q6 定规则版本，再用 browse/search 定位来源（方法见 arcane-actor-update「给人物添加法术 / 职业能力」与 reference/dnd5e-pitfalls.md §5），报告里写明实际来源。
+- 引用的条目一律从 compendium 文档拷贝，不凭记忆手写；先按阶段 0 的 Q6 定规则版本，再用 browse/search 定位来源（方法见 arcane-actor「给人物添加法术 / 职业能力」与 reference/dnd5e-pitfalls.md §5），报告里写明实际来源。
 - NPC 用合集底版 + 改名 + 模组描述（`system.details.biography.value`）。
 - 合集缺的内容（如非 SRD 怪物）→ 按模组原文处理，记偏差清单。
 
@@ -92,7 +92,7 @@ description: 把已建立 Obsidian 资料库的 D&D 5e 模组系统性维护进 
 - 有立绘的角色：方形裁切对焦面部。`scripts/crop-token.mjs`（Node，跨平台）支持 top（头像/半身像）/center（全身怪物）/rect 自定义矩形（抽查发现裁歪后修正）。
 - **裁完必须 read 图片抽查**——全身竖版立绘用 center 会把头切掉（实测踩过）。
 - 应用用 `foundry_image`（sourcePath + targetUuid），已放置的 token 加 `syncPlacedTokens: true` 同步。
-- 无立绘的角色按 `arcane-actor-update` 的建档配图流程，从 `arcane-assets` 选择语义匹配且格式受支持的图片，不沿用 dnd5e 系统默认头像。
+- 无立绘的角色按 `arcane-actor` 的建档配图流程，从 `arcane-assets` 选择语义匹配且格式受支持的图片，不沿用 dnd5e 系统默认头像。
 
 ## 阶段 8：全局走查
 
@@ -113,3 +113,13 @@ scripts/crop-token.mjs         # 立绘方形裁切 top/center/rect（跨平台�
 reference/dnd5e-pitfalls.md       # dnd5e 5.3 数据层坑与正确写法
 reference/monster-templates.md    # 自建怪 → SRD 模板怪对照思路
 ```
+
+---
+
+<!-- target adapter: desktop -->
+
+## 桌面端（ArcaneDesk）工具对齐
+
+- 本 skill 的脚本（`scripts/render-pdf-map.mjs`、`scripts/crop-token.mjs`）一律用 `ARCANE_FVTT_NODE` 运行。
+- 数据层坑位参考 `reference/dnd5e-pitfalls.md` 与 `reference/monster-templates.md`；决策清单与验收模板在 `templates/`。
+- 单个角色的修补接 `arcane-actor`，单场景导入接 `arcane-scene-encounter`，服务器安装运维接 `arcane-fvtt-setup` / `arcane-fvtt-ops`。

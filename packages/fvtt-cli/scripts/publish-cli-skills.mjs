@@ -9,7 +9,9 @@
 // that differs is never overwritten (that would break the immutable contract),
 // and latest.json is not touched until every immutable object is confirmed.
 
+import { execFileSync } from "node:child_process";
 import crypto from "node:crypto";
+import fs from "node:fs";
 import fsp from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -167,6 +169,10 @@ export async function uploadAndVerify({
 export async function planPublish({ region, dryRun, baseUrlOverride } = {}) {
   if (!REGION_IDS.includes(region)) {
     throw new Error(`--region must be one of ${REGION_IDS.join("/")}; got: ${region}`);
+  }
+  const repoSkillCompiler = path.resolve(packageDir, "..", "..", "scripts", "build-unified-skills.mjs");
+  if (fs.existsSync(repoSkillCompiler)) {
+    execFileSync(process.execPath, [repoSkillCompiler, "--check"], { stdio: "inherit" });
   }
   const target = resolveTarget(region);
   const skillsRoot = cliSkillsRootFor(target);

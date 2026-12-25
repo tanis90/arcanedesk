@@ -5,8 +5,9 @@ import { selectPageTarget } from "../page-target.js";
 import {
   emitMt,
   options,
-  readObjectJson,
+  readJsonObjectOpts,
   requireYes,
+  resolveJsonArg,
   runtimeTimeout,
   writeOut,
 } from "../mt-play/shared.js";
@@ -205,7 +206,7 @@ const lobbyImportStartHandler: MtHandler = async (command, ctx) => {
   }
   const waitSeconds = parseWaitSeconds(opts.wait);
   const timeoutMs = runtimeTimeout(opts, 60000);
-  const input = validateImportInput(await readObjectJson(opts.json));
+  const input = validateImportInput(await readJsonObjectOpts(opts));
   const allowRoots = Array.isArray(opts.allowRoot)
     ? opts.allowRoot.filter((root: unknown): root is string => typeof root === "string")
     : [];
@@ -462,7 +463,7 @@ const lobbyCampaignPacksUpdateHandler: MtHandler = async (command, ctx) => {
     "--expected-revision"
   );
   const patch =
-    typeof opts.json === "string" && opts.json ? await readObjectJson(opts.json) : {};
+    resolveJsonArg(opts) !== undefined ? await readJsonObjectOpts(opts) : {};
   const add = parseCsvList(opts.add).length ? parseCsvList(opts.add) : parseCsvList(patch.add);
   const remove = parseCsvList(opts.remove).length
     ? parseCsvList(opts.remove)
@@ -728,7 +729,8 @@ export function registerLobbyCommands(program: Command, ctx: MtCommandContext): 
       command.option("--dry-run", "Inspect the plan without starting a job");
       command.option("--yes", "Confirm the import after user approval");
       command.option("--expected-plan-sha256 <hash>", "planSha256 from the dry run");
-      command.requiredOption("--json <json>", "Import parameters JSON or @file path");
+      command.option("--json <json>", "Import parameters JSON or @file path");
+      command.option("--json-file <path>", "JSON object args file (quoting-safe alias for --json @path)");
       command.option(
         "--allow-root <dir>",
         "Additional allowed source root (repeatable)",
@@ -779,6 +781,7 @@ export function registerLobbyCommands(program: Command, ctx: MtCommandContext): 
       command.option("--add <list>", "Comma-separated pack ids to add");
       command.option("--remove <list>", "Comma-separated pack ids to remove");
       command.option("--json <json>", "Patch JSON or @file path");
+      command.option("--json-file <path>", "JSON object args file (quoting-safe alias for --json @path)");
     },
   });
 

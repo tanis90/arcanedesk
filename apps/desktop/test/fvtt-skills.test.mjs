@@ -192,7 +192,7 @@ test("file reader asks once, prefers MinerU for every document type and persists
   assert.doesNotMatch(skill, /用户明确要求长期保存时/);
   for (const format of [".docx", ".xlsx"]) assert.ok(skill.includes(format), `missing ${format}`);
   assert.match(skill, /arcane-module-reader/);
-  assert.match(skill, /arcane-actor-update/);
+  assert.match(skill, /arcane-actor/);
 });
 
 test("module reader keeps a constant 2-question budget and hands PDF parsing to the file reader", async () => {

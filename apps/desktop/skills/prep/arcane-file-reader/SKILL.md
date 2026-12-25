@@ -1,6 +1,6 @@
 ---
 name: arcane-file-reader
-description: 读取用户给的 PDF、Word（.docx）或 Excel（.xlsx/.xls）文档时使用，包括 Excel 角色卡、规则书、剧本与资料。统一优先用 MinerU（mineru-open-api）解析成 Markdown 再阅读；它现已支持这些格式，大胆调用，不手写解析、不猜内容。解析后按用途转交：模组 PDF 接 arcane-module-reader 建资料库，角色卡接 arcane-actor-update 建档。纯文本与图片直接 read，不用本 skill。
+description: 读取用户给的 PDF、Word（.docx）或 Excel（.xlsx/.xls）文档时使用，包括 Excel 角色卡、规则书、剧本与资料。统一优先用 MinerU（mineru-open-api）解析成 Markdown 再阅读；它现已支持这些格式，大胆调用，不手写解析、不猜内容。解析后按用途转交：模组 PDF 接 arcane-module-reader 建资料库，角色卡接 arcane-actor 建档。纯文本与图片直接 read，不用本 skill。
 ---
 
 # 文档读取：PDF / Word / Excel
@@ -132,7 +132,7 @@ mineru-open-api flash-extract "文件.pdf" --pages 21-40 -o "<输出目录>/p021
 | 文件 | 下一步 |
 |---|---|
 | 模组 PDF（冒险、战役、要建资料库的规则书） | `arcane-module-reader`：由它分章、建 Obsidian 导航并回答模组问题 |
-| 角色卡（Excel、Word 或 PDF） | `arcane-actor-update`：按解析出的属性、职业、等级与装备建档 |
+| 角色卡（Excel、Word 或 PDF） | `arcane-actor`：按解析出的属性、职业、等级与装备建档 |
 | 其他文档 | 直接阅读后回答，或按用户要求整理成笔记 |
 
 ## 最终报告
@@ -140,3 +140,12 @@ mineru-open-api flash-extract "文件.pdf" --pages 21-40 -o "<输出目录>/p021
 写清：源文件与输出位置的绝对路径、使用的解析模式与分段数、本次安装指纹（如新装了
 CLI）、质量备注（占位符段落与精准模式建议）。不要打印 Token、完整 CLI 配置或任何
 凭据。
+
+---
+
+<!-- target adapter: desktop -->
+
+## 桌面端（ArcaneDesk）工具对齐
+
+- 解析产物写入当前备团工作目录（cwd）下的 `解析结果/<文件名>/`；模组资料库走 `arcane-module-reader`，角色卡接 `arcane-actor`。
+- 文档展示一律用 `open_document` 进右侧阅读器，不用系统 `open`/`start` 甩给外部应用。

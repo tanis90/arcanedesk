@@ -9,12 +9,17 @@ import {
 } from "../receipts.js";
 import {
   emitMt,
+  expandContentSearchScopes,
   finishWrite,
+  normalizeCompendiumBrowseArgs,
+  normalizeContentSearchArgs,
   options,
   parseIntegerOption,
-  readObjectJson,
+  readJsonObjectOpts,
   rejectNoGmOnWrite,
   requireYes,
+  resolveJsonArg,
+  resolveScriptArg,
   runtimeTimeout,
   withAdopted,
   writeOut,
@@ -205,7 +210,10 @@ export const executeActionHandler: MtHandler = async (command, ctx) => {
       ? opts.targetTokenUuid.map(String)
       : [];
     if (targetTokenUuids.length > 0) spec.targetTokenUuids = targetTokenUuids;
-    const inputRaw = opts.input ?? opts.json;
+    const inputRaw =
+      opts.input ??
+      (opts.inputFile ? `@${opts.inputFile}` : undefined) ??
+      resolveJsonArg(opts);
     if (inputRaw !== undefined) {
       const input = await parseJsonInput(String(inputRaw));
       if (!input || typeof input !== "object" || Array.isArray(input)) {
@@ -215,7 +223,8 @@ export const executeActionHandler: MtHandler = async (command, ctx) => {
     }
     specs = [spec];
   } else {
-    specs = actionSpecs(await parseJsonInput(String(opts.actions)));
+    const actionsRaw = opts.actions ?? (opts.actionsFile ? `@${opts.actionsFile}` : undefined);
+    specs = actionSpecs(await parseJsonInput(String(actionsRaw)));
   }
 
   await withAdopted(ctx, async client => {
@@ -281,7 +290,7 @@ export const pageEvalHandler: MtHandler = async (command, ctx) => {
   const opts = options(command);
   requireYes(opts);
   rejectNoGmOnWrite(opts);
-  const script = await readPageEvalScript(opts.script);
+  const script = await readPageEvalScript(resolveScriptArg(opts));
 
   const raw = await withAdopted(ctx, client =>
     client.call<Record<string, any>>(
@@ -321,7 +330,7 @@ export const executeTurnHandler: MtHandler = async (command, ctx) => {
   const opts = options(command);
   requireYes(opts);
   rejectNoGmOnWrite(opts);
-  const args = await readObjectJson(opts.json);
+  const args = await readJsonObjectOpts(opts);
   if (opts.advance === true) args.advance = true;
   const receipt = await withAdopted(ctx, client =>
     client.call<Record<string, any>>(
@@ -361,11 +370,15 @@ export const turnContextHandler: MtHandler = async (command, ctx) => {
   emitMt(artifact ? compactArtifactResult(data, artifact) : data, ctx, "turnContext");
 };
 
-function passthroughHandler(action: string): MtHandler {
+function passthroughHandler(
+  action: string,
+  normalize?: (args: Record<string, any>) => Record<string, any>
+): MtHandler {
   return async (command, ctx) => {
     expectedPage(ctx);
     const opts = options(command);
-    const args = await readObjectJson(opts.json);
+    const rawArgs = await readJsonObjectOpts(opts);
+    const args = normalize ? normalize(rawArgs) : rawArgs;
     const data = await withAdopted(ctx, client =>
       client.call<Record<string, any>>(
         action,
@@ -378,6 +391,47 @@ function passthroughHandler(action: string): MtHandler {
   };
 }
 
-export const contentSearchHandler = passthroughHandler("contentSearch");
-export const compendiumBrowseHandler = passthroughHandler("compendiumBrowse");
+export const contentSearchHandler: MtHandler = async (command, ctx) => {
+  expectedPage(ctx);
+  const opts = options(command);
+  const rawArgs = normalizeContentSearchArgs(await readJsonObjectOpts(opts));
+  const scopes = expandContentSearchScopes(rawArgs);
+  const data = await withAdopted(ctx, async client => {
+    if (scopes.length === 1) {
+      return client.call<Record<string, any>>(
+        "contentSearch",
+        { ...rawArgs, scope: scopes[0] },
+        { requireGM: false, timeoutMs: runtimeTimeout(opts), page: "play" }
+      );
+    }
+    const limit = Number.isInteger(rawArgs.limit) ? Number(rawArgs.limit) : 20;
+    const mergedEntries: unknown[] = [];
+    let total = 0;
+    for (const scope of scopes) {
+      const { cursor: _cursor, ...perScope } = rawArgs;
+      const part = await client.call<Record<string, any>>(
+        "contentSearch",
+        { ...perScope, scope },
+        { requireGM: false, timeoutMs: runtimeTimeout(opts), page: "play" }
+      );
+      if (Array.isArray(part?.entries)) mergedEntries.push(...part.entries);
+      total += Number(part?.total ?? 0);
+    }
+    return {
+      status: "completed",
+      scope: "all",
+      documentType: rawArgs.documentType,
+      query: rawArgs.query,
+      entries: mergedEntries.slice(0, limit),
+      total,
+      nextCursor: null,
+    };
+  });
+  const artifact = await writeOut(opts, data);
+  emitMt(artifact ? compactArtifactResult(data, artifact) : data, ctx, "contentSearch");
+};
+export const compendiumBrowseHandler = passthroughHandler(
+  "compendiumBrowse",
+  normalizeCompendiumBrowseArgs
+);
 export const advancementPlanHandler = passthroughHandler("advancementPlan");

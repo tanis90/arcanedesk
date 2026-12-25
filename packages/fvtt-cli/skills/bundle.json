@@ -1,5 +1,5 @@
 {
   "schemaVersion": 1,
-  "revision": 2,
-  "minCliVersion": "0.1.0"
+  "revision": 5,
+  "minCliVersion": "0.3.1"
 }

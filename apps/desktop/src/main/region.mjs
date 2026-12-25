@@ -140,3 +140,19 @@ export function regionConfig(env = process.env, regionFile) {
   }
   return config;
 }
+
+/**
+ * 幂等补齐子进程与 CLI helper 依赖的区域环境变量（ARCANE_MOD_INDEX_URL /
+ * ARCANE_SERVER_RELEASE_BASE）。main.js 与独立实例化的 AgentHost 共用，避免无窗口/
+ * 嵌入式宿主遗漏注入导致 mod-manager 报缺索引地址。
+ */
+export function ensureRegionEnv(env = process.env, regionFile) {
+  const cfg = regionConfig(env, regionFile);
+  if (!String(env.ARCANE_MOD_INDEX_URL ?? "").trim()) {
+    env.ARCANE_MOD_INDEX_URL = cfg.modIndexUrl;
+  }
+  if (!String(env.ARCANE_SERVER_RELEASE_BASE ?? "").trim()) {
+    env.ARCANE_SERVER_RELEASE_BASE = cfg.serverDeployBaseUrl;
+  }
+  return cfg;
+}

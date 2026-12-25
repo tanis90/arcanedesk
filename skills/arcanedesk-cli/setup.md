@@ -155,7 +155,7 @@ arcanedesk-cli lobby-rulesets --target-url <lobby-url>
 
 - `doctor` 检查页面 runtime、world、user、ready 和 capabilities；`world-info`、`lobby-rulesets` 是只读查询。
 - 未登录时按 `LOGIN_REQUIRED` 让用户在浏览器自行登录，再重跑只读检查。
-- 没有真实请求时，只能报告“CLI 与 Skill 已安装，奥法地图连接尚未验证”，不能说业务已验证。
+- 没有真实请求时，只能报告“CLI 与 Skill 已安装，页面连接尚未验证”，不能说业务已验证。
 - 不输出 token、session、完整 readState 或页面内部对象；只看状态、计数、版本和错误码。
 
 ## 7. 交付报告

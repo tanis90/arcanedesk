@@ -37,25 +37,15 @@ import { SecretStorage } from "./secret-storage.js";
 import { BrowserCookieMemory } from "./browser-session-store.js";
 import { createMainBrowserAdapter } from "./main-browser-adapter.js";
 import { loadNotePayload, reloadNotePayload } from "./md-reader-note.js";
-import { regionConfig } from "./region.mjs";
+import { ensureRegionEnv, regionConfig } from "./region.mjs";
 
 // Pi shell tools and other Arcane-owned child processes inherit process.env.
 // Establish the Windows UTF-8 contract before creating any of them.
 applyArcaneSubprocessEnvironment();
 
 // Region 默认值表（D1）：环境变量 > region 默认值。intl 构建默认值即指向 .app 域名。
-const REGION = regionConfig();
-// M3 接线点：mod-manager 以子进程方式运行，经环境变量接收索引地址；
-// 运维/联调可用 ARCANE_MOD_INDEX_URL 显式覆盖。
-if (!String(process.env.ARCANE_MOD_INDEX_URL ?? "").trim()) {
-  process.env.ARCANE_MOD_INDEX_URL = REGION.modIndexUrl;
-}
-// 服务器部署轨道（server-deploy-plan.md §5）：arcane-fvtt-setup（server 轨道）经
-// ARCANE_SERVER_RELEASE_BASE 拿镜像通道根前缀（latest.json → <revision>/…）。
-// 与 modIndexUrl 同一接线模式；运维联调可显式覆盖。
-if (!String(process.env.ARCANE_SERVER_RELEASE_BASE ?? "").trim()) {
-  process.env.ARCANE_SERVER_RELEASE_BASE = REGION.serverDeployBaseUrl;
-}
+// mod-manager / server 部署以子进程方式运行，ensureRegionEnv 幂等注入索引与发布根前缀。
+const REGION = ensureRegionEnv();
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ARCANE_APP_ID = "cn.bitterbebop.arcanedesk";

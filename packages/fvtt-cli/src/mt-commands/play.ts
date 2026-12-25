@@ -1,5 +1,7 @@
 import type { Command } from "commander";
+import { cdpEndpointForCommand } from "../cli-runtime-context.js";
 import { CliError } from "../errors.js";
+import { findFoundryTarget } from "../foundry-runtime.js";
 import {
   battleContextHandler,
   worldInfoHandler,
@@ -24,6 +26,7 @@ import {
   sceneReadHandler,
 } from "../mt-play/commands/prep.js";
 import { sceneImportHandler } from "../mt-play/commands/assets.js";
+import { builderSourceAttachHandler } from "./builder-source.js";
 import {
   advancementPlanHandler,
   compendiumBrowseHandler,
@@ -33,8 +36,10 @@ import {
   playContextHandler,
   staticContextHandler,
 } from "../mt-play/commands/play.js";
+import { asPageTarget, FOUNDRY_PLAY_HANDLERS } from "./foundry.js";
 import type { MtCommandContext } from "./index.js";
 import type { MtHandler } from "../mt-play/types.js";
+import { COMMAND_SCHEMA_HELP } from "./schema-help.js";
 
 export type RouteFunction = (
   command: Command,
@@ -79,6 +84,31 @@ function makeOptionOptional(command: Command, long: string): void {
   if (option) option.mandatory = false;
 }
 
+const JSON_FILE_OPTION = "--json-file <path>";
+const JSON_FILE_DESCRIPTION = "JSON object args file (quoting-safe alias for --json @path)";
+
+/**
+ * Add `--json-file <path>` to a command that already declares `--json`, and
+ * make `--json` optional at parse time so `--json-file` can stand alone even
+ * when the base registration in `cli.ts` used `requiredOption`.
+ */
+function ensureJsonFileOption(command: Command): void {
+  makeOptionOptional(command, "--json");
+  if (!command.options.some(option => option.long === "--json")) {
+    addOption(command, "--json <json>", "JSON object args or @file path");
+  }
+  addOption(command, JSON_FILE_OPTION, JSON_FILE_DESCRIPTION);
+}
+
+function ensureSchemaHelp(command: Command): void {
+  const lines = COMMAND_SCHEMA_HELP[command.name()];
+  if (!lines) return;
+  command.addHelpText(
+    "after",
+    `\n${lines.join("\n")}\n`
+  );
+}
+
 function registerShared(
   program: Command,
   name: string,
@@ -88,6 +118,7 @@ function registerShared(
 ): void {
   const command = subcommand(program, name);
   configure(command);
+  ensureSchemaHelp(command);
   handlers[name] = handler;
 }
 
@@ -107,12 +138,17 @@ function registerRouted(
     command.option("--timeout <ms>", "Runtime call timeout in milliseconds", timeoutDefault);
   }
   configure(command);
+  ensureSchemaHelp(command);
   command.action(async function (this: Command) {
     await route(this, async () => {
-      throw new CliError(
-        "CAPABILITY_UNAVAILABLE",
-        `${name} is available on mtcompat pages only`
-      );
+      const foundryHandler = FOUNDRY_PLAY_HANDLERS[name];
+      if (foundryHandler) {
+        const endpoint = cdpEndpointForCommand(this);
+        const target = asPageTarget(await findFoundryTarget(endpoint));
+        await foundryHandler(this, { target, endpoint });
+        return;
+      }
+      throw new CliError("CAPABILITY_UNAVAILABLE", `${name} is available on mtcompat pages only`);
     });
   });
   handlers[name] = handler;
@@ -135,12 +171,8 @@ export function registerPlayCommands(
   makeOptionOptional(loginCommand, "--user");
   makeOptionOptional(loginCommand, "--origin");
 
-  const reloadCommand = subcommand(program, "page-reload");
-  makeOptionOptional(reloadCommand, "--expected-origin");
-  makeOptionOptional(reloadCommand, "--expected-world");
-
   const executeTurnCommand = subcommand(program, "execute-turn");
-  makeOptionOptional(executeTurnCommand, "--json");
+  ensureJsonFileOption(executeTurnCommand);
   addOption(executeTurnCommand, "--yes", "Confirm the write after user approval");
   addOption(subcommand(program, "battle-context"), "--out <path>", "Write the complete battle context JSON to this path");
   addOption(subcommand(program, "turn-context"), "--out <path>", "Write the complete turn context JSON to this path");
@@ -150,16 +182,17 @@ export function registerPlayCommands(
   });
 
   registerShared(program, "actor-read", handlers, actorReadHandler, command => {
-    const jsonOption = command.options.find(option => option.long === "--json");
-    if (jsonOption) jsonOption.mandatory = false;
+    ensureJsonFileOption(command);
     addOption(command, "--actor-uuid <uuid>", "Exact Actor UUID");
     addOption(command, "--include <list>", "Comma-separated projections: items,resources,prototypeToken,sceneTokens");
     addOption(command, "--limit <n>", "Page size 1..100", "30");
     addOption(command, "--cursor <cursor>", "Projection cursor from a previous page");
     addOption(command, "--state-out <file>", "Write the complete readState JSON to this file");
+    addOption(command, "--out <path>", "Write the read projection JSON to this path");
   });
 
   registerShared(program, "actor-create", handlers, actorCreateHandler, command => {
+    ensureJsonFileOption(command);
     addOption(command, "--request-id <id>", "Idempotent request identity");
     addOption(command, "--yes", "Confirm the write after user approval");
     addOption(command, "--no-gm", "Not allowed on mtcompat writes");
@@ -175,8 +208,10 @@ export function registerPlayCommands(
           ? actorGrantItemsHandler
           : actorAdvanceHandler;
     registerShared(program, name, handlers, handler, command => {
+      ensureJsonFileOption(command);
       addOption(command, "--actor-uuid <uuid>", "Exact Actor UUID");
       addOption(command, "--read-state <file>", "readState file written by actor-read --state-out");
+      addOption(command, "--read-ref <ref>", "In-page readRef returned by actor-read / scene-read (no --state-out file needed)");
       addOption(command, "--request-id <id>", "Idempotent request identity");
       addOption(command, "--yes", "Confirm the write after user approval");
       addOption(command, "--no-gm", "Not allowed on mtcompat writes");
@@ -186,22 +221,24 @@ export function registerPlayCommands(
   }
 
   registerShared(program, "advancement-plan", handlers, advancementPlanHandler, command => {
+    ensureJsonFileOption(command);
     addOption(command, "--out <path>", "Write the complete advancement plan JSON to this path");
   });
 
   registerShared(program, "compendium-browse", handlers, compendiumBrowseHandler, command => {
+    ensureJsonFileOption(command);
     addOption(command, "--out <path>", "Write the complete browse result JSON to this path");
   });
 
   registerRouted(
     program,
     "content-search",
-    "Search world or compendium content on an mtcompat play page",
+    "Search world or compendium content on a Foundry /game page or mtcompat play page",
     route,
     handlers,
     contentSearchHandler,
     command => {
-      command.requiredOption("--json <json>", "JSON object args or @file path");
+      ensureJsonFileOption(command);
       command.option("--out <path>", "Write the complete search result JSON to this path");
     }
   );
@@ -209,29 +246,32 @@ export function registerPlayCommands(
   registerRouted(
     program,
     "scene-read",
-    "Read one mtcompat Scene and optionally write its readState",
+    "Read one Scene and optionally write its readState",
     route,
     handlers,
     sceneReadHandler,
     command => {
-      command.requiredOption("--scene-uuid <uuid>", "Exact Scene UUID");
+      ensureJsonFileOption(command);
+      command.option("--scene-uuid <uuid>", "Exact Scene UUID");
       command.option("--include <list>", "Comma-separated projections: tokens,walls,lights,tiles,notes,sounds");
       command.option("--limit <n>", "Page size 1..100", "50");
       command.option("--cursor <cursor>", "Projection cursor from a previous page");
       command.option("--state-out <file>", "Write the complete readState JSON to this file");
+      command.option("--out <path>", "Write the read projection JSON to this path");
     }
   );
 
   registerRouted(
     program,
     "scene-apply",
-    "Create or update an mtcompat Scene with readState guards",
+    "Create or update a Scene with readState guards",
     route,
     handlers,
     sceneApplyHandler,
     command => {
-      command.requiredOption("--json <json>", "JSON object args or @file path");
+      ensureJsonFileOption(command);
       command.option("--read-state <file>", "readState file written by scene-read --state-out");
+      command.option("--read-ref <ref>", "In-page readRef returned by actor-read / scene-read (no --state-out file needed)");
       command.option("--request-id <id>", "Idempotent request identity");
       command.option("--yes", "Confirm the write after user approval");
       command.option("--no-gm", "Not allowed on mtcompat writes");
@@ -243,13 +283,13 @@ export function registerPlayCommands(
   registerRouted(
     program,
     "conditions-set",
-    "Set explicit conditions on mtcompat Actors or combat Tokens",
+    "Set explicit conditions on Actors or combat Tokens",
     route,
     handlers,
     conditionsSetHandler,
     command => {
-      command.option("--mode <mode>", "prep or combat");
-      command.requiredOption("--json <json>", "JSON object args or @file path");
+      command.option("--mode <mode>", "prep or combat (defaults to prep on standard Foundry)");
+      ensureJsonFileOption(command);
       command.option("--yes", "Confirm the write after user approval");
       command.option("--no-gm", "Not allowed on mtcompat writes");
       command.option("--out <path>", "Write the complete write receipt JSON to this path");
@@ -259,7 +299,7 @@ export function registerPlayCommands(
   registerRouted(
     program,
     "static-context",
-    "Read the mtcompat static action context with pagination",
+    "Read the static action context with pagination",
     route,
     handlers,
     staticContextHandler,
@@ -275,7 +315,7 @@ export function registerPlayCommands(
   registerRouted(
     program,
     "play-context",
-    "Read the mtcompat current play context with pagination",
+    "Read the current play context with pagination",
     route,
     handlers,
     playContextHandler,
@@ -292,13 +332,14 @@ export function registerPlayCommands(
   registerRouted(
     program,
     "execute-action",
-    "Resolve action references and execute one mtcompat action or sequence",
+    "Resolve action references and execute one action or sequence",
     route,
     handlers,
     executeActionHandler,
     command => {
       command.option("--action-ref <ref>", "Action reference from static-context");
       command.option("--actions <json>", "JSON array of actions or @file path");
+      command.option("--actions-file <path>", "JSON array of actions file (quoting-safe alias for --actions @path)");
       command.option(
         "--target-token-uuid <uuid>",
         "Target Token UUID (repeatable)",
@@ -306,7 +347,8 @@ export function registerPlayCommands(
         []
       );
       command.option("--input <json>", "Activity input JSON or @file path");
-      command.option("--json <json>", "Activity input JSON (alias for --input)");
+      command.option("--input-file <path>", "Activity input JSON file (quoting-safe alias for --input @path)");
+      ensureJsonFileOption(command);
       command.option("--resolution <mode>", "auto or narrative", "auto");
       command.option("--advance", "Advance the turn after the action completes");
       command.option("--yes", "Confirm the write after user approval");
@@ -318,12 +360,13 @@ export function registerPlayCommands(
   registerRouted(
     program,
     "page-eval",
-    "Evaluate an async function body in an mtcompat play page",
+    "Evaluate an async function body in the current page",
     route,
     handlers,
     pageEvalHandler,
     command => {
-      command.requiredOption("--script <input>", "@file.js or @- (stdin)");
+      command.option("--script <input>", "@file.js or @- (stdin)");
+      command.option("--script-file <path>", "JS script file path (PowerShell-safe alias for --script @file.js)");
       command.option("--yes", "Confirm the execution after user approval");
       command.option("--no-gm", "Not allowed on mtcompat writes");
       command.option("--out <path>", "Write the complete page-eval receipt JSON to this path");
@@ -348,12 +391,12 @@ export function registerPlayCommands(
   registerRouted(
     program,
     "image-apply",
-    "Apply a local or Data-path image to an mtcompat document",
+    "Apply a local or Data-path image to a document",
     route,
     handlers,
     imageApplyHandler,
     command => {
-      command.requiredOption("--json <json>", "JSON object args or @file path");
+      ensureJsonFileOption(command);
       command.option("--request-id <id>", "Idempotent request identity");
       command.option("--yes", "Confirm the write after user approval");
       command.option("--no-gm", "Not allowed on mtcompat writes");
@@ -372,13 +415,32 @@ export function registerPlayCommands(
     handlers,
     sceneImportHandler,
     command => {
-      command.requiredOption("--json <json>", "JSON object args or @file path");
+      ensureJsonFileOption(command);
       command.option("--read-state <file>", "readState file written by scene-read --state-out");
+      command.option("--read-ref <ref>", "In-page readRef returned by actor-read / scene-read (no --state-out file needed)");
       command.option("--request-id <id>", "Idempotent request identity");
       command.option("--yes", "Confirm the write after user approval");
       command.option("--no-gm", "Not allowed on mtcompat writes");
       command.option("--out <path>", "Write the complete write receipt JSON to this path");
       addAllowRoot(command);
+    },
+    true,
+    "120000"
+  );
+
+  registerRouted(
+    program,
+    "builder-source-attach",
+    "Publish world Items into a homebrew compendium pack (standard Foundry) or attach them to the campaign via the mtcompat lobby",
+    route,
+    handlers,
+    builderSourceAttachHandler,
+    command => {
+      ensureJsonFileOption(command);
+      command.option("--dry-run", "Preview the planned pack and items without writing");
+      command.option("--yes", "Confirm the write after user approval");
+      command.option("--no-gm", "Not allowed on mtcompat writes");
+      command.option("--out <path>", "Write the complete attach receipt JSON to this path");
     },
     true,
     "120000"

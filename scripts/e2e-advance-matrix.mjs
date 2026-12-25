@@ -269,14 +269,14 @@ function assertNpcCase(caseCfg, plan, result, note, problems) {
   if (granted.includes("race")) fail("NPC 案不应有种族来源条目");
   if ((plan.coverage?.uncoveredRequiredSteps ?? []).length) fail(`uncoveredRequiredSteps: ${plan.coverage.uncoveredRequiredSteps.join("; ")}`);
 }
-// ── 清理：gated debug-eval 删除 harness 自建 actor（spec §3.2.8）─────────────
-function debugEval(script) {
-  const res = spawnSync(process.execPath, [CLI, "--port", PORT, "--host", HOST, "debug-eval", "--expr", "--script", script],
-    { encoding: "utf8", timeout: 60000, env: { ...process.env, ARCANE_FVTT_DEBUG_EVAL: "1" } });
-  if (res.error) throw new Error(`debug-eval spawn failed: ${res.error.message}`);
+// ── 清理：page-eval 删除 harness 自建 actor（spec §3.2.8）────────────────────
+function debugEval(expr) {
+  const res = spawnSync(process.execPath, [CLI, "--port", PORT, "--host", HOST, "page-eval", "--script", "@-", "--yes"],
+    { input: `return await (${expr});`, encoding: "utf8", timeout: 60000 });
+  if (res.error) throw new Error(`page-eval spawn failed: ${res.error.message}`);
   const out = JSON.parse(res.stdout);
-  if (!out.ok) throw new Error(`debug-eval 失败: ${JSON.stringify(out.error ?? out).slice(0, 200)}`);
-  return out.data;
+  if (!out.ok) throw new Error(`page-eval 失败: ${JSON.stringify(out.error ?? out).slice(0, 200)}`);
+  return out.data?.value;
 }
 function deleteActor(actorUuid) {
   const id = actorUuid.split(".")[1];

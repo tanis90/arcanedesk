@@ -64,9 +64,9 @@ async function baselineRoutes(): Promise<{ routes: Map<string, Buffer>; bundle: 
   const manifest = await readFile(join(baselineDirectory, "manifest.json"));
   const bundle = await readFile(join(baselineDirectory, "bundle.tar.gz"));
   const routes = new Map<string, Buffer>();
-  routes.set("/latest.json", Buffer.from('{"schemaVersion":1,"revision":2}'));
-  routes.set("/2/manifest.json", manifest);
-  routes.set("/2/bundle.tar.gz", bundle);
+  routes.set("/latest.json", Buffer.from('{"schemaVersion":1,"revision":5}'));
+  routes.set("/5/manifest.json", manifest);
+  routes.set("/5/bundle.tar.gz", bundle);
   return { routes, bundle };
 }
 
@@ -94,8 +94,8 @@ describe("setup and skill list", () => {
     expect(result.json.data.skills).toMatchObject({
       source: missingBaseUrl(),
       latestRevision: null,
-      bundledRevision: 2,
-      minCliVersion: "0.1.0",
+      bundledRevision: 5,
+      minCliVersion: "0.3.1",
       pullAllowed: false,
     });
     expect(typeof result.json.data.skills.reason).toBe("string");
@@ -104,24 +104,27 @@ describe("setup and skill list", () => {
     expect(result.json.data).not.toHaveProperty("installedRevision");
   });
 
-  it("lists all six baseline skills", async () => {
+  it("lists all nine baseline skills", async () => {
     const result = await runCli(["skill", "list", "--json"], { port: 1 });
 
     expect(result.code).toBe(0);
-    expect(result.json.data.revision).toBe(2);
-    expect(result.json.data.skills).toHaveLength(6);
+    expect(result.json.data.revision).toBe(5);
+    expect(result.json.data.skills).toHaveLength(9);
     const names = result.json.data.skills.map((skill: any) => skill.name).sort();
     expect(names).toEqual([
-      "arcane-cli-mtcompat-lobby",
-      "arcane-cli-mtcompat-packs",
-      "arcane-cli-mtcompat-play",
-      "arcane-cli-mtcompat-prep",
+      "arcane-cli-actor",
+      "arcane-cli-fvtt-ops",
+      "arcane-cli-item-journal",
+      "arcane-cli-live-play",
+      "arcane-cli-mt-campaigns",
+      "arcane-cli-mt-packs",
+      "arcane-cli-scene-encounter",
       "arcane-cli-shared",
       "arcane-cli-troubleshooting",
     ]);
     for (const skill of result.json.data.skills) {
-      expect(skill.revision).toBe(2);
-      expect(skill.requiresCli).toBe(">=0.1.0");
+      expect(skill.revision).toBe(5);
+      expect(skill.requiresCli).toBe(">=0.3.1");
       expect(skill.description.length).toBeGreaterThan(0);
     }
   });
@@ -146,9 +149,9 @@ describe("setup and skill list", () => {
       installedRevision: 0,
       installedValid: true,
       source: server.url,
-      latestRevision: 2,
-      bundledRevision: 2,
-      minCliVersion: "0.1.0",
+      latestRevision: 5,
+      bundledRevision: 5,
+      minCliVersion: "0.3.1",
       updateAvailable: true,
       pullAllowed: true,
     });
@@ -167,11 +170,11 @@ describe("skill pull", () => {
     expect(Buffer.byteLength(result.stdout)).toBeLessThanOrEqual(32 * 1024);
     expect(result.json.data).toMatchObject({
       source: "baseline",
-      revision: 2,
-      minCliVersion: "0.1.0",
+      revision: 5,
+      minCliVersion: "0.3.1",
       out: "installed",
     });
-    expect(result.json.data.files).toHaveLength(7);
+    expect(result.json.data.files).toHaveLength(16);
 
     const output = join(cwd, "installed");
     // Windows has no POSIX permission bits: Node reports 0666 for entries created with 0700/0600.
@@ -187,8 +190,8 @@ describe("skill pull", () => {
     const installedManifest = JSON.parse(
       await readFile(join(output, ".arcane-skill-manifest.json"), "utf8")
     );
-    expect(installedManifest.revision).toBe(2);
-    expect(installedManifest.files).toHaveLength(7);
+    expect(installedManifest.revision).toBe(5);
+    expect(installedManifest.files).toHaveLength(16);
 
     const files = new Map<string, string>(
       result.json.data.files.map((file: any) => [file.path, file.sha256])
@@ -250,7 +253,7 @@ describe("skill pull", () => {
 
     expect(result.code).toBe(0);
     expect(result.json.data.source).toBe("remote");
-    expect(result.json.data.revision).toBe(2);
+    expect(result.json.data.revision).toBe(5);
     expect((await stat(join(cwd, "remote", ".arcane-skill-manifest.json"))).isFile()).toBe(true);
   });
 
@@ -289,7 +292,7 @@ describe("skill pull", () => {
       await readFile(join(cwd, "installed", ".arcane-skill-manifest.json"), "utf8")
     );
     expect(manifest.source).toBe("remote");
-    expect(manifest.files).toHaveLength(7);
+    expect(manifest.files).toHaveLength(16);
   });
 
   it("refuses an existing output path that is not a directory", async () => {
@@ -318,7 +321,7 @@ describe("skill pull", () => {
     const { routes, bundle } = await baselineRoutes();
     const corrupted = Buffer.from(bundle);
     corrupted[0] = corrupted[0]! ^ 0xff;
-    routes.set("/2/bundle.tar.gz", corrupted);
+    routes.set("/5/bundle.tar.gz", corrupted);
     const server = await startServer(routes);
 
     const result = await runCli(
@@ -338,7 +341,7 @@ describe("skill pull", () => {
     expect(result.json.error.code).toBe("SKILL_BUNDLE_INVALID");
     expect(await readFile(sharedPath)).toEqual(before);
     const kept = JSON.parse(await readFile(join(cwd, "installed", ".arcane-skill-manifest.json"), "utf8"));
-    expect(kept.revision).toBe(2);
+    expect(kept.revision).toBe(5);
   });
 
   it("does not fall back when the network fails", async () => {

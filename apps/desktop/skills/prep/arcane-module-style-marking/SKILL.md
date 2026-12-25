@@ -86,3 +86,12 @@ App 阅读器不支持 callout 时会退化为引用块 + 一行标签，不影�
 ## 最终报告写清
 
 标注数量（两类各几处、覆盖哪些文件）、备份路径、核验结论（剥除比对逐行一致）、人工确认清单、以及 MinerU JSON 的留存位置。
+
+---
+
+<!-- target adapter: desktop -->
+
+## 桌面端（ArcaneDesk）工具对齐
+
+- 写入脚本 `scripts/mark-apply.mjs` 仅依赖 Node builtins，用 `ARCANE_FVTT_NODE` 运行；三阶段纪律（先全部断言 → 时间戳备份 → 剥除比对核验）保持不变。
+- 人工确认清单是交付物，不是交互点；信号够不着的段落不猜不问。

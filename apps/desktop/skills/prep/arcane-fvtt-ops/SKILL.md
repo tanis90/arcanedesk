@@ -1,6 +1,6 @@
 ---
 name: arcane-fvtt-ops
-description: 运维本机的 Foundry VTT(FVTT)服务器。当用户要求启动/停止/重启本地 Foundry、查看 FVTT 日志、排查端口 30000 占用、切换或进入世界(world)、处理 options.json.lock 锁文件、或询问"Foundry 起着没/能不能连上"时使用。全新安装、升级、迁移机器、备份世界等场景改用 arcane-fvtt-setup;本 skill 只管既有实例的启停与排障。
+description: 运维本机的 Foundry VTT(FVTT)服务器。当用户要求启动/停止/重启本地 Foundry、查看 FVTT 日志、排查端口 30000 占用、修复另一个数据目录的 options.json 端口/dataPath 冲突、切换或进入世界(world)、处理 options.json.lock 锁文件、或询问"Foundry 起着没/能不能连上"时使用。全新安装、升级、迁移机器、备份世界等场景改用 arcane-fvtt-setup;本 skill 只管既有实例的启停与排障。
 ---
 
 # Arcane FVTT 本地运维
@@ -126,6 +126,17 @@ taskkill.exe /PID <PID> /T /F
 
 重启 = 停止 → 确认端口释放 → 清锁 → 启动。
 
+## 多实例 `--dataPath` 与离线配置修复（关键）
+
+本机可能同时有**多个** Foundry 实例（不同 `--dataPath`，各自 `Config/options.json`）。在终止任何监听端口的 PID **之前**，先检查它的命令行，确认它属于哪个 `--dataPath`：
+
+```powershell
+(Get-CimInstance Win32_Process -Filter "ProcessId = <PID>").CommandLine
+```
+
+- 用户要求诊断/修复的是**另一个** Foundry 目录的 `Config/options.json`，而它配置的 `port` 与一个正在运行、使用其它 `--dataPath` 的实例冲突时：**直接修改目标目录 `Config/options.json` 的 `"port"`（换到一个空闲端口，如 `30001` 或 `32101`）并修正其 `"dataPath"`**——**绝不要 `taskkill` 一个无关的在线 Foundry 服务器**。
+- 修改 `options.json` 前先备份原文件；不要把完整 `options.json`（含 license/凭据）打印进对话。改后回读 `port`/`dataPath` 确认。
+
 ## 看日志
 
 macOS / Linux Bash：
@@ -167,3 +178,13 @@ Get-ChildItem -LiteralPath $arcaneLogs -Filter "error*.log" -File |
 - 本地数据视为用户数据；备份或删除前先备份，不要在聊天里打印 license 或完整 `options.json`。
 - 有副作用的操作(停服、清锁、改配置)执行前用一句话说明要做什么。
 - 只终止已确认监听 30000 的 Foundry PID，不批量终止 Node、Electron 或 PowerShell 进程。
+
+---
+
+<!-- target adapter: desktop -->
+
+## 桌面端（ArcaneDesk）工具对齐
+
+- 运行时契约：`ARCANE_FVTT_NODE` 为随包 Node 绝对路径；不要切换到系统 Node、nvm 或自行安装其它 Node。
+- 排障时可用 `foundry_open` + `foundry_screenshot` 做页面视觉诊断（仅 Foundry 本体页面，不进奥法地图 `lobby.html`/`/auth/**`）；精确状态用 `browser_evaluate`、端口探测或日志回读，不从像素猜数值。
+- 有副作用的操作（停服、清锁、改 `options.json`）前用一句话说明要做什么；改 `options.json` 前先备份。

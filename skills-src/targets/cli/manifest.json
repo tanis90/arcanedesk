@@ -1,0 +1,84 @@
+{
+  "schemaVersion": 1,
+  "target": "cli",
+  "skills": [
+    {
+      "name": "arcane-cli-shared",
+      "domains": [
+        "cli-shared"
+      ],
+      "requires-cli": ">=0.3.1"
+    },
+    {
+      "name": "arcane-cli-actor",
+      "domains": [
+        "cli-actor",
+        "actor"
+      ],
+      "description": "用 arcanedesk-cli 在标准 Foundry 游戏页（/game，profile=foundry）或奥法地图受信 play.html（profile=mtcompat）上做内容发现与人物操作：content-search、compendium-browse、advancement-plan、actor-create/read/edit/grant-items/advance、image-apply，browse→plan→advance 车卡链、spellBudget/fullList/autoGrantedSpells/subclassUuid、NPC 与 PC 路由、equipped: true 与头像快速回退。当用户要“找规则内容/物品/法术”“建角色卡”“给角色升级/加物品/改角色卡”“换头像”时使用。先读 arcane-cli-shared。",
+      "requires-cli": ">=0.3.1"
+    },
+    {
+      "name": "arcane-cli-item-journal",
+      "domains": [
+        "cli-item-journal",
+        "item",
+        "journal",
+        "builder-source-attach"
+      ],
+      "description": "用 arcanedesk-cli 在标准 Foundry（/game）或奥法地图（mtcompat play.html）创建/更新世界 Item、给 Actor 授予/换图、创建或续写 JournalEntry（HTML 文字页、handout 权限）、以及用 builder-source-attach 把自建职业/子职业/种族/专长/法术接入车卡器（双端通用）。含 dnd5e v5 system.activities 与 ItemGrant 的 page-eval 配方、日志单页循环创建配方。当用户要“建物品/改物品/给玩家写日志/把自建职业接入车卡器”时使用。先读 arcane-cli-shared。",
+      "requires-cli": ">=0.3.1"
+    },
+    {
+      "name": "arcane-cli-scene-encounter",
+      "domains": [
+        "cli-scene-encounter",
+        "scene-encounter"
+      ],
+      "description": "用 arcanedesk-cli 在标准 Foundry（/game）或奥法地图（mtcompat play.html）创建/更新单场景、导入地图、配置灯光与战争迷雾、摆放/隐藏遭遇 Token。含 scene-read、scene-apply（create/update + tokens.create/update/delete、active:false）、mtcompat-only 的 scene-import、image-apply，以及灯光/迷雾 page-eval 配方（mtcompat 的 scene.update({ lights, fog }) 与 Foundry 的 createEmbeddedDocuments('AmbientLight')）。先读 arcane-cli-shared。",
+      "requires-cli": ">=0.3.1"
+    },
+    {
+      "name": "arcane-cli-live-play",
+      "domains": [
+        "cli-live-play",
+        "live-play"
+      ],
+      "description": "用 arcanedesk-cli 在标准 Foundry（/game）或奥法地图受信 play.html（profile=mtcompat）上跑团：读取 static-context/play-context、执行 execute-action、推进 execute-turn、设置 conditions-set，以及临时开战（克隆怪物、落怪、创建 Combat 并投先攻）。当用户要“看当前有哪些动作”“执行某个动作”“过回合”“看战斗/回合信息”“临时开战”时使用。先读 arcane-cli-shared。",
+      "requires-cli": ">=0.3.1"
+    },
+    {
+      "name": "arcane-cli-mt-campaigns",
+      "domains": [
+        "cli-mt-campaigns",
+        "mt-campaigns"
+      ],
+      "description": "用 arcanedesk-cli（兼容别名 arcane-fvtt）驱动奥法地图 mtcompat 大厅：lobby-rulesets、lobby-import（世界/合集 ZIP 导入 dry-run→确认→Job）、lobby-import-job、lobby-campaigns、api-call（lobbyCampaignCreate 创建空白战役）、lobby-return（play→lobby→play）。仅奥法地图受信 lobby.html（profile=mtcompat）。先读 arcane-cli-shared；内容包/选包见 arcane-cli-mt-packs。",
+      "requires-cli": ">=0.3.1"
+    },
+    {
+      "name": "arcane-cli-mt-packs",
+      "domains": [
+        "cli-mt-packs",
+        "mt-packs"
+      ],
+      "description": "用 arcanedesk-cli（兼容别名 arcane-fvtt）管理奥法地图 mtcompat 的个人内容包库与战役选包：lobby-packs-read、lobby-campaign-packs-get、lobby-campaign-packs-update、lobby-packs-delete、以及 builder-source-attach 发布自建内容。仅奥法地图受信 lobby.html（profile=mtcompat）。先读 arcane-cli-shared；世界导入见 arcane-cli-mt-campaigns。",
+      "requires-cli": ">=0.3.1"
+    },
+    {
+      "name": "arcane-cli-fvtt-ops",
+      "domains": [
+        "cli-fvtt-ops"
+      ],
+      "description": "外部 CLI Agent 在本机运维 Foundry VTT 数据目录：修复 Config/options.json 的 dataPath/port 冲突（多实例 `--dataPath`，改端口而不是杀无关进程）、修复 Data/modules/ 双层嵌套 invalidLocal 目录并清理残骸、从 ARCANE_MOD_INDEX_URL（默认 CN 镜像）下载模块并保留内置包（arcane-dnd5e-2014-automation）、把本地 .zip 世界包离线解压到 <DataDir>/Data/worlds/<world.id>/。绝不扫描仓库 node_modules，绝不用 ClassicLevel 打开/修改 .ldb 文件。",
+      "requires-cli": ">=0.3.1"
+    },
+    {
+      "name": "arcane-cli-troubleshooting",
+      "domains": [
+        "cli-troubleshooting"
+      ],
+      "requires-cli": ">=0.3.1"
+    }
+  ]
+}

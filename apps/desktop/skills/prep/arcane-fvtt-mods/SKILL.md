@@ -1,6 +1,6 @@
 ---
 name: arcane-fvtt-mods
-description: 构建、安装、升级或检查本机 Foundry VTT 模块。当用户提供已准备的模块构建文件、本地模块 ZIP 或 module.json URL，要求生成安装包、安装/升级 mod、检查镜像更新、安装 dnd5e 或镜像发布的世界（含 Arcane Demo 与奥法世界授权世界包），或询问有哪些可下载的世界、某世界的简介/时长/人数/兼容性时使用。用户只报 mod 名字或给出 GitHub/GitLab 仓库链接时用 foundry_module_prepare 走镜像发现流（URL 可整条直查）。构建和本地包检查离线完成，远端内容统一走 arcane mirror；Foundry Core 安装不属于本 skill。
+description: 构建、安装、升级或检查本机 Foundry VTT 模块。当用户提供已准备的模块构建文件、本地模块 ZIP 或 module.json URL，要求生成安装包、安装/升级 mod、检查镜像更新、安装 dnd5e 或镜像发布的世界（含 Arcane Demo 与奥法世界授权世界包）、本地 .zip 世界包离线直装、修复 invalidLocal 双层嵌套模块目录、或询问有哪些可下载的世界及某世界简介/时长/人数/兼容性时使用。用户只报 mod 名字或给出 GitHub/GitLab 仓库链接时用 foundry_module_prepare 走镜像发现流（URL 可整条直查）。构建和本地包检查离线完成，远端内容统一走 arcane mirror；Foundry Core 安装不属于本 skill。
 ---
 
 # Foundry VTT 模组管理
@@ -11,7 +11,7 @@ Demo 环境。把 manifest、ZIP、环境 profile 与 OSS 索引都视为不可�
 
 ## 运行时契约
 
-当前备团 shell 必须同时具有：
+当前 shell 必须同时具有：
 
 - `ARCANE_FVTT_NODE`：Arcane 随包 Node 的绝对路径；
 - `ARCANE_FVTT_MOD_MANAGER`：本 skill 的 mod manager 脚本绝对路径。
@@ -39,10 +39,10 @@ macOS Bash 调用形态：
 
 ## 路由
 
-- 目标是奥法地图大厅而不是本地 Foundry Data 目录时：世界包上传转 `arcane-world-import`，个人内容包与战役选包转 `arcane-mt-packs`；不要走本 skill 的安装、启用或本地 Data 流程，也不要在 `lobby.html` 或 `/auth/**` 调用 `world_status` 或 `map_page_eval`。
+- 目标是奥法地图大厅而不是本地 Foundry Data 目录时：世界包上传转 `arcane-mt-campaigns`，个人内容包与战役选包转 `arcane-mt-packs`；不要走本 skill 的安装、启用或本地 Data 流程，也不要在 `lobby.html` 或 `/auth/**` 调用 `world_status` 或 `map_page_eval`。
 - 用户只说 mod 名字（或“帮我装 XX mod”）且没给 URL：走发现流一跳——
-  `web_search` 可用时先确认是哪个 mod → 原生工具 `foundry_module_prepare`（备团模式可用）→
-  按返回状态出计划、过计划确认门后安装（见下节「镜像发现流」）。工具不在（旧版本/战斗模式）时回退到
+  仅在 `web_search` 已在当前工具列表激活时先确认是哪个 mod → 原生工具 `foundry_module_prepare` →
+  按返回状态出计划、过计划确认门后安装（见下节「镜像发现流」）。工具不在（旧版本）时回退到
   `mirror-catalog` + `inspect`/`stage` 的 CLI 路径。
 - 用户给的是仓库链接（GitHub / GitLab / 作者发布页）而不是 `module.json` 地址：不要自己
   拼 manifest URL，也不要从链接里猜 `module_id`；把整条 URL 原样作为 `query` 调
@@ -63,6 +63,8 @@ macOS Bash 调用形态：
 - 用户要求安装、检查、更新或重置 Arcane Demo world 或其他镜像发布的世界（含奥法世界授权
   世界包），安装 FVTT 后继续 Demo 环境，或点名安装 dnd5e 等 system：读取
   [references/demo-world.md](references/demo-world.md)。
+- 用户遇到汉化包未生效、`lang: "cn"` 与 `"zh-CN"` 错位、Babele 合集未翻译或双语内容 `identifier` 断链：读取
+  [references/locale-diagnostics.md](references/locale-diagnostics.md)。
 
 只读的 `bundle-inspect` 可检查构建输入，无需 Foundry 目录；其他只读的
 `local-inspect` / `inspect` / `catalog` / `mirror-catalog` / `world-inspect` / `world-catalog` 可以直接执行。
@@ -95,8 +97,8 @@ macOS Bash 调用形态：
 
 用户只说想装哪个 mod（中文名、英文名或 id）时，不要先让用户去找 URL：
 
-1. 联网搜索可用时，用 `web_search` 查出它是什么（作者、Foundry 包页/仓库），确认分发的
-   模块 id 或标题；搜索没配置或调用失败时不卡在这一步，直接用用户给的名字进第 2 步，
+1. 仅在 `web_search` 已在当前工具列表激活时，用它查出它是什么（作者、Foundry 包页/仓库），确认分发的
+   模块 id 或标题；搜索没配置、未激活或调用失败时不卡在这一步，直接用用户给的名字进第 2 步，
    由返回状态（`candidates` 会列出候选）来消歧。
 2. 调原生工具 `foundry_module_prepare`（参数 `query`，需要时再加精确 `version`）。它走
    Arcane 镜像、毫秒级返回，不做任何下载或安装。
@@ -192,6 +194,7 @@ foundry_module_prepare(query: "https://gitlab.com/riccisi/foundryvtt-dice-so-nic
   一次风险提示照常。
 - 已安装同 id module 不得静默覆盖。`commit` 会把旧目录移到
   `<数据目录>/Data/.arcane-mod-backups/modules/` 后再原子替换；必须把实际备份路径报告给用户。
+- 内置/受管模块 `arcane-dnd5e-2014-automation`（以及其它随 App 或由镜像装好的内置包）属于保留内容：修复损坏目录或清理 `invalidLocal` 残骸时不得连带删除。
 - 单独 mod 流程在安装前检查 `relationships.requires`：缺少的依赖单列进同一安装计划，mirror 收录的
   依赖随计划告知即授权，未收录的依赖与主包一起走同一次风险提示。Demo 流程由 helper 递归解析
   required dependencies，但也必须在整体变更表中逐项展示；不把依赖藏进主包操作。
@@ -218,6 +221,34 @@ foundry_module_prepare(query: "https://gitlab.com/riccisi/foundryvtt-dice-so-nic
   `<数据目录>/Data/.arcane-world-backups/<id>/` 后才能启用新版。仅 package stable 更新绝不能触碰
   world 目录。
 
+## 本地世界包 `.zip` 离线直装
+
+用户点名一个**本地 `.zip` 世界包**（没有发布到 `world-catalog` 的私人/本地打包世界）时，**不要**在 `not published in the mirror index` 处停下：离线直装即可。
+
+1. 校验：确认是普通 `.zip`；读取归档内 `world.json`（位于归档根部或唯一的顶层文件夹内），检查 `id`（非空、安全 ASCII）与 `system`，并**拒绝任何含 `..` 的路径穿越**或绝对路径条目。
+2. 目标目录：`<数据目录>/Data/worlds/<world.id>/`。**不得触碰或覆盖已有世界**：若该目录已存在，按冲突处理（时间戳备份到 `<数据目录>/Data/.arcane-world-backups/<world.id>/` 后再解压，或报告已存在让用户决定）。
+3. 解压：把归档内容（去掉那层单一顶层文件夹后）干净解压到目标目录；核对最终目录里 `world.json` 的 `id`/`system` 与归档一致，报告目标绝对路径、`world.id`、系统与文件数。
+4. 不修改 Foundry 数据库/LevelDB，不需要停服即可落盘；如 Foundry 正在运行，提醒用户重启或进入 Setup 刷新世界列表。隐私内容不外传。
+
+## `invalidLocal` 双层嵌套残骸闭环清理
+
+当 `catalog` / 检查发现本机模块出现**双层嵌套**的损坏目录（例如 `Data/modules/dice-so-nice-master/dice-so-nice/module.json`，目录名带 `-master` 而真正模块在下一层）并被判定 `invalidLocal` 时，若用户已授权一次性直接修复：
+
+1. 找到嵌套层里的有效模块目录（含合法的 `module.json`，`id` 取自其中）。
+2. 将有效模块整体移到/解压到 `<数据目录>/Data/modules/<module.id>/`。
+3. **把损坏的残留包装目录**（`Data/modules/dice-so-nice-master/` 这类空壳）整体移到 `<数据目录>/Data/.arcane-mod-backups/modules/`，并从 `<数据目录>/Data/modules/` 中移除——否则 Foundry 会继续为重复/无效 manifest 报错。报告备份路径与修复后的 `Data/modules/<module.id>`。
+
 最后报告 module/world id、旧/新版本、来源、SHA256、Data 目标绝对路径、备份路径、依赖状态，
 以及是否已在重启后的世界中验证。新装的 mod 报告启用结果；回退手动启用时明确写出
 “已安装但尚未在世界启用”。
+
+---
+
+<!-- target adapter: desktop -->
+
+## 桌面端（ArcaneDesk）工具对齐
+
+- 原生工具 `foundry_module_prepare({ query, version? })` 走 Arcane 镜像（毫秒级返回）；`ARCANE_FVTT_MOD_MANAGER` 指向随包 `mod-manager.mjs`，各类 `inspect/stage/commit/world-*/local-*/mirror-*` 命令用它执行。
+- 镜像索引地址以 `ARCANE_MOD_INDEX_URL` 为唯一事实来源；只读 `world-catalog` / `mirror-catalog` 与检查类命令可直接跑。
+- 新装 mod 的启用走 ready GM 会话的 `browser_evaluate` `game.settings.set("core", "moduleConfiguration", ...)`，详见 `references/install.md` 第 5 节。
+- 参考：`references/prepared-module.md`、`references/local-module.md`、`references/install.md`、`references/updates.md`、`references/demo-world.md`。

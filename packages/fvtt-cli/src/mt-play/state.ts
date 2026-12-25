@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { CliError } from "../errors.js";
 
@@ -12,6 +13,16 @@ export function requireRequestId(value: string | undefined): string {
     );
   }
   return value;
+}
+
+/**
+ * Resolve an optional `--request-id`: an omitted value auto-generates a
+ * collision-free id (`cli-<uuid>`) so callers do not have to invent one;
+ * an explicit value is still validated against the request-id pattern.
+ */
+export function resolveRequestId(value: string | undefined): string {
+  if (value === undefined || value === "") return `cli-${randomUUID()}`;
+  return requireRequestId(value);
 }
 
 export interface ReadStateIdentity {

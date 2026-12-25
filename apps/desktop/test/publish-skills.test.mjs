@@ -26,8 +26,11 @@ test("collectSkillFiles lists the real skill set sorted, including the bundle ba
   const files = await collectSkillFiles(SKILLS_DIR);
   assert.deepEqual(files, [...files].sort());
   assert.ok(files.includes("bundle.json"));
-  for (const skill of ["arcane-fvtt-ops", "arcane-fvtt-setup", "arcane-fvtt-mods", "arcane-actor-update", "arcane-module-reader", "arcane-file-reader"]) {
+  for (const skill of ["arcane-fvtt-ops", "arcane-fvtt-setup", "arcane-fvtt-mods", "arcane-actor", "arcane-module-reader", "arcane-file-reader"]) {
     assert.ok(files.includes(`${skill}/SKILL.md`), `missing ${skill}/SKILL.md`);
+  }
+  for (const retired of ["arcane-actor-update", "arcane-content-catalog", "arcane-scene-import", "arcane-mt-lobby", "arcane-world-create", "arcane-world-import"]) {
+    assert.equal(files.some((file) => file.startsWith(`${retired}/`)), false, `retired skill still collected: ${retired}`);
   }
 });
 

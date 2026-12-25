@@ -1,19 +1,29 @@
 ---
 name: arcane-mt-packs
-description: 管理 ArcaneDesk mt compat 大厅（奥法地图）的个人内容包库与战役选包。当用户要“上传/替换合集包”“看看我的内容包”“预览包里有什么”“给战役勾选/取消内容包”“删掉某个内容包”，或点名本机 module zip 时使用。用户明确给出的文件即使在备团目录外，也先按“文件边界”受控暂存；上传/替换走大厅导入工具，不收账号密码；世界包导入用 arcane-world-import。任何页面动作前先读 arcane-mt-lobby。
+description: 管理奥法地图（mt compat）大厅的个人内容包库与战役选包。当用户要“上传/替换合集包”“看看我的内容包”“预览包里有什么”“给战役勾选/取消内容包”“删掉某个内容包”，或点名本机 module zip 时使用。本 skill 自包含大厅边界与 play→lobby→play 往返，不需要再读大厅总则；上传/替换走大厅导入工具，不收账号密码；世界包导入用 arcane-mt-campaigns。
 ---
 
-# mt compat 内容包与战役选包
+# 奥法地图 mt compat 内容包与战役选包
 
-mt compat 大厅里有两层内容资源：**个人内容包库**（上传后归当前账号所有，物理存在大厅）和**战役选包**（战役引用库里的包，play 页据此聚合 compendium）。**任何页面或工具调用前，先用原生 `read` 读取 `arcane-mt-lobby/SKILL.md`**，确认大厅与 action/job 分工；不能只读本 skill 就动手。当前已经是 mtcompat 大厅或游戏页时，复用当前 URL 的 origin（包括内部 dev 部署），不要改成公共主入口。本 skill 只管这两层，以及删除包后的影响说明；世界包导入属于 `arcane-world-import`。
+mt compat 大厅里有两层内容资源：**个人内容包库**（上传后归当前账号所有，物理存在大厅）和**战役选包**（战役引用库里的包，play 页据此聚合 compendium）。本 skill 自包含大厅登录、页面往返与 action/job 分工，不是先读大厅总则才动手。当前已经是 mtcompat 大厅或游戏页时，**复用当前 URL 的 origin**（包括内部 dev 部署），不要改成公共主入口。本 skill 只管这两层，以及删除包后的影响说明；世界包导入属于 `arcane-mt-campaigns`。
 
 打开大厅用 `foundry_open`；上传/替换走 `map_lobby_import_start` / `map_lobby_import_job`；库清单、条目读取、选包与删除走 `map_api_call`。不要手写 HTTP、在页面里跑脚本或用 shell 调云端接口。
 
-## 用户交互预算
+## 页面、登录与边界
 
-- **自有提问最多 1 次**：只在战役重名、工具无法唯一确定目标时问一句“是哪一个”。其它情况（找包、分页、目标战役、SRD 开关）都从工具读取或用默认值。
-- **登录**：仅未登录时发生，用户在右侧面板自己登录。你不收账号密码、不代填、不猜测。
-- **写操作审批**：上传/替换、战役选包、删除各自走 App 现有审批；拒绝即零写入。审批不是新交互点。
+- `foundry_open` 进入/复用右侧大厅页；返回的 `profile` 必须是 `mtcompat`，`page.path` 必须命中受信 compat 目录的 `lobby.html`，大厅工具应出现在 `activatedTools` 里；这个名单只表示当前产品档位的工具面，不代表大厅已登录或游戏页已就绪。工具不在 `activatedTools` 里、`profile` 不是 `mtcompat`，或 `page.path` 不是大厅时，停下来让用户更新/重开 ArcaneDesk；不要改用页面脚本、裸 HTTP 或旧脚本。
+- 未登录（右侧 Keycloak 页或 `LOGIN_REQUIRED`）：结束本轮，请用户在右侧面板自己登录；你不收账号密码、不代填、不猜测。确认后重试原操作，不用 `foundry_open` 轮询，不用 `world_status` 检查大厅，也不在 `lobby.html` 或 `/auth/**` 调用 `map_page_eval`、`foundry_screenshot`。
+- `map_api_call` 只接 Map 的轻量同步 JSON action；`workflow`/`job`（文件导入）不走通用 `map_api_call`；收到 `OPERATION_KIND_UNSUPPORTED` 时不硬试、不换 eval。
+- **用户交互预算**：自有提问最多 1 次（只在战役重名、工具无法唯一确定目标时问“是哪一个”）；登录与写操作审批（上传/替换、选包、删除）沿用 App 现有审批，拒绝即零写入，不计入自有提问。
+
+## 当前在游戏页时（play → lobby → play）
+
+1. 先一句话说明“要暂时离开当前游戏、回大厅处理，完成后再回到这个战役”，然后调用无参数 `map_lobby_return({})`。
+2. 成功回执 `status:"completed"` 带 `from`、`to` 和真实 `returnPlayUrl`；`alreadyInLobby:true` 表示本来就在大厅，直接继续。把 `returnPlayUrl` 原样留住，不要自己拼。
+3. 内部导航可能以 `NAVIGATED` 结束，这不是失败：Desktop 会接着确认大厅已就绪。不要重放，也不要在确认前再调一次或改走页面脚本。
+4. 大厅动作结束（成功、失败或取消）后，用 `foundry_open({url:returnPlayUrl})` 回到原战役；回执显示 `mtcompat` 的 `play.html` 后再继续游戏内操作。
+
+只有这个工具能把游戏页安全送回大厅：不要用 `map_page_eval` 执行 `location.assign`、`ui.nav` 或任何跳转，也不要指望 `foundry_open` 放宽幂等去帮你回大厅。它只在 mtcompat 游戏页（play.html）提供；标准 Foundry 没有奥法地图大厅能力。
 
 ## 文件边界（硬规则）
 
@@ -24,8 +34,8 @@ mt compat 大厅里有两层内容资源：**个人内容包库**（上传后归
 
 ## 工具面
 
-- `foundry_open`：打开/复用大厅。默认主入口 `https://arcanemap.com/`（工具归一到 compat 大厅）；用户已用其它受信地址时沿用。`profile` 必须是 `mtcompat`，`page.path` 必须命中受信 compat 目录的 `lobby.html`，大厅工具应出现在 `activatedTools` 里；这个名单只表示当前产品档位的工具面，不代表大厅已登录或游戏页已就绪。
-- `map_lobby_return`：无参数，把当前游戏页送回大厅；回执给出真实 `returnPlayUrl`，大厅动作结束后用它回原战役（见下节）。
+- `foundry_open`：打开/复用大厅。默认主入口 `https://arcanemap.com/`（工具归一到 compat 大厅）；用户已用其它受信地址时沿用。
+- `map_lobby_return`：无参数，把当前游戏页送回大厅；回执给出真实 `returnPlayUrl`，大厅动作结束后用它回原战役。
 - `map_lobby_import_start`：上传/替换内容包的写入口，入参 `{sourcePath, expectedKind?, failurePolicy?}`。
 - `map_lobby_import_job`：`{jobId, action:"status", waitMs?}` 或 `{jobId, action:"cancel"}`。
 - `map_api_call（lobbyPacksList / lobbyPackRead）`：只读。`{moduleId?, cursor?, limit?}` 读库清单（默认 50 / 最大 100）；`{packId, query?, cursor?, limit?}` 分页预览条目（默认 50 / 最大 100）。
@@ -35,30 +45,17 @@ mt compat 大厅里有两层内容资源：**个人内容包库**（上传后归
 - `map_api_call({ id: "lobbyPacksDeletePreview", args: { packIds, expectedRevision?, campaignCursor?, campaignLimit? } })`：只读影响预览；受影响战役默认 50 / 最大 50 分页，按 `nextCampaignCursor` 翻页，`affectedCampaignCount` 是全量。
 - `map_api_call({ id: "lobbyPacksDelete", args: { packIds, expectedRevision } })`：库删除唯一写入口；工具会自动先取一次影响预览再审批。
 
-大厅工具不在 `activatedTools` 里、`profile` 不是 `mtcompat`，或 `page.path` 不是大厅时，停下来让用户更新/重开 ArcaneDesk；不要改用页面脚本、裸 HTTP 或旧脚本。登录完成后重试原来的大厅操作，不用 `foundry_open` 轮询，不用 `world_status` 检查大厅，也不在 `lobby.html` 或 `/auth/**` 调用 `map_page_eval`、`foundry_screenshot`。
-
-## 当前在游戏页时（play → lobby → play）
-
-用户可能正停在某个战役的游戏页（`play.html`）里，而内容包、选包或删除必须在大厅完成。这时：
-
-1. 先一句话说明“要暂时离开当前游戏、回大厅处理，完成后再回到这个战役”，然后调用无参数 `map_lobby_return({})`。
-2. 成功回执 `status:"completed"`，带 `from`、`to` 和真实 `returnPlayUrl`；`alreadyInLobby:true` 表示本来就在大厅，直接继续。把 `returnPlayUrl` 原样留住，不要自己拼。
-3. 内部导航可能以 `NAVIGATED` 结束，这不是失败：Desktop 会接着确认大厅已就绪。不要重放，也不要在确认前再调一次或改走页面脚本。
-4. 大厅动作结束（成功、失败或取消）后，用 `foundry_open({url:returnPlayUrl})` 回到原战役；回执显示 `mtcompat` 的 `play.html` 后再继续游戏内操作。
-
-只有这个工具能把游戏页安全送回大厅：不要用 `map_page_eval` 执行 `location.assign`、`ui.nav` 或任何跳转，也不要指望 `foundry_open` 放宽幂等去帮你回大厅。它只在 mtcompat 备团模式提供，跑团/战斗模式没有大厅能力；用户在战斗里要改选包时，请他先切到备团模式。
-
 ## 先分清四个概念
 
-- **`revision`**：读取时的状态指纹。删除和改选包都要把刚读到的 `revision` 原样作为 `expectedRevision` 传回；工具会重新读取并比较，不一致就零写入拒绝。它只在本客户端内发现“读完到写前状态变了”，不是服务端的硬并发锁。
+- **`revision`**：读取时的状态指纹。删除和改选包都要把刚读到的 `revision` 原样作为 `expectedRevision` 传回；工具会重新读取并比较，不一致就零写入拒绝（`REVISION_MISMATCH`）。它只在本客户端内发现“读完到写前状态变了”，不是服务端的硬并发锁。
 - **世界快照**：已经导入某个战役世界的文档是导入时的副本。之后更新或删除内容包**不会改写**世界里已有的 Actor/Item/Scene 等数据；新包内容在后续从 compendium 取用时才生效。
 - **missing refs**：战役仍引用某个包，但包已从库主那里删除。读选包时该引用标 `missing`；play 聚合视图跳过它，不报错、不留空壳。删除包不会级联删引用，也不会自动 detach。
 - **`packsRev`**：战役档里的选包版本戳。`lobbyCampaignPacksUpdate` 成功后恰好 bump 一次，play 端收到广播后重拉聚合内容；删除包没有主动推送，play 下次重拉时按 missing 呈现。
 
 ## 上传 / 替换内容包
 
-1. 在大厅页用 `foundry_open` 打开；当前已经开着某个战役的游戏页时，先用上节的 `map_lobby_return({})` 回大厅，不要直接 `foundry_open` 大厅地址。未登录就请用户自己登录（见交互预算）。
-2. 找到用户点名的 module zip（含 `module.json` 与 `packs/`）；在 cwd 之外时，按“文件边界”先自行暂存并核对副本，不再要求用户手动复制。纯 `world.json` 世界包不是内容包，转 `arcane-world-import`。
+1. 在大厅页用 `foundry_open` 打开；当前已经开着某个战役的游戏页时，先用 `map_lobby_return({})` 回大厅，不要直接 `foundry_open` 大厅地址。未登录就请用户自己登录。
+2. 找到用户点名的 module zip（含 `module.json` 与 `packs/`）；在 cwd 之外时，按“文件边界”先自行暂存并核对副本，不再要求用户手动复制。纯 `world.json` 世界包不是内容包，转 `arcane-mt-campaigns`。
 3. 调用 `map_lobby_import_start({sourcePath, expectedKind:"collection"})`。不要传 `campaignName`/`ruleset`；内容包不创建战役。
 4. 工具解析后会给出 module id、版本、包数量、条目数、素材体积与“同 moduleId 将替换旧包”的判断（以返回的 `plan` 为准）。走 App 现有审批；拒绝则零写入。
 5. 返回 `{jobId, plan}` 后，用 `map_lobby_import_job` 跟进。轮询只说 `phase`/`progress`/`currentItem`/`failureCount`，完整报告在终态读。
@@ -120,5 +117,16 @@ mt compat 大厅里有两层内容资源：**个人内容包库**（上传后归
 - 内容包在库里是**不可编辑**的：改条目 = 用同 moduleId 重新上传替换，不提供单条编辑。
 - 只引用本人库里的包；一期不支持引用别人的库。
 - 删除不级联删战役引用，也不改写世界快照；需要清引用时单独走选包更新。
-- 战役生命周期先读 `arcane-mt-lobby`；空白创建用 `arcane-world-create`，世界 ZIP 用 `arcane-world-import`。规则创建后不可改。
+- 世界 ZIP 导入、空白战役创建与规则选择见 `arcane-mt-campaigns`（自包含，无需另读）；规则创建后不可改。
 - 所有云端写入、替换与清理都在大厅服务里完成；你只按工具返回值汇报，失败时不改用其它通道。
+
+---
+
+<!-- target adapter: desktop -->
+
+## 桌面端（ArcaneDesk）工具对齐
+
+- 打开/复用大厅：`foundry_open`；play→lobby 往返：`map_lobby_return({})` 与 `foundry_open({url: returnPlayUrl})`。
+- 上传/替换：`map_lobby_import_start({sourcePath, expectedKind: "collection"})` + `map_lobby_import_job`。
+- 库与选包：`map_api_call` 的 `lobbyPacksList`、`lobbyPackRead`、`lobbyCampaignsList`、`lobbyCampaignPacksGet`、`lobbyCampaignPacksUpdate`、`lobbyPacksDeletePreview`、`lobbyPacksDelete`。
+- 世界包导入归 `arcane-mt-campaigns`；车卡器内容发布归 `arcane-builder-source-attach`。

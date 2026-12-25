@@ -92,9 +92,9 @@ test("packaged app verifier requires the mod-management skill and helper", () =>
 
 test("packaged app verifier requires the lobby pack and world-import skills", () => {
   assert.equal(requiredFiles.includes("skills/prep/arcane-mt-packs/SKILL.md"), true);
-  assert.equal(requiredFiles.includes("skills/prep/arcane-world-import/SKILL.md"), true);
+  assert.equal(requiredFiles.includes("skills/prep/arcane-mt-campaigns/SKILL.md"), true);
   assert.equal(exactDirectories.get("skills/prep").includes("arcane-mt-packs"), true);
-  assert.equal(exactDirectories.get("skills/prep").includes("arcane-world-import"), true);
+  assert.equal(exactDirectories.get("skills/prep").includes("arcane-mt-campaigns"), true);
 });
 
 test("packaged app verifier requires the builder source attach and compendium discovery skills", () => {

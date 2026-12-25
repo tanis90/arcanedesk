@@ -613,6 +613,628 @@ describe("mtcompat prep writes", () => {
   });
 });
 
+describe("mtcompat protocol de-friction", () => {
+  it("accepts --json-file for content-search, compendium-browse and advancement-plan", async () => {
+    await withFakeCdp([], async server => {
+      const play = addPlay(server);
+      const directory = await tempDirectory();
+      const dispatched: Record<string, Record<string, any>> = {};
+      const original = play.page.globals.__MT_AGENT_RUNTIME__;
+      play.page.globals.__MT_AGENT_RUNTIME__ = async (
+        action: string,
+        args: Record<string, any>,
+        options: unknown
+      ) => {
+        if (action === "contentSearch") {
+          dispatched.contentSearch = args;
+          return { entries: [], total: 0, nextCursor: null };
+        }
+        if (action === "compendiumBrowse") {
+          dispatched.compendiumBrowse = args;
+          return { entries: [], total: 0 };
+        }
+        if (action === "advancementPlan") {
+          dispatched.advancementPlan = args;
+          return { steps: [], choices: [], actorAdvanceArgs: {} };
+        }
+        return original(action, args, options);
+      };
+
+      const searchFile = join(directory, "search.json");
+      await writeFile(
+        searchFile,
+        JSON.stringify({ query: "Goblin", documentType: "Actor", scope: "world" }),
+        "utf8"
+      );
+      const search = await run(server, ["content-search", "--json-file", searchFile]);
+      expect(search.code, search.stdout + search.stderr).toBe(0);
+      expect(search.json.data.total).toBe(0);
+      expect(dispatched.contentSearch).toMatchObject({
+        query: "Goblin",
+        documentType: "Actor",
+        scope: "world",
+      });
+
+      const browseFile = join(directory, "browse.json");
+      await writeFile(
+        browseFile,
+        JSON.stringify({ type: "class", names: ["Wizard"] }),
+        "utf8"
+      );
+      const browse = await run(server, ["compendium-browse", "--json-file", browseFile]);
+      expect(browse.code, browse.stdout + browse.stderr).toBe(0);
+      expect(dispatched.compendiumBrowse).toEqual({ scope: "compendium", type: "class", names: ["Wizard"] });
+
+      const planFile = join(directory, "plan.json");
+      await writeFile(
+        planFile,
+        JSON.stringify({ actorUuid: "Actor.actor-1", classUuid: "Compendium.dnd5e.classes.Item.x", characterLevel: 2 }),
+        "utf8"
+      );
+      const plan = await run(server, ["advancement-plan", "--json-file", planFile]);
+      expect(plan.code, plan.stdout + plan.stderr).toBe(0);
+      expect(dispatched.advancementPlan).toMatchObject({
+        actorUuid: "Actor.actor-1",
+        characterLevel: 2,
+      });
+
+      const executeTurnFile = join(directory, "turn.json");
+      await writeFile(executeTurnFile, JSON.stringify({ actionId: "a1" }), "utf8");
+      const executeTurn = await run(server, [
+        "execute-turn",
+        "--json-file",
+        executeTurnFile,
+        "--yes",
+      ]);
+      expect(executeTurn.json.error?.code).not.toBe("INPUT_INVALID");
+    });
+  });
+
+  it("accepts the compendium-browse type alias on content-search and normalizes it to documentType", async () => {
+    await withFakeCdp([], async server => {
+      const play = addPlay(server);
+      const dispatched: Array<Record<string, any>> = [];
+      const original = play.page.globals.__MT_AGENT_RUNTIME__;
+      play.page.globals.__MT_AGENT_RUNTIME__ = async (
+        action: string,
+        args: Record<string, any>,
+        options: unknown
+      ) => {
+        if (action === "contentSearch") {
+          dispatched.push(args);
+          return { entries: [], total: 0, nextCursor: null };
+        }
+        return original(action, args, options);
+      };
+
+      for (const type of ["Actor", "item", "scene", "journal", "JournalEntry", "table", "RollTable", "Monster"]) {
+        const result = await run(server, [
+          "content-search",
+          "--json",
+          JSON.stringify({ query: "x", scope: "world", type }),
+        ]);
+        expect(result.code, result.stdout + result.stderr).toBe(0);
+      }
+      expect(dispatched.map(args => args.documentType)).toEqual([
+        "Actor",
+        "Item",
+        "Scene",
+        "JournalEntry",
+        "JournalEntry",
+        "RollTable",
+        "RollTable",
+        "Monster",
+      ]);
+      for (const args of dispatched) expect(args).not.toHaveProperty("type");
+
+      // An explicit documentType wins and is forwarded unchanged.
+      const explicit = await run(server, [
+        "content-search",
+        "--json",
+        JSON.stringify({ query: "x", scope: "world", documentType: "Scene", type: "Actor" }),
+      ]);
+      expect(explicit.code).toBe(0);
+      expect(dispatched[dispatched.length - 1]).toMatchObject({
+        documentType: "Scene",
+        type: "Actor",
+      });
+    });
+  });
+
+  it("accepts --script-file on page-eval", async () => {
+    await withFakeCdp([], async server => {
+      addPlay(server);
+      const directory = await tempDirectory();
+      const script = join(directory, "probe.js");
+      await writeFile(script, `return { value: 7 };\n`, "utf8");
+
+      const result = await run(server, ["page-eval", "--script-file", script, "--yes"]);
+      expect(result.code, result.stdout + result.stderr).toBe(0);
+      expect(result.json.data).toMatchObject({ status: "completed", value: { value: 7 } });
+
+      const missing = await run(server, ["page-eval", "--yes"]);
+      expect(missing.json.error.code).toBe("INPUT_INVALID");
+    });
+  });
+
+  it("auto-generates --request-id on mtcompat writes", async () => {
+    await withFakeCdp([], async server => {
+      const play = addPlay(server);
+      const seen: string[] = [];
+      const original = play.page.globals.__MT_AGENT_RUNTIME__;
+      play.page.globals.__MT_AGENT_RUNTIME__ = async (
+        action: string,
+        args: Record<string, any>,
+        options: unknown
+      ) => {
+        if (action === "actorEdit") {
+          seen.push(String(args.requestId));
+          return { status: "completed", steps: [], verification: [], warnings: [] };
+        }
+        return original(action, args, options);
+      };
+      await run(server, ["actor-read", "--actor-uuid", "Actor.actor-1", "--include", "items"]);
+
+      const readRef = (
+        await run(server, ["actor-read", "--actor-uuid", "Actor.actor-1"])
+      ).json.data.readRef;
+      const edit = await run(server, [
+        "actor-edit",
+        "--actor-uuid",
+        "Actor.actor-1",
+        "--json",
+        JSON.stringify({ changes: { name: "Auto" } }),
+        "--read-ref",
+        readRef,
+        "--yes",
+      ]);
+      expect(edit.code, edit.stdout + edit.stderr).toBe(0);
+      expect(seen[0]).toMatch(/^cli-[0-9a-f-]{36}$/);
+
+      const invalid = await run(server, [
+        "actor-edit",
+        "--actor-uuid",
+        "Actor.actor-1",
+        "--json",
+        JSON.stringify({ changes: { name: "Auto" } }),
+        "--read-ref",
+        readRef,
+        "--request-id",
+        "short",
+        "--yes",
+      ]);
+      expect(invalid.json.error.code).toBe("INPUT_INVALID");
+    });
+  });
+
+  it("hands off readState through the in-page readRef cache without --state-out", async () => {
+    await withFakeCdp([], async server => {
+      const play = addPlay(server);
+
+      const read = await run(server, [
+        "actor-read",
+        "--actor-uuid",
+        "Actor.actor-1",
+        "--include",
+        "items",
+      ]);
+      expect(read.code, read.stdout + read.stderr).toBe(0);
+      expect(read.json.data.readState).toBeUndefined();
+      expect(read.stdout).not.toContain("readState");
+      const readRef = read.json.data.readRef;
+      expect(readRef).toMatch(/^rr-[0-9a-f]{12}$/);
+      expect(Array.isArray(play.page.globals.__ARCANE_CLI_READ_REFS__)).toBe(true);
+      expect(play.page.globals.__ARCANE_CLI_READ_REFS__[0].readRef).toBe(readRef);
+
+      // Explicit --read-ref.
+      const withRef = await run(server, [
+        "actor-edit",
+        "--actor-uuid",
+        "Actor.actor-1",
+        "--json",
+        JSON.stringify({ changes: { name: "Via Ref" } }),
+        "--read-ref",
+        readRef,
+        "--yes",
+      ]);
+      expect(withRef.code, withRef.stdout + withRef.stderr).toBe(0);
+      expect(withRef.json.data.status).toBe("completed");
+      expect(play.page.globals.game.actors[0].name).toBe("Via Ref");
+
+      // A fresh read refreshes the page cache; then no flag reuses the most
+      // recent matching entry from the page cache.
+      const secondRead = await run(server, ["actor-read", "--actor-uuid", "Actor.actor-1"]);
+      expect(secondRead.code, secondRead.stdout + secondRead.stderr).toBe(0);
+      expect(secondRead.json.data.readRef).toMatch(/^rr-[0-9a-f]{12}$/);
+      const implicit = await run(server, [
+        "actor-edit",
+        "--actor-uuid",
+        "Actor.actor-1",
+        "--json",
+        JSON.stringify({ changes: { name: "Via Page Cache" } }),
+        "--yes",
+      ]);
+      expect(implicit.code, implicit.stdout + implicit.stderr).toBe(0);
+      expect(play.page.globals.game.actors[0].name).toBe("Via Page Cache");
+
+      // Unknown ref -> READ_REF_INVALID; wrong actor -> READ_REF_INVALID; cold page -> INPUT_INVALID.
+      const unknownRef = await run(server, [
+        "actor-edit",
+        "--actor-uuid",
+        "Actor.actor-1",
+        "--json",
+        JSON.stringify({ changes: { name: "No" } }),
+        "--read-ref",
+        "rr-000000000000",
+        "--yes",
+      ]);
+      expect(unknownRef.json.error.code).toBe("READ_REF_INVALID");
+
+      const wrongActor = await run(server, [
+        "actor-edit",
+        "--actor-uuid",
+        "Actor.other-1",
+        "--json",
+        JSON.stringify({ changes: { name: "No" } }),
+        "--read-ref",
+        readRef,
+        "--yes",
+      ]);
+      expect(wrongActor.json.error.code).toBe("READ_REF_INVALID");
+
+      play.page.globals.__ARCANE_CLI_READ_REFS__ = [];
+      const cold = await run(server, [
+        "actor-edit",
+        "--actor-uuid",
+        "Actor.actor-1",
+        "--json",
+        JSON.stringify({ changes: { name: "Cold" } }),
+        "--yes",
+      ]);
+      expect(cold.json.error.code).toBe("INPUT_INVALID");
+    });
+  });
+
+  it("hands off scene readState through the in-page readRef cache for scene-apply and scene-import", async () => {
+    await withFakeCdp([], async server => {
+      const directory = await tempDirectory();
+      await writeFile(join(directory, "scene.json"), JSON.stringify({ name: "Imported" }), "utf8");
+      const play = addPlay(server);
+      const original = play.page.globals.__MT_AGENT_RUNTIME__;
+      play.page.globals.__MT_AGENT_RUNTIME__ = async (
+        action: string,
+        args: Record<string, any>,
+        options: unknown
+      ) => {
+        if (action === "sceneImport") {
+          play.page.globals.__LAST_SCENE_IMPORT__ = args;
+          return {
+            status: "completed",
+            sceneUuid: args.operation === "create" ? "Scene.imported-1" : args.sceneUuid,
+            format: args.sourceFormat,
+            dataPath: args.background?.dataPath ?? null,
+            steps: [{ step: "import-scene-json", state: "completed" }],
+            verification: [{ name: "Imported" }],
+            warnings: [],
+          };
+        }
+        return original(action, args, options);
+      };
+
+      const read = await run(server, ["scene-read", "--scene-uuid", "Scene.scene-1", "--include", "tokens"]);
+      expect(read.code, read.stdout + read.stderr).toBe(0);
+      expect(read.stdout).not.toContain("readState");
+      const readRef = read.json.data.readRef;
+      expect(readRef).toMatch(/^rr-[0-9a-f]{12}$/);
+
+      const apply = await run(server, [
+        "scene-apply",
+        "--json",
+        JSON.stringify({
+          operation: "update",
+          sceneUuid: "Scene.scene-1",
+          scene: { name: "Renamed Via Ref" },
+        }),
+        "--read-ref",
+        readRef,
+        "--yes",
+      ]);
+      expect(apply.code, apply.stdout + apply.stderr).toBe(0);
+      expect(play.page.globals.game.scenes[0].name).toBe("Renamed Via Ref");
+
+      const imported = await run(
+        server,
+        [
+          "scene-import",
+          "--json",
+          JSON.stringify({ operation: "update", sourcePath: "scene.json", sceneUuid: "Scene.scene-1" }),
+          "--read-ref",
+          readRef,
+          "--yes",
+        ],
+        { cwd: directory }
+      );
+      expect(imported.code, imported.stdout + imported.stderr).toBe(0);
+      expect(imported.json.data.status).toBe("completed");
+      expect(play.page.globals.__LAST_SCENE_IMPORT__.readState).toMatchObject({
+        sceneUuid: "Scene.scene-1",
+      });
+    });
+  });
+});
+
+describe("mtcompat builder-source-attach", () => {
+  const plan = {
+    campaignId: "camp-1",
+    packIds: ["user.homebrew.module.items"],
+    packCount: 1,
+    dump: {
+      kind: "module",
+      moduleId: "homebrew-starforged",
+      title: "铸星武士",
+      version: "1.0.0",
+      files: { "module.json": "{}" },
+    },
+  };
+  const baseJson = JSON.stringify({
+    sourceUuids: ["Item.starforged-1"],
+    title: "铸星武士",
+    moduleId: "homebrew-starforged",
+  });
+
+  it("plans on play, imports via the lobby, attaches packs and returns to play", async () => {
+    await withFakeCdp([], async server => {
+      const play = addPlay(server);
+      const lobbyUrl = `${server.origin}/user-files/compat/lobby.html`;
+      const lobbyPage = fakeLobbyPage({ url: lobbyUrl });
+      const lobbyPageState = lobbyPage.globals;
+      const lobbyService = lobbyPageState.__MT_LOBBY_SERVICE__;
+      const realLobbyService = lobbyService;
+      lobbyService.lobbyImportStatus = async (args: Record<string, any>) => ({
+        jobId: String(args?.jobId ?? "job-77"),
+        preparationId: "prep-1",
+        kind: "module",
+        phase: "succeeded",
+        status: "succeeded",
+        terminal: true,
+        plan: null,
+        progress: { done: 1, total: 1, currentName: null },
+        currentItem: null,
+        failureCount: 0,
+        failures: [],
+        warnings: [],
+        error: null,
+        cleanup: null,
+        report: { kind: "module", succeeded: 1, failed: 0, packIds: ["user.homebrew.module.items"] },
+        startedAt: Date.now() - 10,
+        endedAt: Date.now(),
+        elapsedMs: 10,
+      });
+      lobbyService.builderSourceImportStart = async (args: Record<string, any>) => {
+        lobbyService.__calls.push({ action: "builderSourceImportStart", args });
+        lobbyService.__builderDump = args.dump;
+        return {
+          jobId: "job-77",
+          packIds: ["user.homebrew.module.items"],
+          campaignId: "camp-1",
+        };
+      };
+      void realLobbyService;
+
+      play.page.globals.__MT_AUTH__ = { access_token: "x" };
+      play.page.globals.__MT_LOBBY_SERVICE__ = { version: 6, protocolVersion: 6, dispatch: () => undefined };
+      const originalRuntime = play.page.globals.__MT_AGENT_RUNTIME__;
+      play.page.globals.__MT_AGENT_RUNTIME__ = async (
+        action: string,
+        args: unknown,
+        options: unknown
+      ) => {
+        if (action === "builderSourcePlan") {
+          play.page.globals.__LAST_BUILDER_PLAN_ARGS__ = args;
+          return { status: "completed", plan };
+        }
+        return originalRuntime(action, args, options);
+      };
+      play.page.globals.__MT_PLAY_EXIT__ = {
+        version: 1,
+        async navigateToLobby() {
+          // Simulate the real page swap: the target's page becomes the lobby page.
+          const target = server.targets.find(entry => entry.id === "play")!;
+          target.page = lobbyPage;
+          server.navigate("play", lobbyUrl);
+          return {
+            status: "completed",
+            from: { path: "/user-files/compat/play.html", campaignId: "c1" },
+            to: { path: "/user-files/compat/lobby.html" },
+            returnPlayUrl: play.url,
+          };
+        },
+      };
+
+      // Restore the play page when the CLI navigates back at the end.
+      let playPageRestored = false;
+      const lobbySetUrl = lobbyPage.setUrl.bind(lobbyPage);
+      lobbyPage.setUrl = (url: string): void => {
+        lobbySetUrl(url);
+        const target = server.targets.find(entry => entry.id === "play")!;
+        if (url === play.url && target.page !== play.page) {
+          target.page = play.page;
+          playPageRestored = true;
+        }
+      };
+
+      const result = await run(
+        server,
+        ["builder-source-attach", "--json", baseJson, "--yes"],
+        { timeoutMs: 30000 }
+      );
+      expect(result.code, result.stdout + result.stderr).toBe(0);
+      expect(result.json.data).toMatchObject({
+        status: "completed",
+        profile: "mtcompat",
+        jobId: "job-77",
+        packIds: ["user.homebrew.module.items"],
+      });
+      expect(result.json.data.plan).toMatchObject({ campaignId: "camp-1" });
+      expect(result.stdout).not.toContain("dump");
+      expect(play.page.globals.__LAST_BUILDER_PLAN_ARGS__).toEqual({
+        sourceUuids: ["Item.starforged-1"],
+        moduleId: "homebrew-starforged",
+        title: "铸星武士",
+      });
+      expect(lobbyService.__getCalls("builderSourceImportStart")).toHaveLength(1);
+      expect(lobbyService.__getCalls("lobbyCampaignPacksUpdate")).toHaveLength(1);
+      expect(lobbyService.__builderDump).toMatchObject({
+        kind: "module",
+        moduleId: "homebrew-starforged",
+        title: "铸星武士",
+      });
+      const updateArgs = lobbyService.__getCalls("lobbyCampaignPacksUpdate")[0].args as Record<string, any>;
+      expect(updateArgs).toMatchObject({
+        campaignId: "camp-1",
+        add: ["user.homebrew.module.items"],
+        remove: [],
+      });
+      const target = server.targets.find(entry => entry.id === "play")!;
+      expect(target.page).toBe(play.page);
+      expect(playPageRestored).toBe(true);
+      expect(target.url).toBe(play.url);
+    });
+  });
+
+  it("dry-run prints only the plan and never navigates", async () => {
+    await withFakeCdp([], async server => {
+      const play = addPlay(server);
+      const originalRuntime = play.page.globals.__MT_AGENT_RUNTIME__;
+      play.page.globals.__MT_AGENT_RUNTIME__ = async (
+        action: string,
+        args: unknown,
+        options: unknown
+      ) => {
+        if (action === "builderSourcePlan") {
+          return { status: "completed", plan };
+        }
+        return originalRuntime(action, args, options);
+      };
+      let navigated = false;
+      play.page.globals.__MT_PLAY_EXIT__ = {
+        version: 1,
+        async navigateToLobby() {
+          navigated = true;
+          return { status: "completed" };
+        },
+      };
+
+      const result = await run(server, ["builder-source-attach", "--json", baseJson, "--dry-run"]);
+      expect(result.code, result.stdout + result.stderr).toBe(0);
+      expect(result.json.data).toEqual({
+        status: "completed",
+        dryRun: true,
+        profile: "mtcompat",
+        plan: {
+          campaignId: "camp-1",
+          packIds: ["user.homebrew.module.items"],
+          packCount: 1,
+        },
+      });
+      expect(result.stdout).not.toContain("dump");
+      expect(navigated).toBe(false);
+      expect(server.targets.find(entry => entry.id === "play")?.url).toBe(play.url);
+    });
+  });
+
+  it("validates input and write guards", async () => {
+    await withFakeCdp([], async server => {
+      addPlay(server);
+      const invalid = await run(server, [
+        "builder-source-attach",
+        "--json",
+        JSON.stringify({ sourceUuids: ["Actor.nope"] }),
+        "--dry-run",
+      ]);
+      expect(invalid.json.error.code).toBe("INPUT_INVALID");
+
+      const tooMany = await run(server, [
+        "builder-source-attach",
+        "--json",
+        JSON.stringify({ sourceUuids: Array.from({ length: 21 }, (_, i) => `Item.item-${i}`) }),
+        "--dry-run",
+      ]);
+      expect(tooMany.json.error.code).toBe("INPUT_INVALID");
+
+      const noYes = await run(server, ["builder-source-attach", "--json", baseJson]);
+      expect(noYes.json.error.code).toBe("INPUT_INVALID");
+
+      const noGm = await run(server, [
+        "builder-source-attach",
+        "--json",
+        baseJson,
+        "--yes",
+        "--no-gm",
+      ]);
+      expect(noGm.json.error.code).toBe("INPUT_INVALID");
+
+      const both = await run(server, [
+        "builder-source-attach",
+        "--json",
+        baseJson,
+        "--yes",
+        "--dry-run",
+      ]);
+      expect(both.json.error.code).toBe("INPUT_INVALID");
+    });
+  });
+
+  it("rejects a planner rejection with its code", async () => {
+    await withFakeCdp([], async server => {
+      const play = addPlay(server);
+      const originalRuntime = play.page.globals.__MT_AGENT_RUNTIME__;
+      play.page.globals.__MT_AGENT_RUNTIME__ = async (
+        action: string,
+        args: unknown,
+        options: unknown
+      ) => {
+        if (action === "builderSourcePlan") {
+          return { status: "rejected", code: "ITEM_NOT_FOUND", message: "Item missing" };
+        }
+        return originalRuntime(action, args, options);
+      };
+      const result = await run(server, ["builder-source-attach", "--json", baseJson, "--yes"]);
+      expect(result.code).toBe(1);
+      expect(result.json.error.code).toBe("ITEM_NOT_FOUND");
+    });
+  });
+});
+
+describe("schema --help footers", () => {
+  for (const [name, expected] of [
+    ["content-search", '"documentType"'],
+    ["compendium-browse", '"type"'],
+    ["advancement-plan", '"characterLevel"'],
+    ["actor-create", '"source"'],
+    ["actor-read", '"actorUuid"'],
+    ["actor-edit", '"changes"'],
+    ["actor-grant-items", '"items"'],
+    ["actor-advance", '"choices"'],
+    ["scene-read", '"sceneUuid"'],
+    ["scene-apply", '"operation"'],
+    ["conditions-set", '"conditions"'],
+    ["image-apply", '"sourcePath"'],
+    ["scene-import", '"sourcePath"'],
+    ["page-eval", "--script-file"],
+    ["builder-source-attach", '"sourceUuids"'],
+  ] as const) {
+    it(`${name} --help prints JSON schema examples and a PowerShell-safe --json-file line`, async () => {
+      await withFakeCdp([], async server => {
+        const result = await run(server, [name, "--help"]);
+        expect(result.code).toBe(0);
+        expect(result.stdout).toContain(expected);
+        expect(result.stdout).toContain("--json-file payload.json");
+      });
+    });
+  }
+});
+
 describe("mtcompat scene read and apply", () => {
   it("updates a scene through the real runtime with a readState guard", async () => {
     await withFakeCdp([], async server => {
@@ -981,7 +1603,7 @@ describe("mtcompat page-eval", () => {
 });
 
 describe("mtcompat command routing", () => {
-  it("rejects execute-turn without --yes, login and page-reload", async () => {
+  it("rejects execute-turn without --yes and login on mtcompat", async () => {
     await withFakeCdp([], async server => {
       addPlay(server);
       const executeTurn = await run(server, ["execute-turn"]);
@@ -989,16 +1611,6 @@ describe("mtcompat command routing", () => {
 
       const login = await run(server, ["login"]);
       expect(login.json.error.code).toBe("LOGIN_REQUIRED");
-
-      const reload = await run(server, ["page-reload"]);
-      expect(reload.json.error.code).toBe("UNSUPPORTED_ON_MTCOMPAT");
-      expect(reload.json.error.alternatives).toEqual(["navigate"]);
-
-      const debug = await run(server, ["debug-eval", "--script", "return 1;"], {
-        env: { ARCANE_FVTT_DEBUG_EVAL: "1" },
-      });
-      expect(debug.json.error.code).toBe("UNSUPPORTED_ON_MTCOMPAT");
-      expect(debug.json.error.alternatives).toEqual(["page-eval"]);
     });
   });
 
@@ -1038,7 +1650,7 @@ describe("foundry regression", () => {
       const result = await run(server, ["doctor"], {
         env: { ARCANE_FVTT_PROFILE_OVERRIDES: "{}" },
       });
-      expect(result.json.error?.code).not.toBe("UNSUPPORTED_ON_MTCOMPAT");
+      expect(result.json.error?.code).not.toBe("CAPABILITY_UNAVAILABLE");
       expect(result.json.meta?.profile).toBeUndefined();
     });
   });

@@ -1,0 +1,110 @@
+{
+  "schemaVersion": 1,
+  "target": "desktop",
+  "skills": [
+    {
+      "name": "arcane-actor",
+      "domains": [
+        "actor"
+      ]
+    },
+    {
+      "name": "arcane-item-update",
+      "domains": [
+        "item"
+      ]
+    },
+    {
+      "name": "arcane-journal-update",
+      "domains": [
+        "journal"
+      ]
+    },
+    {
+      "name": "arcane-scene-encounter",
+      "domains": [
+        "scene-encounter"
+      ]
+    },
+    {
+      "name": "arcane-live-play",
+      "domains": [
+        "live-play"
+      ]
+    },
+    {
+      "name": "arcane-builder-source-attach",
+      "domains": [
+        "builder-source-attach"
+      ]
+    },
+    {
+      "name": "arcane-mt-campaigns",
+      "domains": [
+        "mt-campaigns"
+      ]
+    },
+    {
+      "name": "arcane-mt-packs",
+      "domains": [
+        "mt-packs"
+      ]
+    },
+    {
+      "name": "arcane-fvtt-ops",
+      "domains": [
+        "fvtt-ops"
+      ],
+      "description": "运维本机的 Foundry VTT(FVTT)服务器。当用户要求启动/停止/重启本地 Foundry、查看 FVTT 日志、排查端口 30000 占用、修复另一个数据目录的 options.json 端口/dataPath 冲突、切换或进入世界(world)、处理 options.json.lock 锁文件、或询问\"Foundry 起着没/能不能连上\"时使用。全新安装、升级、迁移机器、备份世界等场景改用 arcane-fvtt-setup;本 skill 只管既有实例的启停与排障。"
+    },
+    {
+      "name": "arcane-fvtt-mods",
+      "domains": [
+        "fvtt-mods"
+      ],
+      "description": "构建、安装、升级或检查本机 Foundry VTT 模块。当用户提供已准备的模块构建文件、本地模块 ZIP 或 module.json URL，要求生成安装包、安装/升级 mod、检查镜像更新、安装 dnd5e 或镜像发布的世界（含 Arcane Demo 与奥法世界授权世界包）、本地 .zip 世界包离线直装、修复 invalidLocal 双层嵌套模块目录、或询问有哪些可下载的世界及某世界简介/时长/人数/兼容性时使用。用户只报 mod 名字或给出 GitHub/GitLab 仓库链接时用 foundry_module_prepare 走镜像发现流（URL 可整条直查）。构建和本地包检查离线完成，远端内容统一走 arcane mirror；Foundry Core 安装不属于本 skill。"
+    },
+    {
+      "name": "arcane-fvtt-setup",
+      "domains": [
+        "fvtt-setup"
+      ],
+      "description": "在本机 Windows/macOS 或远程 Linux 服务器上安装、修复、升级、迁移 Foundry VTT 13，或部署、接管云服务器上的 FVTT。用户说\"帮我装 Foundry/FVTT\"\"从零部署\"\"重装/升级\"\"迁移到新机器\"，或\"我买了台服务器/阿里云/腾讯云 ECS，帮我把 Foundry 装上去\"\"部署到服务器\"\"连上我的服务器\"，或提供 Foundry ZIP/EXE/DMG/timed URL 时使用。本机既有实例的日常启停、日志与端口排障改用 arcane-fvtt-ops；服务器实例由本 skill 的 server 轨道接管运维；模组管理归 arcane-fvtt-mods。"
+    },
+    {
+      "name": "arcane-compendium-discovery",
+      "domains": [
+        "compendium-discovery"
+      ],
+      "description": "当用户寻找、比较或选择公开的合集包、Compendium 或内容包，且尚未提供仓库或下载链接时使用。“合集包”是一种内容集合，可用于 Foundry VTT / FVTT，也可用于奥法地图等兼容 FVTT 合集包的平台；用户只说“找合集包”或“找内容资源”而未提平台时也应使用。通过 GitHub topics 和仓库元数据进行只读发现，再按目标平台、规则系统、版本和语言筛选；不查询运行中游戏或战役内的条目/UUID，不直接下载、安装或导入。"
+    },
+    {
+      "name": "arcane-file-reader",
+      "domains": [
+        "file-reader"
+      ],
+      "description": "读取用户给的 PDF、Word（.docx）或 Excel（.xlsx/.xls）文档时使用，包括 Excel 角色卡、规则书、剧本与资料。统一优先用 MinerU（mineru-open-api）解析成 Markdown 再阅读；它现已支持这些格式，大胆调用，不手写解析、不猜内容。解析后按用途转交：模组 PDF 接 arcane-module-reader 建资料库，角色卡接 arcane-actor 建档。纯文本与图片直接 read，不用本 skill。"
+    },
+    {
+      "name": "arcane-module-reader",
+      "domains": [
+        "module-reader"
+      ],
+      "description": "阅读和整理 TRPG/D&D 模组 PDF，将其保存为按实际章节拆分、带 Obsidian 双向导航的 Markdown 资料库，基于资料库回答模组问题，并在建库后提议生成几张关键 Mermaid 图解（剧情骨架/线索流向/NPC 关系/地点拓扑）帮助 DM 快速看懂模组结构。当用户要求“读模组”、导入模组 PDF、建立 Obsidian 模组资料库、查询已导入模组的剧情/人物/地点/遭遇、核对模组原文或索要模组的人物/线索/地图图解时使用。模组 PDF 的解析（MinerU）交给 arcane-file-reader，本 skill 从分章建库开始。普通的一次性 PDF 转换、OCR 或摘要不使用本 skill。"
+    },
+    {
+      "name": "arcane-module-style-marking",
+      "domains": [
+        "module-style-marking"
+      ],
+      "description": "当 MinerU 解析模组 PDF 丢失了排版样式信息（如朗读用的蓝色斜体、给 DM 的绿底设计边栏）时，用「语义锚点 + bbox 版面几何」两类替代信号重建样式归属，并以 Obsidian callout 形式标注到已拆分的 Markdown 章节库中。适用于 arcane-module-reader 建库之后的样式增强；含安全写入管线（先断言后写入、时间戳备份、剥除比对核验）和遗留项人工确认清单的做法。"
+    },
+    {
+      "name": "arcane-module-to-fvtt",
+      "domains": [
+        "module-to-fvtt"
+      ],
+      "description": "把已建立 Obsidian 资料库的 D&D 5e 模组系统性维护进 Foundry VTT 世界。当用户要求\"把模组做进/维护进 Foundry/FVTT\"、\"建世界\"、\"同步模组内容到 FVTT\"，或提供模组资料库要求建场景/怪物/预设卡/速查卡时使用。前置条件：模组资料库已由 arcane-module-reader 建成。单个角色的修补用 arcane-actor；服务器安装运维用 arcane-fvtt-setup/ops；本 skill 只管内容建设工程。"
+    }
+  ]
+}

@@ -53,7 +53,7 @@ const REQUIRED_MARKERS = new Map([
     "EPIPE",
     "用户明确授权",
   ]],
-  ["skills/prep/arcane-actor-update/SKILL.md", [
+  ["skills/prep/arcane-actor/SKILL.md", [
     "不拿另一版顶替",
     "arcane-assets",
     "foundry_module_prepare",
@@ -62,11 +62,21 @@ const REQUIRED_MARKERS = new Map([
     "ring.subject.texture",
     "保持 `img`、原型和存量 Token 图像不变",
     "本身不下载或安装",
-    "https://github.com/tanis90/arcanedesk-fvtt-mods",
     "镜像未收录不等于画库不存在",
     "type/style/attrs/tags/name/name_zh/desc/desc_zh",
     "原始 `.svg` 不传给 `foundry_image`",
     "advance 与授予前必须",
+    "type: \"npc\"",
+    "type: \"character\"",
+    "equipped: true",
+    "icons/",
+    "绝不要",
+  ]],
+  ["skills/prep/arcane-actor/references/dnd5e-data-pitfalls.md", [
+    "system.skills.<key>.ability",
+    "ac.calc",
+    "flat",
+    "system.attributes.movement.walk",
   ]],
   ["skills/prep/arcane-item-update/SKILL.md", [
     "map_api_search({ prefix: \"game.items\" })",
@@ -77,6 +87,17 @@ const REQUIRED_MARKERS = new Map([
     "arcane-builder-source-attach",
     "map_builder_source_attach",
     "不复制那门职业",
+    "system.activities",
+    "dnd5e-activity-eval.md",
+  ]],
+  ["skills/prep/arcane-item-update/references/dnd5e-activity-eval.md", [
+    "type: \"attack\"",
+    "type: \"save\"",
+    "statuses: [\"restrained\"]",
+    "type: \"reaction\"",
+    "type: \"utility\"",
+    "ItemGrant",
+    "level: 3",
   ]],
   ["skills/prep/arcane-builder-source-attach/SKILL.md", [
     "map_builder_source_attach",
@@ -91,6 +112,10 @@ const REQUIRED_MARKERS = new Map([
     "页面往返与统一写入门",
     "readback: failed",
     "game.ready",
+    "world.homebrew-builder",
+    "CompendiumCollection.createCompendium",
+    "ownership: { PLAYER: \"OBSERVER\", ASSISTANT: \"OWNER\" }",
+    "绝不能写数字",
   ]],
   ["skills/prep/arcane-builder-source-attach/references/userpack-data-spec.md", [
     "五种 advancement 根 Item",
@@ -114,6 +139,27 @@ const REQUIRED_MARKERS = new Map([
     "不等于已经在玩家屏幕弹窗展示",
     "foundry_image",
   ]],
+  ["skills/prep/arcane-scene-encounter/SKILL.md", [
+    "map_scene_import",
+    "scene.createEmbeddedDocuments(\"AmbientLight\"",
+    "scene.update({ tokenVision: true, \"fog.exploration\": true })",
+    "fog: { exploration: true }",
+    "lights: [{",
+    "active: false",
+    "foundry_scene_apply",
+    "actor.effects",
+    "tokens: { update:",
+  ]],
+  ["skills/prep/arcane-live-play/SKILL.md", [
+    "foundry_static_context",
+    "foundry_play_context(view=turn)",
+    "foundry_execute_action",
+    "CONFIG.Combat.documentClass.create",
+    "createEmbeddedDocuments(\"Combatant\"",
+    "combat.rollAll",
+    "combat.startCombat",
+    "combat.activate()",
+  ]],
   ["skills/prep/arcane-file-reader/SKILL.md", [
     "mineru-open-api",
     "cdn-mineru.openxlab.org.cn",
@@ -122,34 +168,31 @@ const REQUIRED_MARKERS = new Map([
     ".xlsx",
     "那一次提问",
     "arcane-module-reader",
-    "arcane-actor-update",
+    "arcane-actor",
   ]],
-  ["skills/prep/arcane-mt-lobby/SKILL.md", [
-    "大厅写入前必读",
+  ["skills/prep/arcane-mt-campaigns/SKILL.md", [
+    "复用当前 URL 的 origin",
     "activatedTools",
     "action/workflow/job",
-    "arcane-world-create",
-    "arcane-world-import",
-    "arcane-mt-packs",
     "OPERATION_KIND_UNSUPPORTED",
-  ]],
-  ["skills/prep/arcane-world-create/SKILL.md", [
     "lobbyCampaignCreate",
     "lobbyRulesetsList",
     "map_api_search",
     "map_api_call",
     "kind: \"action\"",
     "不走 `map_api_call`",
-    "先用原生 `read` 读取 `arcane-mt-lobby/SKILL.md`",
-    "复用当前 URL 的 origin",
-  ]],
-  ["skills/prep/arcane-world-import/SKILL.md", [
-    "先用原生 `read` 读取 `arcane-mt-lobby/SKILL.md`",
-    "复用当前 URL 的 origin",
+    "map_lobby_return",
+    "map_lobby_import_start",
+    "map_lobby_import_job",
+    "不要停下来重复追问",
+    "arcane-mt-packs",
   ]],
   ["skills/prep/arcane-mt-packs/SKILL.md", [
-    "先用原生 `read` 读取 `arcane-mt-lobby/SKILL.md`",
     "复用当前 URL 的 origin",
+    "lobbyPacksList",
+    "lobbyCampaignPacksUpdate",
+    "lobbyPacksDelete",
+    "不是先读",
   ]],
   ["skills/prep/arcane-compendium-discovery/SKILL.md", [
     "用户只说“找合集包”或“找内容资源”而未提平台时也应使用",
@@ -257,6 +300,43 @@ function toolExample(source, toolName) {
   assert.ok(match, `Missing ${toolName} example`);
   return match[1];
 }
+
+test("ops skill documents multi-instance dataPath command-line inspection and offline options.json port repair", () => {
+  const content = readFileSync(path.join(appRoot, "skills/prep/arcane-fvtt-ops/SKILL.md"), "utf8");
+  for (const marker of [
+    "ARCANE_FVTT_NODE",
+    "Windows PowerShell",
+    "Get-NetTCPConnection",
+    "Start-Process",
+    "taskkill.exe /PID",
+    "EPIPE",
+    "用户明确授权",
+    "--dataPath",
+    "CommandLine",
+    "options.json",
+    "\"port\"",
+  ]) {
+    assert.ok(content.includes(marker), `arcane-fvtt-ops missing marker: ${marker}`);
+  }
+});
+
+test("mods skill documents offline local zip world install and invalidLocal nested cleanup", () => {
+  const content = readFileSync(path.join(appRoot, "skills/prep/arcane-fvtt-mods/SKILL.md"), "utf8");
+  for (const marker of [
+    "仅在 `web_search` 已在当前工具列表激活时",
+    "world.json",
+    "Data/worlds/<world.id>/",
+    "..",
+    "invalidLocal",
+    "Data/.arcane-mod-backups/modules/",
+    "Data/modules/<module.id>/",
+    "arcane-dnd5e-2014-automation",
+    "https://arcane-package.oss-cn-beijing.aliyuncs.com/index.json",
+    "https://dl.arcanedesk.app/mods/index-en.json",
+  ]) {
+    assert.ok(content.includes(marker), `arcane-fvtt-mods missing marker: ${marker}`);
+  }
+});
 
 test("journal examples execute native writes with HTML on both runtimes", async () => {
   const source = readFileSync(path.join(appRoot, "skills/prep/arcane-journal-update/SKILL.md"), "utf8");

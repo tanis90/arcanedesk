@@ -15,6 +15,7 @@
 // 环境变量(或 ~/.ossutil/arcane-release.conf 的 [ArcaneDeskRelease] 段),
 // intl 用 CF_ACCOUNT_ID / R2_ACCESS_KEY_ID / R2_SECRET_ACCESS_KEY。
 
+import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import { checkModuleBuilderVendor } from "./vendor-module-builder.mjs";
 import fsp from "node:fs/promises";
@@ -216,7 +217,11 @@ async function main() {
       throw new Error(`bundle.json minAppVersion is not a three-part version: ${minAppVersion}`);
     }
 
-    // 本地静态门禁先行:bundle 必须自包含(可脱离 app 树运行),再谈网络与上传。
+    // 本地静态门禁先行:skills-src 必须零漂移且通过编译契约校验,bundle 必须自包含。
+    const repoSkillCompiler = path.resolve(desktopRoot, "..", "..", "scripts", "build-unified-skills.mjs");
+    if (fs.existsSync(repoSkillCompiler)) {
+      execFileSync(process.execPath, [repoSkillCompiler, "--check"], { stdio: "inherit" });
+    }
     const entries = await collectSkillFiles(skillsDir);
     await checkModuleBuilderVendor();
     await assertSkillsSelfContained(skillsDir, entries);

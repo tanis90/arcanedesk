@@ -48,7 +48,7 @@ bump 钉版时两边同步。
 
 **内容安装一律走 arcane mirror**：Demo 环境（world + 环境 profile 解析出的
 system/modules）默认安装，不单独询问——统一按 `arcane-fvtt-mods` 的
-[references/demo-world.md](../arcane-fvtt-mods/references/demo-world.md) 流程执行；本机在
+`arcane-fvtt-mods` 的 `references/demo-world.md` 流程执行；本机在
 Core 验收后接 world-inspect → staging → 提交，服务器由镜像入口脚本首启自动完成
 （从 region mod 索引下载，字节级校验同源）。mirror 未收录的 mod 给一次大白话风险
 提示（话术见 arcane-fvtt-mods）。禁止混链校验；不使用代理池或第三方镜像。
@@ -102,3 +102,13 @@ Core 始终由用户从其 Purchased Licenses 页面提供。
   CDP 调试端口。
 - 不把 App 安装目录当成可写 Data 目录；不打印 license key、完整 `options.json`
   或凭据。
+
+---
+
+<!-- target adapter: desktop -->
+
+## 桌面端（ArcaneDesk）工具对齐
+
+- 运行时契约：`ARCANE_FVTT_NODE` 与 `ARCANE_FVTT_DISTRIBUTION_FILE` 由 App 在会话启动前准备；安装细节按 local / server 轨道读取 `references/`。
+- 本机安装在 Core 验收后接 `arcane-fvtt-mods` 的 `../arcane-fvtt-mods/references/demo-world.md` 流程；服务器轨道由镜像入口脚本首启自动完成。
+- 参考：`references/local-install.md`、`references/server-deploy.md`、`references/windows-install.md`、`references/macos-install.md`。

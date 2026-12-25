@@ -31,7 +31,7 @@ const servers: TestServer[] = [];
 
 const defaultFiles: Record<string, string> = {
   "arcane-cli-shared/SKILL.md": "# shared\n",
-  "arcane-cli-mtcompat-lobby/SKILL.md": "# lobby\n",
+  "arcane-cli-mt-campaigns/SKILL.md": "# campaigns\n",
 };
 
 async function temporaryDirectory(): Promise<string> {
@@ -167,7 +167,7 @@ describe("setup skills read model", () => {
   it("reports an uninstalled directory and a newer remote revision", async () => {
     const cwd = await temporaryDirectory();
     const skillsDirectory = join(cwd, "skills");
-    const server = await startServer(remoteRoutes(3));
+    const server = await startServer(remoteRoutes(4));
 
     const result = await runCli(["setup", "--json"], {
       port: 1,
@@ -180,8 +180,8 @@ describe("setup skills read model", () => {
     expect(skills.installedRevision).toBe(0);
     expect(skills.installedValid).toBe(true);
     expect(skills).not.toHaveProperty("installedReason");
-    expect(skills.latestRevision).toBe(3);
-    expect(skills.bundledRevision).toBe(2);
+    expect(skills.latestRevision).toBe(4);
+    expect(skills.bundledRevision).toBe(4);
     expect(skills.minCliVersion).toBe("0.1.0");
     expect(skills.updateAvailable).toBe(true);
     expect(skills.pullAllowed).toBe(true);
@@ -198,7 +198,7 @@ describe("setup skills read model", () => {
     const cwd = await temporaryDirectory();
     const skillsDirectory = join(cwd, "skills");
     await installSkills(skillsDirectory, 2);
-    const server = await startServer(remoteRoutes(3));
+    const server = await startServer(remoteRoutes(4));
 
     const result = await runCli(["setup", "--json"], {
       port: 1,
@@ -210,8 +210,8 @@ describe("setup skills read model", () => {
       directory: skillsDirectory,
       installedRevision: 2,
       installedValid: true,
-      latestRevision: 3,
-      bundledRevision: 2,
+      latestRevision: 4,
+      bundledRevision: 4,
       minCliVersion: "0.1.0",
       updateAvailable: true,
       pullAllowed: true,
@@ -264,7 +264,7 @@ describe("setup skills read model", () => {
     const cwd = await temporaryDirectory();
     const skillsDirectory = join(cwd, "skills");
     await installSkills(skillsDirectory, 2);
-    const server = await startServer(remoteRoutes(3, "9.0.0"));
+    const server = await startServer(remoteRoutes(4, "9.0.0"));
 
     const result = await runCli(["setup", "--json"], {
       port: 1,
@@ -274,7 +274,7 @@ describe("setup skills read model", () => {
     expect(result.code).toBe(0);
     expect(result.json.data.skills).toMatchObject({
       installedRevision: 2,
-      latestRevision: 3,
+      latestRevision: 4,
       minCliVersion: "9.0.0",
       updateAvailable: false,
       pullAllowed: false,
@@ -298,8 +298,8 @@ describe("setup skills read model", () => {
       installedRevision: 2,
       installedValid: true,
       latestRevision: null,
-      bundledRevision: 2,
-      minCliVersion: "0.1.0",
+      bundledRevision: 4,
+      minCliVersion: "0.3.1",
       updateAvailable: false,
       pullAllowed: false,
     });
@@ -312,7 +312,7 @@ describe("setup skills read model", () => {
     const skillsDirectory = join(cwd, "skills");
     await mkdir(skillsDirectory);
     await writeFile(join(skillsDirectory, ".arcane-skill-manifest.json"), "{not json");
-    const server = await startServer(remoteRoutes(3));
+    const server = await startServer(remoteRoutes(4));
 
     const result = await runCli(["setup", "--json"], {
       port: 1,
@@ -334,7 +334,7 @@ describe("setup skills read model", () => {
     const skillsDirectory = join(cwd, "skills");
     await installSkills(skillsDirectory, 2);
     await writeFile(join(skillsDirectory, "arcane-cli-shared", "SKILL.md"), "# tampered\n");
-    const server = await startServer(remoteRoutes(3));
+    const server = await startServer(remoteRoutes(4));
 
     const result = await runCli(["setup", "--json"], {
       port: 1,
@@ -362,7 +362,7 @@ describe("setup skills read model", () => {
         files: [{ path: "../escape", sha256: "a".repeat(64) }],
       })
     );
-    const server = await startServer(remoteRoutes(3));
+    const server = await startServer(remoteRoutes(4));
 
     const result = await runCli(["setup", "--json"], {
       port: 1,
@@ -379,7 +379,7 @@ describe("setup skills read model", () => {
     const skillsDirectory = join(cwd, "skills");
     await mkdir(skillsDirectory);
     await writeFile(join(skillsDirectory, "keep.txt"), "keep");
-    const server = await startServer(remoteRoutes(3));
+    const server = await startServer(remoteRoutes(4));
 
     const result = await runCli(["setup", "--json"], {
       port: 1,
@@ -397,7 +397,7 @@ describe("setup skills read model", () => {
     const skillsDirectory = join(cwd, "skills");
     await installSkills(skillsDirectory, 2);
     const before = await snapshotTree(skillsDirectory);
-    const server = await startServer(remoteRoutes(3));
+    const server = await startServer(remoteRoutes(4));
 
     const result = await runCli(["setup", "--json"], {
       port: 1,

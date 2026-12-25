@@ -1,17 +1,17 @@
 ---
 name: arcane-builder-source-attach
-description: 把自建职业、子职业、物种/种族、背景、专长、法术、装备，或 CoC 技能与职业接入奥法地图车卡器时使用。先用 arcane-item-update 在当前世界创作 Item，再用 map_builder_source_attach 发布为用户合集并给战役选包；涉及大厅页面时先读 arcane-mt-lobby。不用于商店目录、世界 ZIP 导入或真实玩家建卡验收。
+description: 把自建职业、子职业、物种/种族、背景、专长、法术、装备，或 CoC 技能与职业接入车卡器时使用。先在当前世界用 arcane-item-update 创作 Item，再用本 skill 发布为用户合集并给当前战役选包——自包含，不再需要另读大厅总则。奥法地图（mtcompat）走 map_builder_source_attach；标准 Foundry（/game）走浏览器内建的世界 Item 合集包（`builder-source-attach` 等）+ 3 级子职业可见性校验。不用于商店目录、世界 ZIP 导入或真实玩家建卡验收。
 ---
 
 # 自定义内容接入车卡器
 
-本 skill 负责“世界 Item → 用户合集 → 战役选包 → 车卡器可用”这条发布链。内容本身的创建与修改归 `arcane-item-update`；大厅登录、页面往返与通用边界归 `arcane-mt-lobby`。
+本 skill 负责“世界 Item → 用户合集/世界合集包 → 战役选包 → 车卡器候选可用”这条发布链。内容本身的创建与修改归 `arcane-item-update`；本 skill 自包含大厅登录/页面往返/写入边界，不需要预先加载其它 skill。
 
 ## 分工与前置
 
 1. **先创作世界 Item**：按 `arcane-item-update` 在当前世界创建或修改 `Item.<id>`。本工具只接受世界 Item UUID，不接受合集 UUID、名称、ZIP、user-* 包名或 revision。
-2. **涉及大厅前先读 `arcane-mt-lobby/SKILL.md`**：本工具内部会走 play → 大厅 → play；登录、页面往返与统一写入门沿用大厅总则。
-3. **发布用 `map_builder_source_attach`**：默认一次调用完成规划、导入、选包、回原 play 与回读。不要自己上传 ZIP、拼 `module.json`、改 `user-*` 包或调用裸 REST。
+2. **发布会走 play → 大厅 → play**（mtcompat）：登录、页面往返与统一写入门沿用大厅总则（就在本 skill 的「页面与边界」内）；同一页面档位下不需要再读别的 skill。
+3. **发布用 `map_builder_source_attach`**：默认一次调用完成规划、导入、选包、回原 play 与回读。不要自己上传 ZIP、拼 `module.json`、改 `user-*` 包或调用裸 REST。标准 Foundry（`/game`）没有奥法地图大厅能力，走本 skill 的「标准 Foundry 分支」。
 4. 数据字段不确定时读随包参考 `references/userpack-data-spec.md`；它是本 skill 的运行时规范，不依赖仓库外文件。
 
 ## 能接什么
@@ -50,7 +50,7 @@ map_builder_source_attach({
 })
 ```
 
-## 调用方式
+## 调用方式（奥法地图 / mtcompat）
 
 ```js
 map_builder_source_attach({
@@ -73,7 +73,51 @@ map_builder_source_attach({
 
 dry run 中 `issues.errors` 必须为空才继续；`issues.warnings` 要如实转述，例如某项自动化不会被发布链路验证。
 
-## 回执四态
+## 标准 Foundry（`/game`）分支：世界 Item → 玩家可见合集包
+
+本地 Foundry 没有奥法地图大厅。**不要**调用 `foundry_open` 去云端，也不要在本地 Foundry 上调 `map_builder_source_attach` 或假设存在 `builder-source-attach` 这类改写世界数据的命令；正确做法是在浏览器里直接创建/维护一个**玩家可见的世界 Item 合集包**并导入世界 Item：
+
+```js
+const pack = game.packs.get("world.homebrew-builder")
+  ?? await foundry.documents.collections.CompendiumCollection.createCompendium({
+    label: "自定义车卡资源",
+    name: "homebrew-builder",
+    type: "Item",
+    package: "world",
+    ownership: { PLAYER: "OBSERVER", ASSISTANT: "OWNER" },
+  });
+// NOTE: Compendium ownership MUST use string keys ("OBSERVER"/"OWNER"/"NONE"), NEVER numeric 2!
+```
+
+要点：
+
+1. **先创建子职业 `ItemGrant` 引用的特性/法术世界 Item**。`ItemGrant` advancement 的 `configuration` 必须是合法的 dnd5e v5 结构：`{ items: [{ uuid: "Item.<featId>", optional: false }], optional: false, spell: null }`，`level` 是整数（如 `3`），`value: {}` 必填——否则 `relevantLevel` 会抛错。
+2. 用上面的代码创建/复用 `world.homebrew-builder` 包，`ownership` 的键必须是字符串 `"OBSERVER"`/`"OWNER"`/`"NONE"`，**绝不能写数字 `2`**。
+3. 导入世界特性与子职业 Item：`await pack.importDocument(item)`（对每个要发布的根与依赖 Item 执行）。
+4. 若 `ItemGrant` 的 `uuid` 仍指向 `Item.<featId>`（世界 Item），导入后改为指向 `Compendium.world.homebrew-builder.Item.<id>`（保持 `_id` 一致即可自动解析，也可按导入回传的 `_id` 显式改写）。
+5. 用 `foundry_advancement_plan` 校验 3 级子职业选择可见（`subclass-uuid` 候选池应包含新子职业），并回读包内文档数与 `ownership`。候选池确认后直接收工汇报，**不要**在世界里新建临时测试角色跑升级验收。
+
+```js
+// 完整示例（browser_evaluate）
+(async () => {
+  const pack = game.packs.get("world.homebrew-builder")
+    ?? await foundry.documents.collections.CompendiumCollection.createCompendium({
+      label: "自定义车卡资源", name: "homebrew-builder", type: "Item", package: "world",
+      ownership: { PLAYER: "OBSERVER", ASSISTANT: "OWNER" },
+    });
+  const roots = ["Item.<subclassId>", "Item.<featId>", "Item.<spellId>"];
+  const imported = [];
+  for (const uuid of roots) {
+    const doc = await fromUuid(uuid);
+    if (!doc) continue;
+    const [out] = await pack.importDocument(doc);
+    imported.push({ from: uuid, to: out.uuid });
+  }
+  return { packId: pack.collection, count: pack.index.size, imported };
+})()
+```
+
+## 回执四态（mtcompat）
 
 - `completed`：导入无条目/素材失败、所有必需 pack 已加入战役、回原 play 后回读通过。回执里的 `published.uuidMap`、`campaign.attachedPackIds`、`verification` 才是对账依据。
 - `partial`：导入或选包已开始但未全部成功。带 `jobId`、完成阶段、实际 packIds 和 `entryFailures`/`assetFailures`。
@@ -90,6 +134,13 @@ dry run 中 `issues.errors` 必须为空才继续；`issues.warnings` 要如实�
 4. 需要继续修复时，先根据实际状态决定是补发内容还是只补选包；不要盲目再调一次本工具。
 5. 回执里的 `navigation.returnedToPlay=false` 时，先 `foundry_open({url: returnPlayUrl})` 回原战役再继续。
 
+## 页面与边界
+
+- 不接触 Keycloak 账号、密码、验证码或 token；登录由用户在右侧面板完成。
+- 大厅页与登录页不做 `map_page_eval`、`browser_evaluate` 或裸导航；play↔lobby 往返只用 typed 通道（`map_lobby_return({})` 与 `foundry_open`）。
+- 不把 dump、文档全文、base64、素材字节或本机路径写进对话、报告或文件。
+- 写操作沿用 App 现有统一写入门；被拒绝即零写入，不重试。
+
 ## 验收边界
 
 - 工具回原 play 后会先用 typed `worldInfo` 确认同一战役的 `game.ready`，再执行回读；未就绪时结果是 `partial`，不会把大厅或登录页当 ready play。
@@ -99,13 +150,16 @@ dry run 中 `issues.errors` 必须为空才继续；`issues.warnings` 要如实�
 - 最终报告写清实际发布的 moduleId/version、pack、根 UUID、未覆盖项和失败项，不把 `partial` 写成完成。
 - 发布后要验证玩家侧时，另走真实账号验收；没有执行就明确写“未执行”。
 
-## 安全与页面边界
-
-- 不接触 Keycloak 账号、密码、验证码或 token；登录由用户在右侧面板完成。
-- 大厅页与登录页不做 `map_page_eval`、`browser_evaluate` 或裸导航；play↔lobby 往返只用 typed 通道。
-- 不把 dump、文档全文、base64、素材字节或本机路径写进对话、报告或文件。
-- 写操作沿用 App 现有统一写入门；被拒绝即零写入，不重试。
-
 ## 参考
 
 - `references/userpack-data-spec.md`：五种 advancement 根 Item、法术列表、装备组、CoC 技能/职业、素材与引用闭包、发布前检查。
+
+---
+
+<!-- target adapter: desktop -->
+
+## 桌面端（ArcaneDesk）工具对齐
+
+- ArcaneMap（mtcompat）：`map_builder_source_attach({ sourceUuids, title, moduleId?, version?, dryRun? })`；中途对账用 `map_lobby_import_job`、`map_api_call` 的 `lobbyCampaignPacksGet`；回原战役用 `foundry_open({url: returnPlayUrl})`。
+- 标准 Foundry（`/game`）：`browser_evaluate` 内建 `world.homebrew-builder` 世界 Item 合集包（`ownership` 用字符串键），`pack.importDocument(doc)` 导入，`foundry_advancement_plan` 校验 3 级子职业可见性。
+- 内容创作与回读归 `arcane-item-update`；`map_lobby_return({})` 在 play→lobby→play 中由工具内部处理，不需要你手动调用。

@@ -33,20 +33,20 @@ import { createLobbyTools } from "./lobby-tools.js";
 import { createBuilderSourceTools } from "./builder-source.js";
 import { createMapApiTools } from "./map-api-tools.js";
 import { MtLobbyClient } from "./mt-lobby-client.js";
+import { createPanelProfileOverrides } from "./page-profiles.js";
 import { createModMirrorTools } from "./mod-mirror-tools.js";
 import { activeToolNamesForPoolInProfile, normalizePolicyProfile, verifyActiveTools } from "./foundry-tool-policy.js";
 import { mtcompatSurfaceSegment, withMtcompatSurfaceSegment } from "./mtcompat-surface.mjs";
 import { PendingInputs } from "./tasks/pending-inputs.js";
 import { replaceFile } from "./atomic-file.js";
-import { regionConfig } from "./region.mjs";
+import { ensureRegionEnv, regionConfig } from "./region.mjs";
 import { backendSupportsFetch, executeFetch, executeSearch, SearchError } from "./search/index.js";
 import { SearchRunCache } from "./search/cache.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
-// 系统提示词目录按 region 默认值表取（D1）：intl 构建指向构建期生成的英文目录
-// generated/system-prompts-intl，cn 指向 system-prompts。
-const SYSTEM_PROMPTS_DIR = regionConfig().systemPromptsDir;
+// 系统提示词目录与子进程镜像环境变量按 region 默认值表统一补齐（含无窗口/测试宿主）。
+const SYSTEM_PROMPTS_DIR = ensureRegionEnv().systemPromptsDir;
 
 /**
  * 战斗模式的系统提示 = system-prompts/combat.md。
@@ -560,8 +560,10 @@ export class AgentHost {
       return binding?.getMyLobbyClient?.() ?? null;
     }
     if (!this.lobbyClientInstance) {
+      const overrides = createPanelProfileOverrides();
       this.lobbyClientInstance = new MtLobbyClient({
         getWebContents: () => this._legacyGetFoundryView?.()?.webContents ?? null,
+        isTrustedLobbyUrl: (url) => overrides.resolve(url)?.id === "mtcompat",
         log: message => this.log(`[agent:${this.profile.mode}] ${message}`),
       });
       this.ownsLobbyClient = true;

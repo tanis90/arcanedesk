@@ -3,6 +3,8 @@
 // The manifest is the offline reference used by `arcanedesk-cli skill pull --offline`
 // and `skill list`; it must stay in sync with skills/bundle.json and package.json.
 
+import { execFileSync } from "node:child_process";
+import fs from "node:fs";
 import fsp from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -13,10 +15,14 @@ import {
 } from "./cli-skills-lib.mjs";
 
 const packageDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const repoSkillCompiler = path.resolve(packageDir, "..", "..", "scripts", "build-unified-skills.mjs");
 const skillsDir = path.join(packageDir, "skills");
 const outputDir = path.join(packageDir, "dist", "skills-baseline");
 
 async function main() {
+  if (fs.existsSync(repoSkillCompiler)) {
+    execFileSync(process.execPath, [repoSkillCompiler, "--check"], { stdio: "inherit" });
+  }
   const packageJson = JSON.parse(await fsp.readFile(path.join(packageDir, "package.json"), "utf8"));
   if (typeof packageJson.version !== "string" || !/^\d+\.\d+\.\d+$/.test(packageJson.version)) {
     throw new Error("packages/fvtt-cli/package.json has no valid version");

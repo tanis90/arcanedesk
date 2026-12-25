@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { createFakePage } from "./testing/fake-page.js";
+import { fakeFoundryPage } from "./testing/fixtures/fake-foundry-page.js";
 import { FakeCdpServer } from "./testing/fake-cdp-server.js";
 import { fakeLobbyPage } from "./testing/fixtures/fake-lobby-page.js";
 import { fakePlayPage } from "./testing/fixtures/fake-play-page.js";
@@ -67,6 +68,17 @@ function addFoundryTarget(server: FakeCdpServer, id = "game", data?: string): st
     page: createFakePage({ kind: "other", url }),
     ...screenshotSpec(data),
   });
+  return url;
+}
+
+function addFoundryWorldTarget(server: FakeCdpServer, id = "game"): string {
+  const url = `http://localhost:${server.port}/game`;
+  const world = fakeFoundryPage({
+    url,
+    actors: [{ id: "a1", name: "Goblin Scout", type: "npc" }],
+    scenes: [{ _id: "s1", name: "Tavern", active: true, tokens: [] }],
+  });
+  server.addTarget({ id, url, title: "Foundry", page: world.page });
   return url;
 }
 
@@ -149,19 +161,18 @@ describe("cli mtcompat routing", () => {
     });
   });
 
-  it("rejects foundry-only commands on mtcompat with alternatives", async () => {
+  it("removes deprecated v1 Foundry-only commands from the CLI surface", async () => {
     await withFakeCdp([], async server => {
       addPlayTarget(server);
 
-      const result = await runCli(["actor-search", "--query", "x"], {
-        port: server.port,
-        cwd: packageDirectory,
-      });
-
-      expect(result.code).toBe(1);
-      expect(result.json.ok).toBe(false);
-      expect(result.json.error.code).toBe("UNSUPPORTED_ON_MTCOMPAT");
-      expect(result.json.error.alternatives).toContain("content-search");
+      for (const removed of ["start-combat", "actor-search", "actor-get", "scene-snapshot", "debug-eval", "page-reload"]) {
+        const result = await runCli([removed], {
+          port: server.port,
+          cwd: packageDirectory,
+        });
+        expect(result.code).toBe(2);
+        expect(result.stderr).toContain(`unknown command '${removed}'`);
+      }
     });
   });
 
@@ -169,14 +180,14 @@ describe("cli mtcompat routing", () => {
     await withFakeCdp([], async server => {
       addFoundryTarget(server);
 
-      const result = await runCli(["actor-search", "--query", "x"], {
+      const result = await runCli(["world-info"], {
         port: server.port,
         cwd: packageDirectory,
         env: { ARCANE_FVTT_PROFILE_OVERRIDES: "{}" },
       });
 
       expect(result.code).toBe(1);
-      expect(result.json.error.code).not.toBe("UNSUPPORTED_ON_MTCOMPAT");
+      expect(result.json.error.code).not.toBe("CAPABILITY_UNAVAILABLE");
     });
   });
 
@@ -197,7 +208,7 @@ describe("cli mtcompat routing", () => {
       addFoundryTarget(server, "game-1");
       addFoundryTarget(server, "game-2");
 
-      const result = await runCli(["actor-search", "--query", "x"], {
+      const result = await runCli(["world-info"], {
         port: server.port,
         cwd: packageDirectory,
         env: { ARCANE_FVTT_PROFILE_OVERRIDES: "{}" },
@@ -225,22 +236,6 @@ describe("cli mtcompat routing", () => {
     });
   });
 
-  it("routes debug-eval to UNSUPPORTED_ON_MTCOMPAT before the env gate", async () => {
-    await withFakeCdp([], async server => {
-      addPlayTarget(server);
-
-      const result = await runCli(["debug-eval", "--script", "return 1"], {
-        port: server.port,
-        cwd: packageDirectory,
-        env: { ARCANE_FVTT_DEBUG_EVAL: "0" },
-      });
-
-      expect(result.code).toBe(1);
-      expect(result.json.error.code).toBe("UNSUPPORTED_ON_MTCOMPAT");
-      expect(result.json.error.alternatives).toEqual(["page-eval"]);
-    });
-  });
-
   it("reports LOGIN_REQUIRED when the requested play page sits on the Keycloak auth flow", async () => {
     await withFakeCdp([], async server => {
       const playUrl = `${server.origin}/user-files/compat/play.html?campaign=c1`;
@@ -253,11 +248,11 @@ describe("cli mtcompat routing", () => {
       expect(doctor.json.error.code).toBe("LOGIN_REQUIRED");
       expect(doctor.json.error.details.authUrl).toBe(authUrl);
 
-      const search = await runCli(["actor-search", "--target-url", playUrl, "--query", "x"], {
+      const info = await runCli(["world-info", "--target-url", playUrl], {
         port: server.port,
         cwd: packageDirectory,
       });
-      expect(search.json.error.code).not.toBe("LOGIN_REQUIRED");
+      expect(info.json.error.code).not.toBe("LOGIN_REQUIRED");
     });
   });
 
@@ -336,6 +331,66 @@ describe("cli mtcompat routing", () => {
         expect(byUrl.code).toBe(0);
         expect(await readFile(join(directory, "by-url.png"))).toEqual(screenshotBytes);
       });
+    });
+  });
+
+  it("routes shared typed commands to the standard Foundry runtime on a /game page", async () => {
+    await withFakeCdp([], async server => {
+      addFoundryWorldTarget(server);
+      const env = { ARCANE_FVTT_PROFILE_OVERRIDES: "{}" };
+
+      const search = await runCli(
+        [
+          "content-search",
+          "--json",
+          JSON.stringify({ scope: "world", documentType: "Actor", query: "goblin" }),
+        ],
+        { port: server.port, cwd: packageDirectory, env }
+      );
+      expect(search.code).toBe(0);
+      expect(search.json.ok).toBe(true);
+      expect(search.json.meta.action).toBe("contentSearch");
+
+      const sceneRead = await runCli(
+        ["scene-read", "--scene-uuid", "Scene.s1", "--include", "tokens"],
+        { port: server.port, cwd: packageDirectory, env }
+      );
+      expect(sceneRead.code).toBe(0);
+      expect(sceneRead.json.meta.action).toBe("sceneRead");
+
+      const playContext = await runCli(["play-context"], {
+        port: server.port,
+        cwd: packageDirectory,
+        env,
+      });
+      expect(playContext.code).toBe(0);
+      expect(playContext.json.meta.action).toBe("playContext");
+    });
+  });
+
+  it("keeps mtcompat-only commands unavailable on standard Foundry", async () => {
+    await withFakeCdp([], async server => {
+      addFoundryWorldTarget(server);
+      const env = { ARCANE_FVTT_PROFILE_OVERRIDES: "{}" };
+
+      const sceneImport = await runCli(
+        [
+          "scene-import",
+          "--json",
+          JSON.stringify({ operation: "create", sourcePath: "a.png" }),
+          "--yes",
+        ],
+        { port: server.port, cwd: packageDirectory, env }
+      );
+      expect(sceneImport.code).toBe(1);
+      expect(sceneImport.json.error.code).toBe("CAPABILITY_UNAVAILABLE");
+
+      const navigate = await runCli(
+        ["navigate", "--url", "https://arcanemap.com/user-files/compat/play.html", "--yes"],
+        { port: server.port, cwd: packageDirectory, env }
+      );
+      expect(navigate.code).toBe(1);
+      expect(navigate.json.error.code).toBe("CAPABILITY_UNAVAILABLE");
     });
   });
 });

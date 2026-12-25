@@ -135,7 +135,7 @@ Then open and sign in to the Foundry page directly in that browser. Credentials 
 arcanedesk-cli --port 9230 tabs
 arcanedesk-cli --port 9230 --target-url http://127.0.0.1:30000 doctor
 arcanedesk-cli --port 9230 --target-url http://127.0.0.1:30000 world-info
-arcanedesk-cli --port 9230 --target-url http://127.0.0.1:30000 combat-snapshot
+arcanedesk-cli --port 9230 --target-url http://127.0.0.1:30000 play-context
 ```
 
 `--target-url` accepts an absolute Foundry origin (for example,
@@ -170,9 +170,8 @@ tabs
 login
 doctor
 wait-ready
-page-reload
 screenshot
-bring-front
+world-info
 ```
 
 Read-oriented operations include world, scene, actor, token, item, activity, combat, catalog, and turn-context inspection. Explicit write operations include token state changes, action execution, combat advancement, asset upload, and actor maintenance. Run `arcanedesk-cli --help` and `arcanedesk-cli <command> --help` for the authoritative list.
@@ -180,7 +179,7 @@ Read-oriented operations include world, scene, actor, token, item, activity, com
 ## Security model
 
 - Normal commands call a fixed SDK action allowlist; they do not accept runtime JavaScript.
-- `debug-eval` is a maintainer escape hatch and remains disabled unless `ARCANE_FVTT_DEBUG_EVAL=1` is set explicitly.
+- `page-eval` requires an explicit `--yes` flag and GM privileges in the target browser session.
 - Password-bearing login requires an exact expected origin. Use `ARCANE_FVTT_PASSWORD` or `--password-file`; there is intentionally no plaintext `--password` flag.
 - Write operations are non-idempotent after dispatch. An interrupted generic write fails with `FOUNDRY_SDK_RUNTIME_INTERRUPTED` and machine-readable `status: "indeterminate"` / `retry: false` details; `execute-turn` returns the equivalent typed receipt. Reconcile from fresh state rather than blindly retrying.
 - Do not expose the CLI debugging escape hatch directly to an autonomous agent.

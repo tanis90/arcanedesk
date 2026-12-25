@@ -22,11 +22,12 @@ import {
   withWriteReceiptDurability,
   type WriteReceiptIdentity,
 } from "../receipts.js";
-import { readReadStateFile, requireRequestId } from "../state.js";
+import { resolveInPageReadRef } from "../read-ref-cache.js";
+import { readReadStateFile, resolveRequestId } from "../state.js";
 import {
   emitMt,
   options,
-  readObjectJson,
+  readJsonObjectOpts,
   rejectNoGmOnWrite,
   requireYes,
   runtimeTimeout,
@@ -150,9 +151,9 @@ export const imageApplyHandler: MtHandler = async (command, ctx) => {
   const opts = options(command);
   requireYes(opts);
   rejectNoGmOnWrite(opts);
-  const args = await readObjectJson(opts.json);
+  const args = await readJsonObjectOpts(opts);
   const imageInput = imageApplyInput(args);
-  const requestId = requireRequestId(opts.requestId);
+  const requestId = resolveRequestId(opts.requestId);
   const targetUuid = typeof args.targetUuid === "string" ? args.targetUuid : undefined;
   const syncPlacedTokens =
     typeof args.syncPlacedTokens === "boolean" ? args.syncPlacedTokens : undefined;
@@ -265,30 +266,28 @@ export const sceneImportHandler: MtHandler = async (command, ctx) => {
   const opts = options(command);
   requireYes(opts);
   rejectNoGmOnWrite(opts);
-  const requestId = requireRequestId(opts.requestId);
-  const args = await readObjectJson(opts.json);
+  const requestId = resolveRequestId(opts.requestId);
+  const args = await readJsonObjectOpts(opts);
   const request = sceneImportRequest(args);
   const operation = request.operation;
+  const readRef =
+    typeof opts.readRef === "string" && opts.readRef.trim()
+      ? opts.readRef.trim()
+      : typeof args.readRef === "string" && args.readRef.trim()
+        ? args.readRef.trim()
+        : undefined;
 
   let readState: Record<string, any> | null = null;
   let sceneUuid = request.sceneUuid;
   if (operation === "update") {
-    if (opts.readState === undefined) {
-      throw new CliError("INPUT_INVALID", "--read-state <file> is required for scene-import update");
-    }
-    readState = await readReadStateFile(opts.readState, {
-      ...(sceneUuid !== undefined ? { sceneUuid } : {}),
-    });
-    sceneUuid = sceneUuid ?? (typeof readState.sceneUuid === "string" ? readState.sceneUuid : "");
-    if (!sceneUuid) {
-      throw new CliError("READ_REF_INVALID", "The --read-state file has no bound Scene");
-    }
-    if (readState.sceneUuid !== sceneUuid) {
-      throw new CliError("READ_REF_INVALID", "The --read-state file belongs to a different Scene");
+    if (typeof opts.readState === "string" && opts.readState) {
+      readState = await readReadStateFile(opts.readState, {
+        ...(sceneUuid !== undefined ? { sceneUuid } : {}),
+      });
     }
   } else {
-    if (opts.readState !== undefined) {
-      throw new CliError("INPUT_INVALID", "scene-import create does not accept --read-state");
+    if (opts.readState !== undefined || opts.readRef !== undefined) {
+      throw new CliError("INPUT_INVALID", "scene-import create does not accept --read-state or --read-ref");
     }
     if (request.sceneUuid !== undefined) {
       throw new CliError("INPUT_INVALID", "scene-import create does not accept sceneUuid");
@@ -301,6 +300,26 @@ export const sceneImportHandler: MtHandler = async (command, ctx) => {
     || request.backgroundSourcePath !== undefined;
 
   await withAdopted(ctx, async client => {
+    if (operation === "update" && !readState) {
+      readState = await resolveInPageReadRef(client, readRef, {
+        ...(sceneUuid !== undefined ? { sceneUuid } : {}),
+      });
+      sceneUuid = sceneUuid ?? (typeof readState.sceneUuid === "string" ? readState.sceneUuid : "");
+      if (!sceneUuid) {
+        throw new CliError("READ_REF_INVALID", "The --read-state file has no bound Scene");
+      }
+      if (readState.sceneUuid !== sceneUuid) {
+        throw new CliError("READ_REF_INVALID", "The --read-state file belongs to a different Scene");
+      }
+    } else if (operation === "update" && readState) {
+      sceneUuid = sceneUuid ?? (typeof readState.sceneUuid === "string" ? readState.sceneUuid : "");
+      if (!sceneUuid) {
+        throw new CliError("READ_REF_INVALID", "The --read-state file has no bound Scene");
+      }
+      if (readState.sceneUuid !== sceneUuid) {
+        throw new CliError("READ_REF_INVALID", "The --read-state file belongs to a different Scene");
+      }
+    }
     if (uploadRequired) await assertImageUploadChannel(client);
     if (readState) await client.assertWorld(readState.world);
 

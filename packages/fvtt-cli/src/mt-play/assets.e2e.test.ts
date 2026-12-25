@@ -555,10 +555,10 @@ describe("image-apply dataPath and guards", () => {
     });
   });
 
-  it("requires --yes and --request-id", async () => {
+  it("requires --yes, validates --request-id and auto-generates an omitted one", async () => {
     await withFakeCdp([], async server => {
       const directory = await tempDirectory();
-      addPlay(server);
+      const play = addPlay(server);
       const json = JSON.stringify({ dataPath: "arcanedesk/assets/a.png" });
 
       const noYes = await run(
@@ -568,12 +568,33 @@ describe("image-apply dataPath and guards", () => {
       );
       expect(noYes.json.error.code).toBe("INPUT_INVALID");
 
+      const invalidRequest = await run(
+        server,
+        ["image-apply", "--json", json, "--request-id", "short", "--yes"],
+        directory
+      );
+      expect(invalidRequest.json.error.code).toBe("INPUT_INVALID");
+
+      const original = play.page.globals.__MT_AGENT_RUNTIME__;
+      let dispatchedRequestId: unknown;
+      play.page.globals.__MT_AGENT_RUNTIME__ = async (
+        action: string,
+        args: Record<string, any>,
+        options: unknown
+      ) => {
+        if (action === "imageApply") dispatchedRequestId = args.requestId;
+        return original(action, args, options);
+      };
+
       const noRequest = await run(
         server,
         ["image-apply", "--json", json, "--yes"],
         directory
       );
-      expect(noRequest.json.error.code).toBe("INPUT_INVALID");
+      expect(noRequest.code, noRequest.stdout + noRequest.stderr).toBe(0);
+      expect(noRequest.json.data.status).toBe("completed");
+      expect(String(dispatchedRequestId)).toMatch(/^cli-[0-9a-f-]{36}$/);
+      expect(String(dispatchedRequestId)).toMatch(/^[A-Za-z0-9._-]{8,128}$/);
     });
   });
 

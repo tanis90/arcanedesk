@@ -1,12 +1,11 @@
 #!/usr/bin/env node
 import { mkdir, readFile, writeFile } from "node:fs/promises";
-import { basename, dirname, extname, join, resolve } from "node:path";
+import { join } from "node:path";
 import { Command, CommanderError, Option } from "commander";
 import { CliError, errorToJson } from "./errors.js";
 import {
   FoundryRuntimeClient,
   findFoundryLoginTarget,
-  findFoundryPageReloadTarget,
   findFoundryTarget,
   isFoundryGameTarget,
   isFoundryLoginTarget,
@@ -17,10 +16,10 @@ import {
 } from "./foundry-runtime.js";
 import { parseJsonInput, redactJsonSecrets, writeJson } from "./json.js";
 import {
-  MT_COMPAT_UNSUPPORTED_ALTERNATIVES,
   registerMtCommands,
   routeMtmOrFoundry,
 } from "./mt-commands/index.js";
+import { asPageTarget, FOUNDRY_PLAY_HANDLERS } from "./mt-commands/foundry.js";
 import { redactLocalPaths } from "./output.js";
 import { listPageTargets, selectPageTarget } from "./page-target.js";
 import { parseProfileFlag, type ProfileId } from "./page-profile.js";
@@ -35,6 +34,10 @@ interface GlobalOptions {
 }
 
 const sensitiveOutputValues = new Set<string>();
+
+function collectValues(value: string, previous: string[]): string[] {
+  return [...previous, value];
+}
 
 function writeSafeJson(value: unknown): void {
   writeJson(redactJsonSecrets(value, sensitiveOutputValues));
@@ -61,56 +64,22 @@ function cdpOptions(command: Command): FoundryTargetOptions {
   };
 }
 
+async function runFoundryCommand(
+  command: Command,
+  handler: ((command: Command, ctx: { target: ReturnType<typeof asPageTarget>; endpoint: FoundryTargetOptions }) => Promise<void>) | undefined
+): Promise<void> {
+  if (!handler) throw new Error("Missing Foundry command handler");
+  const endpoint = cdpOptions(command);
+  const target = asPageTarget(await findFoundryTarget(endpoint));
+  await handler(command, { target, endpoint });
+}
+
 const MTCOMPAT_FALLBACK_CODES = new Set([
   "TARGET_UNAVAILABLE",
   "ERR_CDP_UNREACHABLE",
   "ERR_CDP_HTTP",
   "ERR_CDP_BAD_TARGET_LIST",
 ]);
-
-async function assertMtCompatRouting(
-  command: Command,
-  opts: GlobalOptions
-): Promise<void> {
-  let selection: Awaited<ReturnType<typeof selectPageTarget>>;
-  try {
-    selection = await selectPageTarget({
-      endpoint: {
-        host: opts.host,
-        port: Number.parseInt(opts.port, 10),
-      },
-      ...(opts.targetId ? { targetId: opts.targetId } : {}),
-      ...(opts.targetUrl ? { targetUrl: opts.targetUrl } : {}),
-      profile: parseProfileFlag(opts.profile ?? process.env.ARCANE_FVTT_PROFILE),
-      pageKinds: ["game", "join", "play", "lobby", "auth"],
-    });
-  } catch (error) {
-    if (error instanceof CliError && MTCOMPAT_FALLBACK_CODES.has(error.code)) return;
-    throw error;
-  }
-
-  if (selection.profile !== "mtcompat") return;
-
-  const name = command.name();
-  const alternatives = MT_COMPAT_UNSUPPORTED_ALTERNATIVES[name] ?? [];
-  const message = alternatives.length
-    ? `${name} is not supported on mtcompat pages; use ${alternatives.join(" or ")}`
-    : `${name} is not supported on mtcompat pages`;
-  throw new CliError(
-    "UNSUPPORTED_ON_MTCOMPAT",
-    message,
-    {
-      command: name,
-      page: selection.page,
-      target: {
-        id: selection.target.id,
-        title: selection.target.title,
-        url: selection.target.url,
-      },
-    },
-    { alternatives }
-  );
-}
 
 function hasMtCompatCandidate(error: CliError): boolean {
   const candidates = (
@@ -165,7 +134,6 @@ async function withRuntime<T>(
   foreground = false,
 ): Promise<T> {
   const opts = command.optsWithGlobals<GlobalOptions>();
-  await assertMtCompatRouting(command, opts);
   const target = await findFoundryTarget(cdpOptions(command));
   const runtime = new FoundryRuntimeClient(target);
   return withRuntimeConnection(runtime, async () => {
@@ -254,22 +222,21 @@ function profileOption(): Option {
   ).choices(["auto", "foundry", "mtcompat"]);
 }
 
-function parseFiniteNumber(value: string, name: string): number {
-  const parsed = Number(value);
-  if (!Number.isFinite(parsed)) throw new Error(`${name} must be a finite number`);
-  return parsed;
-}
-
 async function readJsonOption(command: Command): Promise<Record<string, unknown>> {
-  const raw = await parseJsonInput(command.opts<{ json?: string }>().json);
+  const opts = command.opts<{ json?: string; jsonFile?: string }>();
+  const raw = await parseJsonInput(
+    typeof opts.json === "string" && opts.json.length > 0
+      ? opts.json
+      : typeof opts.jsonFile === "string" && opts.jsonFile.length > 0
+        ? `@${opts.jsonFile}`
+        : typeof opts.json === "string"
+          ? opts.json
+          : undefined
+  );
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
     throw new Error("--json must be a JSON object");
   }
   return raw as Record<string, unknown>;
-}
-
-async function readTextInput(input: string): Promise<string> {
-  return input.startsWith("@") ? readFile(input.slice(1), "utf8") : input;
 }
 
 async function readFoundryPassword(passwordFile: string | undefined): Promise<string> {
@@ -288,24 +255,6 @@ async function readFoundryPassword(passwordFile: string | undefined): Promise<st
   return value;
 }
 
-function mimeTypeForPath(path: string): string {
-  switch (extname(path).toLowerCase()) {
-    case ".png":
-      return "image/png";
-    case ".jpg":
-    case ".jpeg":
-      return "image/jpeg";
-    case ".webp":
-      return "image/webp";
-    case ".gif":
-      return "image/gif";
-    case ".svg":
-      return "image/svg+xml";
-    default:
-      return "application/octet-stream";
-  }
-}
-
 function directCommand(
   program: Command,
   name: string,
@@ -317,6 +266,7 @@ function directCommand(
   program
     .command(name)
     .description(description)
+    .option("--json", "Output JSON (default)")
     .option("--timeout <ms>", "Runtime call timeout in milliseconds", "30000")
     .option("--no-gm", "Do not require the current Foundry user to be GM")
     .allowUnknownOption(false)
@@ -374,6 +324,7 @@ async function main(): Promise<void> {
   program
     .command("tabs")
     .description("List debuggable Chrome tabs and mark Foundry /game and login candidates")
+    .option("--json", "Output JSON (default)")
     .action(async function (this: Command) {
       const options = cdpOptions(this);
       const targets = await listPageTargets(options);
@@ -391,64 +342,6 @@ async function main(): Promise<void> {
           page: target.classified.page,
           trusted: target.classified.trusted,
         })),
-      });
-    });
-
-  program
-    .command("page-reload")
-    .description("Reload one exact ready Foundry /game page with a loader-id race guard")
-    .requiredOption("--expected-origin <url>", "Exact expected Foundry origin")
-    .requiredOption("--expected-world <id>", "Exact expected Foundry world id")
-    .option("--timeout <ms>", "Reload gate and acknowledgement timeout in milliseconds", "10000")
-    .action(async function (this: Command) {
-      await routeMtmOrFoundry(this, async () => {
-        const opts = this.opts<{
-          expectedOrigin: string;
-          expectedWorld: string;
-          timeout?: string;
-        }>();
-        const endpoint = cdpOptions(this);
-        if (!endpoint.targetUrl) {
-          throw new CliError(
-            "ERR_PAGE_RELOAD_TARGET_URL_REQUIRED",
-            "Provide the exact Foundry origin or /game URL through --target-url",
-          );
-        }
-        const expectedOrigin = normalizeFoundryLoginOrigin(opts.expectedOrigin);
-        const expectedWorldId = String(opts.expectedWorld ?? "").trim();
-        if (!expectedWorldId) {
-          throw new CliError(
-            "ERR_PAGE_RELOAD_WORLD_REQUIRED",
-            "Provide a non-empty exact Foundry world id through --expected-world",
-          );
-        }
-        const timeoutMs = parseTimeout(opts.timeout, 10000);
-        const target = await findFoundryPageReloadTarget(
-          endpoint,
-          expectedOrigin,
-          timeoutMs,
-        );
-        const runtime = new FoundryRuntimeClient(target);
-        const data = await withRuntimeConnection(
-          runtime,
-          () => runtime.pageReload({
-            targetUrl: endpoint.targetUrl!,
-            expectedOrigin,
-            expectedWorldId,
-            timeoutMs,
-          }),
-          timeoutMs,
-        );
-        writeJson({
-          ok: true,
-          data,
-          meta: {
-            action: "pageReload",
-            directCdp: true,
-            write: true,
-            retry: false,
-          },
-        });
       });
     });
 
@@ -524,6 +417,7 @@ async function main(): Promise<void> {
   program
     .command("doctor")
     .description("Check CDP, Foundry tab, GM user, system, and direct runtime prerequisites")
+    .option("--json", "Output JSON (default)")
     .option("--timeout <ms>", "Runtime diagnostic timeout in milliseconds", "10000")
     .action(async function (this: Command) {
       await routeMtmOrFoundry(this, async () => {
@@ -629,515 +523,68 @@ async function main(): Promise<void> {
       writeJson({ ok: true, data: result });
     });
 
-  program
-    .command("bring-front")
-    .description("Bring the Foundry tab to the front to avoid background timer throttling during debugging")
-    .action(async function (this: Command) {
-      const attempts = await withRuntime(this, runtime => runtime.bringToFront());
-      writeJson({ ok: attempts.some(attempt => attempt.ok), data: { broughtToFront: true, attempts } });
-    });
-
-  program
-    .command("canvas-click")
-    .description("QA: click an exact Foundry canvas/world coordinate through real CDP mouse input")
-    .requiredOption("--x <number>", "Foundry canvas/world X coordinate")
-    .requiredOption("--y <number>", "Foundry canvas/world Y coordinate")
-    .option("--wait-preview <ms>", "Wait for a measured-template preview before clicking", "0")
-    .option("--settle <ms>", "Wait after the click before collecting template state", "250")
-    .action(async function (this: Command) {
-      const opts = this.opts<{ x: string; y: string; waitPreview?: string; settle?: string }>();
-      const x = parseFiniteNumber(opts.x, "--x");
-      const y = parseFiniteNumber(opts.y, "--y");
-      const waitForTemplatePreviewMs = Math.max(
-        0,
-        parseFiniteNumber(opts.waitPreview ?? "0", "--wait-preview"),
-      );
-      const settleMs = Math.max(0, parseFiniteNumber(opts.settle ?? "250", "--settle"));
-      const data = await withRuntime(
-        this,
-        runtime => runtime.canvasClick({ x, y, waitForTemplatePreviewMs, settleMs }),
-        true,
-      );
-      writeJson({
-        ok: true,
-        data,
-        meta: { action: "canvasClick", directCdp: true, write: true, qa: true },
-      });
-    });
-
-  program
-    .command("activity-ui-click")
-    .description("QA: click one exact visible character-sheet activity through real CDP mouse input")
-    .requiredOption("--json <json>", "JSON object args or @file path")
-    .option("--settle <ms>", "Wait after the click before reading its trusted-event receipt", "500")
-    .option("--no-gm", "Do not require the current Foundry user to be GM")
-    .action(async function (this: Command) {
-      const opts = this.opts<{ settle?: string; gm?: boolean }>();
-      const args = await readJsonOption(this);
-      const settleMs = Math.max(0, parseFiniteNumber(opts.settle ?? "500", "--settle"));
-      const data = await withRuntime(
-        this,
-        runtime => runtime.activityUiClick({
-          actorIdentifier: String(args.actorIdentifier ?? ""),
-          itemIdentifier: String(args.itemIdentifier ?? ""),
-          activityIdentifier: String(args.activityIdentifier ?? ""),
-          targetTokenIds: Array.isArray(args.targetTokenIds)
-            ? args.targetTokenIds.map(value => String(value))
-            : [],
-          ...(args.tab == null ? {} : { tab: String(args.tab) }),
-          settleMs,
-          requireGM: opts.gm !== false,
-        }),
-        true,
-      );
-      writeJson({
-        ok: true,
-        data,
-        meta: { action: "activityUiClick", directCdp: true, write: true, qa: true },
-      });
-    });
-
-  program
-    .command("effect-ui-break-concentration")
-    .description("QA: break one exact concentration effect through the real dnd5e sheet UI")
-    .requiredOption("--json <json>", "JSON object args or @file path")
-    .option("--settle <ms>", "Wait after each trusted UI click", "500")
-    .action(async function (this: Command) {
-      const opts = this.opts<{ settle?: string }>();
-      const args = await readJsonOption(this);
-      const settleMs = Math.max(0, parseFiniteNumber(opts.settle ?? "500", "--settle"));
-      const data = await withRuntime(
-        this,
-        runtime => runtime.effectUiBreakConcentration({
-          actorIdentifier: String(args.actorIdentifier ?? ""),
-          effectIdentifier: String(args.effectIdentifier ?? ""),
-          settleMs,
-        }),
-        true,
-      );
-      writeJson({
-        ok: true,
-        data,
-        meta: {
-          action: "effectUiBreakConcentration",
-          directCdp: true,
-          write: true,
-          qa: true,
-        },
-      });
-    });
-
-  program
-    .command("debug-eval")
-    .description("Run explicitly gated arbitrary JS in the Foundry page for human debugging only")
-    .requiredOption("--script <js>", "JavaScript function body, or @file path")
-    .option("--arg <json>", "JSON value passed to the script as arg", "{}")
-    .option("--expr", "Treat --script as an expression and return it")
-    .option("--timeout <ms>", "Runtime eval timeout in milliseconds", "30000")
-    .action(async function (this: Command) {
-      await routeMtmOrFoundry(this, async () => {
-        if (process.env.ARCANE_FVTT_DEBUG_EVAL !== "1") {
-          throw new CliError(
-            "ERR_DEBUG_EVAL_DISABLED",
-            "debug-eval is disabled; set ARCANE_FVTT_DEBUG_EVAL=1 for local human debugging"
-          );
-        }
-
-        const opts = this.opts<{ script: string; arg?: string; expr?: boolean; timeout?: string }>();
-        const rawScript = await readTextInput(opts.script);
-        const script = opts.expr ? `return (${rawScript});` : rawScript;
-        const arg = await parseJsonInput(opts.arg);
-        const data = await withRuntime(this, runtime =>
-          runtime.debugEval(script, arg, { timeoutMs: parseTimeout(opts.timeout, 30000) })
-        );
-        writeJson({
-          ok: true,
-          data,
-          meta: { action: "debugEval", directCdp: true, unsafe: true },
-        });
-      });
-    });
-
   directCommand(program, "world-info", "Read direct world/system/user metadata", "worldInfo", () => ({}));
-  directCommand(program, "scene-snapshot", "Read active scene and token summaries", "sceneSnapshot", () => ({}));
-  directCommand(program, "combat-snapshot", "Read active combat state", "combatSnapshot", () => ({}));
-
-  program
-    .command("actor-search")
-    .description("Search world actors by name/id substring")
-    .option("--query <text>", "Actor name/id substring", "")
-    .option("--type <type>", "Actor type filter, e.g. character or npc")
-    .option("--limit <n>", "Maximum actors to return", "20")
-    .option("--timeout <ms>", "Runtime call timeout in milliseconds", "30000")
-    .action(async function (this: Command) {
-      const opts = this.opts<{ query?: string; type?: string; limit?: string; timeout?: string }>();
-      const data = await withRuntime(this, runtime =>
-        runtime.direct(
-          "actorSearch",
-          {
-            query: opts.query ?? "",
-            ...(opts.type ? { type: opts.type } : {}),
-            limit: Number.parseInt(opts.limit ?? "20", 10),
-          },
-          { timeoutMs: parseTimeout(opts.timeout, 30000) }
-        )
-      );
-      writeJson({ ok: true, data, meta: { action: "actorSearch", directCdp: true } });
-    });
-
-  program
-    .command("asset-upload")
-    .description("Upload one local file into Foundry data storage through FilePicker")
-    .requiredOption("--json <json>", "JSON object args or @file path")
-    .option("--timeout <ms>", "Runtime call timeout in milliseconds", "60000")
-    .action(async function (this: Command) {
-      const opts = this.opts<{ timeout?: string }>();
-      const args = await readJsonOption(this);
-      const sourcePath = typeof args.sourcePath === "string" ? args.sourcePath : "";
-      if (!sourcePath) throw new Error("sourcePath is required");
-      const bytes = await readFile(sourcePath);
-      const filename = typeof args.filename === "string" && args.filename.trim() ? args.filename : basename(sourcePath);
-      const mimeType = typeof args.mimeType === "string" && args.mimeType.trim() ? args.mimeType : mimeTypeForPath(filename);
-      const data = await withRuntime(this, runtime =>
-        runtime.direct(
-          "assetUpload",
-          {
-            ...args,
-            filename,
-            dataUrl: `data:${mimeType};base64,${bytes.toString("base64")}`,
-          },
-          { timeoutMs: parseTimeout(opts.timeout, 60000) }
-        )
-      );
-      writeJson({ ok: true, data, meta: { action: "assetUpload", directCdp: true, write: true } });
-    });
-
-  program
-    .command("actor-get")
-    .description("Read one world actor by id, UUID, exact name, or name substring")
-    .argument("<identifier>", "Actor id/name/UUID")
-    .option("--summary", "Return a compact actor summary instead of detail")
-    .option("--timeout <ms>", "Runtime call timeout in milliseconds", "30000")
-    .action(async function (this: Command, identifier: string) {
-      const opts = this.opts<{ summary?: boolean; timeout?: string }>();
-      const data = await withRuntime(this, runtime =>
-        runtime.direct(
-          "actorGet",
-          { identifier, detail: !opts.summary },
-          { timeoutMs: parseTimeout(opts.timeout, 30000) }
-        )
-      );
-      writeJson({ ok: true, data, meta: { action: "actorGet", directCdp: true } });
-    });
-
-  program
-    .command("actor-export")
-    .description("Export one complete world Actor document to a local JSON artifact")
-    .argument("<identifier>", "Actor id/name/UUID")
-    .requiredOption("--out <path>", "Local output path for the Actor export artifact")
-    .option("--timeout <ms>", "Runtime call timeout in milliseconds", "30000")
-    .action(async function (this: Command, identifier: string) {
-      const opts = this.opts<{ out: string; timeout?: string }>();
-      const outputPath = resolve(opts.out);
-      const data = await withRuntime(this, runtime =>
-        runtime.direct<Record<string, any>>(
-          "actorExport",
-          { identifier },
-          { timeoutMs: parseTimeout(opts.timeout, 30000) }
-        )
-      );
-      const artifact = {
-        schemaVersion: 1,
-        exportedAt: new Date().toISOString(),
-        source: {
-          world: data.world,
-          system: data.system,
-          foundryVersion: data.foundryVersion,
-        },
-        actor: data.actor,
-      };
-      await mkdir(dirname(outputPath), { recursive: true });
-      await writeFile(outputPath, `${JSON.stringify(artifact, null, 2)}\n`, "utf8");
-      writeJson({
-        ok: true,
-        data: { outputPath, source: artifact.source, actor: data.summary },
-        meta: { action: "actorExport", directCdp: true },
-      });
-    });
-
-  program
-    .command("actor-import")
-    .description("Import one complete Actor export artifact into an exact target world")
-    .requiredOption("--file <path>", "Local Actor export artifact")
-    .requiredOption("--expected-world <id>", "Exact target world id")
-    .requiredOption("--expected-source-world <id>", "Exact source world id recorded in the artifact")
-    .option("--timeout <ms>", "Runtime call timeout in milliseconds", "60000")
-    .action(async function (this: Command) {
-      const opts = this.opts<{ file: string; expectedWorld: string; expectedSourceWorld: string; timeout?: string }>();
-      const inputPath = resolve(opts.file);
-      const artifact = JSON.parse(await readFile(inputPath, "utf8"));
-      if (artifact?.schemaVersion !== 1 || !artifact?.actor || !artifact?.source?.world?.id) {
-        throw new Error("Unsupported or incomplete Actor export artifact");
-      }
-      if (artifact.source.world.id !== opts.expectedSourceWorld) {
-        throw new Error(
-          `Actor export source world mismatch: expected ${opts.expectedSourceWorld}, got ${artifact.source.world.id}`
-        );
-      }
-      const data = await withRuntime(this, runtime =>
-        runtime.direct(
-          "actorImport",
-          {
-            expectedWorldId: opts.expectedWorld,
-            sourceWorldId: artifact.source.world.id,
-            actor: artifact.actor,
-          },
-          { timeoutMs: parseTimeout(opts.timeout, 60000) }
-        )
-      );
-      writeJson({
-        ok: true,
-        data: { inputPath, source: artifact.source, result: data },
-        meta: { action: "actorImport", directCdp: true, write: true },
-      });
-    });
 
   program
     .command("actor-create")
     .description("Create an empty (blank) or compendium-sourced Actor with an explicit name and optional initial compendium Items")
-    .requiredOption("--json <json>", "JSON object args or @file path")
+    .option("--json <json>", "JSON object args or @file path")
+    .option("--json-file <path>", "JSON object args file (quoting-safe alias for --json @path)")
+    .option("--request-id <id>", "Idempotent request identity")
+    .option("--yes", "Confirm the write after user approval")
+    .option("--out <path>", "Write the complete write receipt JSON to this path")
+    .option("--allow-root <dir>", "Additional allowed source directory (repeatable)", collectValues, [])
     .option("--timeout <ms>", "Runtime call timeout in milliseconds", "60000")
     .action(async function (this: Command) {
       await routeMtmOrFoundry(this, async () => {
-        const opts = this.opts<{ timeout?: string }>();
-        const args = await readJsonOption(this);
-        const data = await withRuntime(this, runtime =>
-          runtime.direct("actorCreate", args, { timeoutMs: parseTimeout(opts.timeout, 60000) })
-        );
-        writeJson({ ok: true, data, meta: { action: "actorCreate", directCdp: true, write: true } });
+        const handler = FOUNDRY_PLAY_HANDLERS["actor-create"];
+        await runFoundryCommand(this, handler);
       });
-    });
-
-  program
-    .command("actor-create-from-compendium")
-    .description("Clone one Actor from a compendium entry and optionally patch it")
-    .requiredOption("--json <json>", "JSON object args or @file path")
-    .option("--timeout <ms>", "Runtime call timeout in milliseconds", "60000")
-    .action(async function (this: Command) {
-      const opts = this.opts<{ timeout?: string }>();
-      const args = await readJsonOption(this);
-      const data = await withRuntime(this, runtime =>
-        runtime.direct("actorCreateFromCompendium", args, { timeoutMs: parseTimeout(opts.timeout, 60000) })
-      );
-      writeJson({ ok: true, data, meta: { action: "actorCreateFromCompendium", directCdp: true, write: true } });
-    });
-
-  program
-    .command("actor-update")
-    .description("Update one world actor by id/name/UUID with Foundry update fields")
-    .requiredOption("--json <json>", "JSON object args or @file path")
-    .option("--timeout <ms>", "Runtime call timeout in milliseconds", "30000")
-    .action(async function (this: Command) {
-      const opts = this.opts<{ timeout?: string }>();
-      const args = await readJsonOption(this);
-      const data = await withRuntime(this, runtime =>
-        runtime.direct("actorUpdate", args, { timeoutMs: parseTimeout(opts.timeout, 30000) })
-      );
-      writeJson({ ok: true, data, meta: { action: "actorUpdate", directCdp: true, write: true } });
     });
 
   program
     .command("actor-edit")
     .description("Update bounded Actor fields (name, folder, prototype Token, HP, flat AC, base abilities) with a readState from actor-read")
-    .requiredOption("--json <json>", "JSON object args or @file path")
+    .option("--json <json>", "JSON object args or @file path")
+    .option("--json-file <path>", "JSON object args file (quoting-safe alias for --json @path)")
+    .option("--actor-uuid <uuid>", "Exact Actor UUID")
+    .option("--read-state <file>", "readState file written by actor-read --state-out")
+    .option("--read-ref <ref>", "In-page readRef returned by actor-read / scene-read (no --state-out file needed)")
+    .option("--request-id <id>", "Idempotent request identity")
+    .option("--yes", "Confirm the write after user approval")
+    .option("--out <path>", "Write the complete write receipt JSON to this path")
+    .option("--allow-root <dir>", "Additional allowed source directory (repeatable)", collectValues, [])
     .option("--timeout <ms>", "Runtime call timeout in milliseconds", "30000")
     .action(async function (this: Command) {
       await routeMtmOrFoundry(this, async () => {
-        const opts = this.opts<{ timeout?: string }>();
-        const args = await readJsonOption(this);
-        const data = await withRuntime(this, runtime =>
-          runtime.direct("actorEdit", args, { timeoutMs: parseTimeout(opts.timeout, 30000) })
-        );
-        writeJson({ ok: true, data, meta: { action: "actorEdit", directCdp: true, write: true } });
+        await runFoundryCommand(this, FOUNDRY_PLAY_HANDLERS["actor-edit"]);
       });
     });
 
   program
     .command("actor-grant-items")
     .description("Grant exact compendium Items to an Actor by source reference, skipping existing sources (readState from actor-read required)")
-    .requiredOption("--json <json>", "JSON object args or @file path")
+    .option("--json <json>", "JSON object args or @file path")
+    .option("--json-file <path>", "JSON object args file (quoting-safe alias for --json @path)")
+    .option("--actor-uuid <uuid>", "Exact Actor UUID")
+    .option("--read-state <file>", "readState file written by actor-read --state-out")
+    .option("--read-ref <ref>", "In-page readRef returned by actor-read / scene-read (no --state-out file needed)")
+    .option("--request-id <id>", "Idempotent request identity")
+    .option("--yes", "Confirm the write after user approval")
+    .option("--out <path>", "Write the complete write receipt JSON to this path")
     .option("--timeout <ms>", "Runtime call timeout in milliseconds", "60000")
     .action(async function (this: Command) {
       await routeMtmOrFoundry(this, async () => {
-        const opts = this.opts<{ timeout?: string }>();
-        const args = await readJsonOption(this);
-        const data = await withRuntime(this, runtime =>
-          runtime.direct("actorGrantItems", args, { timeoutMs: parseTimeout(opts.timeout, 60000) })
-        );
-        writeJson({ ok: true, data, meta: { action: "actorGrantItems", directCdp: true, write: true } });
+        await runFoundryCommand(this, FOUNDRY_PLAY_HANDLERS["actor-grant-items"]);
       });
-    });
-
-  program
-    .command("actor-damage-migrate")
-    .description("Audit or migrate exact world Actor attack base-damage bonuses from a strict manifest")
-    .requiredOption("--json <json>", "Migration manifest JSON object or @file path")
-    .requiredOption("--backup <path>", "Local path for the pre-migration Actor JSON backup")
-    .option("--apply", "Apply the migration after the dry-run backup succeeds", false)
-    .option("--timeout <ms>", "Runtime call timeout in milliseconds", "60000")
-    .action(async function (this: Command) {
-      const opts = this.opts<{ backup: string; apply?: boolean; timeout?: string }>();
-      const manifest = await readJsonOption(this);
-      const backupPath = resolve(opts.backup);
-      const timeoutMs = parseTimeout(opts.timeout, 60000);
-
-      const data = await withRuntime(this, async (runtime, target) => {
-        const audit = await runtime.direct<Record<string, unknown>>(
-          "actorDamageMigrate",
-          { manifest, apply: false },
-          { timeoutMs }
-        );
-        const backupActors = audit.backup;
-        await mkdir(dirname(backupPath), { recursive: true });
-        await writeFile(
-          backupPath,
-          `${JSON.stringify({
-            createdAt: new Date().toISOString(),
-            target: { title: target.title, url: target.url },
-            manifest,
-            audit: Object.fromEntries(Object.entries(audit).filter(([key]) => key !== "backup")),
-            actors: backupActors,
-          }, null, 2)}\n`,
-          "utf8"
-        );
-
-        const publicAudit = Object.fromEntries(Object.entries(audit).filter(([key]) => key !== "backup"));
-        if (!opts.apply) return { audit: publicAudit, backupPath };
-
-        const before = audit.before as { pending?: number; migrated?: number } | undefined;
-        const pending = Number(before?.pending ?? 0);
-        const migrated = Number(before?.migrated ?? 0);
-        if (pending > 0 && migrated > 0) {
-          throw new CliError(
-            "ERR_DAMAGE_MIGRATION_PARTIAL_STATE",
-            "Refusing apply because the manifest is in a mixed pending/migrated state",
-            { pending, migrated, backupPath }
-          );
-        }
-
-        const applied = await runtime.direct<Record<string, unknown>>(
-          "actorDamageMigrate",
-          { manifest, apply: true },
-          { timeoutMs }
-        );
-        return {
-          audit: publicAudit,
-          applied: Object.fromEntries(Object.entries(applied).filter(([key]) => key !== "backup")),
-          backupPath,
-        };
-      });
-
-      writeJson({
-        ok: true,
-        data,
-        meta: {
-          action: "actorDamageMigrate",
-          directCdp: true,
-          write: opts.apply === true,
-        },
-      });
-    });
-
-  program
-    .command("actor-bilingual-sync")
-    .description("Audit or synchronize paired world Actors and their unlinked scene-token deltas from a strict manifest")
-    .requiredOption("--json <json>", "Bilingual sync manifest JSON object or @file path")
-    .requiredOption("--backup <path>", "Local path for the pre-sync Actor and Token JSON backup")
-    .option("--apply", "Apply the synchronization after the dry-run backup succeeds", false)
-    .option("--timeout <ms>", "Runtime call timeout in milliseconds", "120000")
-    .action(async function (this: Command) {
-      const opts = this.opts<{ backup: string; apply?: boolean; timeout?: string }>();
-      const manifest = await readJsonOption(this);
-      const backupPath = resolve(opts.backup);
-      const timeoutMs = parseTimeout(opts.timeout, 120000);
-
-      const data = await withRuntime(this, async (runtime, target) => {
-        const audit = await runtime.direct<Record<string, unknown>>(
-          "actorBilingualSync",
-          { manifest, apply: false },
-          { timeoutMs }
-        );
-        await mkdir(dirname(backupPath), { recursive: true });
-        await writeFile(
-          backupPath,
-          `${JSON.stringify({
-            createdAt: new Date().toISOString(),
-            target: { title: target.title, url: target.url },
-            manifest,
-            audit: Object.fromEntries(Object.entries(audit).filter(([key]) => key !== "backup")),
-            backup: audit.backup,
-          }, null, 2)}\n`,
-          "utf8"
-        );
-
-        const publicAudit = Object.fromEntries(Object.entries(audit).filter(([key]) => key !== "backup"));
-        if (!opts.apply) return { audit: publicAudit, backupPath };
-
-        const applied = await runtime.direct<Record<string, unknown>>(
-          "actorBilingualSync",
-          { manifest, apply: true },
-          { timeoutMs }
-        );
-        return {
-          audit: publicAudit,
-          applied: Object.fromEntries(Object.entries(applied).filter(([key]) => key !== "backup")),
-          backupPath,
-        };
-      });
-
-      writeJson({
-        ok: true,
-        data,
-        meta: {
-          action: "actorBilingualSync",
-          directCdp: true,
-          write: opts.apply === true,
-        },
-      });
-    });
-
-  program
-    .command("actor-add-items")
-    .description("Create embedded Item documents on one world actor")
-    .requiredOption("--json <json>", "JSON object args or @file path")
-    .option("--timeout <ms>", "Runtime call timeout in milliseconds", "30000")
-    .action(async function (this: Command) {
-      const opts = this.opts<{ timeout?: string }>();
-      const args = await readJsonOption(this);
-      const data = await withRuntime(this, runtime =>
-        runtime.direct("actorAddItems", args, { timeoutMs: parseTimeout(opts.timeout, 30000) })
-      );
-      writeJson({ ok: true, data, meta: { action: "actorAddItems", directCdp: true, write: true } });
-    });
-
-  program
-    .command("actor-add-items-from-compendium")
-    .description("Grant exact compendium Items to one Actor from a strict source manifest")
-    .requiredOption("--json <json>", "JSON object args or @file path")
-    .option("--timeout <ms>", "Runtime call timeout in milliseconds", "60000")
-    .action(async function (this: Command) {
-      const opts = this.opts<{ timeout?: string }>();
-      const args = await readJsonOption(this);
-      const data = await withRuntime(this, runtime =>
-        runtime.direct("actorAddItemsFromCompendium", args, { timeoutMs: parseTimeout(opts.timeout, 60000) })
-      );
-      writeJson({ ok: true, data, meta: { action: "actorAddItemsFromCompendium", directCdp: true, write: true } });
     });
 
   program
     .command("advancement-plan")
     .description("Compute a class's native advancement plan read-only: automatic steps, required choices with candidate pools, spellBudget, and actorAdvanceArgs for actor-advance")
-    .requiredOption("--json <json>", "JSON object args or @file path")
+    .option("--json <json>", "JSON object args or @file path")
+    .option("--json-file <path>", "JSON object args file (quoting-safe alias for --json @path)")
+    .option("--out <path>", "Write the complete advancement plan JSON to this path")
     .option("--timeout <ms>", "Runtime call timeout in milliseconds", "30000")
     .action(async function (this: Command) {
       await routeMtmOrFoundry(this, async () => {
@@ -1146,6 +593,28 @@ async function main(): Promise<void> {
         const data = await withRuntime(this, runtime =>
           runtime.direct("advancementPlan", args, { timeoutMs: parseTimeout(opts.timeout, 30000) })
         );
+        if (
+          data &&
+          typeof data === "object" &&
+          !Array.isArray(data) &&
+          (data as Record<string, unknown>).status === "rejected"
+        ) {
+          const rec = data as Record<string, unknown>;
+          const code = typeof rec.code === "string" && rec.code ? rec.code : "ACTION_REJECTED";
+          const rawMsg = typeof rec.message === "string" && rec.message ? rec.message : "advancementPlan rejected";
+          const msg = rawMsg.startsWith(`${code}: `) ? rawMsg.slice(code.length + 2) : rawMsg;
+          throw new CliError(code, msg, rec);
+        }
+        const out = this.opts<{ out?: string }>().out;
+        if (typeof out === "string" && out) {
+          await writeFile(out, `${JSON.stringify(data, null, 2)}\n`, "utf8");
+          writeJson({
+            ok: true,
+            data: { ...(data as Record<string, unknown>), artifact: { path: out } },
+            meta: { action: "advancementPlan", directCdp: true },
+          });
+          return;
+        }
         writeJson({ ok: true, data, meta: { action: "advancementPlan", directCdp: true } });
       });
     });
@@ -1153,15 +622,40 @@ async function main(): Promise<void> {
   program
     .command("compendium-browse")
     .description("Enumerate compendium candidates read-only: class/subclass/race discovery catalogs, paged spell/item candidates, or full documents by uuids")
-    .requiredOption("--json <json>", "JSON object args or @file path")
+    .option("--json <json>", "JSON object args or @file path")
+    .option("--json-file <path>", "JSON object args file (quoting-safe alias for --json @path)")
+    .option("--out <path>", "Write the complete browse result JSON to this path")
     .option("--timeout <ms>", "Runtime call timeout in milliseconds", "30000")
     .action(async function (this: Command) {
       await routeMtmOrFoundry(this, async () => {
         const opts = this.opts<{ timeout?: string }>();
-        const args = await readJsonOption(this);
+        const rawArgs = await readJsonOption(this);
+        const args = rawArgs.scope !== undefined ? rawArgs : { ...rawArgs, scope: "compendium" };
         const data = await withRuntime(this, runtime =>
           runtime.direct("compendiumBrowse", args, { timeoutMs: parseTimeout(opts.timeout, 30000) })
         );
+        if (
+          data &&
+          typeof data === "object" &&
+          !Array.isArray(data) &&
+          (data as Record<string, unknown>).status === "rejected"
+        ) {
+          const rec = data as Record<string, unknown>;
+          const code = typeof rec.code === "string" && rec.code ? rec.code : "ACTION_REJECTED";
+          const rawMsg = typeof rec.message === "string" && rec.message ? rec.message : "compendiumBrowse rejected";
+          const msg = rawMsg.startsWith(`${code}: `) ? rawMsg.slice(code.length + 2) : rawMsg;
+          throw new CliError(code, msg, rec);
+        }
+        const out = this.opts<{ out?: string }>().out;
+        if (typeof out === "string" && out) {
+          await writeFile(out, `${JSON.stringify(data, null, 2)}\n`, "utf8");
+          writeJson({
+            ok: true,
+            data: { ...(data as Record<string, unknown>), artifact: { path: out } },
+            meta: { action: "compendiumBrowse", directCdp: true },
+          });
+          return;
+        }
         writeJson({ ok: true, data, meta: { action: "compendiumBrowse", directCdp: true } });
       });
     });
@@ -1169,120 +663,37 @@ async function main(): Promise<void> {
   program
     .command("actor-read")
     .description("Read one world actor's compact summary and editing projections, returning the readState required by write actions")
-    .requiredOption("--json <json>", "JSON object args or @file path")
+    .option("--json <json>", "JSON object args or @file path")
+    .option("--json-file <path>", "JSON object args file (quoting-safe alias for --json @path)")
+    .option("--actor-uuid <uuid>", "Exact Actor UUID")
+    .option("--include <list>", "Comma-separated projections: items,resources,prototypeToken,sceneTokens")
+    .option("--limit <n>", "Page size 1..100", "30")
+    .option("--cursor <cursor>", "Projection cursor from a previous page")
+    .option("--state-out <file>", "Write the complete readState JSON to this file")
+    .option("--out <path>", "Write the read projection JSON to this path")
     .option("--timeout <ms>", "Runtime call timeout in milliseconds", "30000")
     .action(async function (this: Command) {
       await routeMtmOrFoundry(this, async () => {
-        const opts = this.opts<{ timeout?: string }>();
-        const args = await readJsonOption(this);
-        const data = await withRuntime(this, runtime =>
-          runtime.direct("actorRead", args, { timeoutMs: parseTimeout(opts.timeout, 30000) })
-        );
-        writeJson({ ok: true, data, meta: { action: "actorRead", directCdp: true } });
+        await runFoundryCommand(this, FOUNDRY_PLAY_HANDLERS["actor-read"]);
       });
     });
 
   program
     .command("actor-advance")
     .description("Advance a dnd5e Character through native class/race advancement with explicit choices")
-    .requiredOption("--json <json>", "JSON object args or @file path")
+    .option("--json <json>", "JSON object args or @file path")
+    .option("--json-file <path>", "JSON object args file (quoting-safe alias for --json @path)")
+    .option("--actor-uuid <uuid>", "Exact Actor UUID")
+    .option("--read-state <file>", "readState file written by actor-read --state-out")
+    .option("--read-ref <ref>", "In-page readRef returned by actor-read / scene-read (no --state-out file needed)")
+    .option("--request-id <id>", "Idempotent request identity")
+    .option("--yes", "Confirm the write after user approval")
+    .option("--out <path>", "Write the complete write receipt JSON to this path")
     .option("--timeout <ms>", "Runtime call timeout in milliseconds", "60000")
     .action(async function (this: Command) {
       await routeMtmOrFoundry(this, async () => {
-        const opts = this.opts<{ timeout?: string }>();
-        const args = await readJsonOption(this);
-        const data = await withRuntime(this, runtime =>
-          runtime.direct("actorAdvance", args, { timeoutMs: parseTimeout(opts.timeout, 60000) })
-        );
-        writeJson({ ok: true, data, meta: { action: "actorAdvance", directCdp: true, write: true } });
+        await runFoundryCommand(this, FOUNDRY_PLAY_HANDLERS["actor-advance"]);
       });
-    });
-
-  program
-    .command("actor-set-image")
-    .description("Set a world actor image, prototype token image, and optional embedded item images")
-    .requiredOption("--json <json>", "JSON object args or @file path")
-    .option("--timeout <ms>", "Runtime call timeout in milliseconds", "30000")
-    .action(async function (this: Command) {
-      const opts = this.opts<{ timeout?: string }>();
-      const args = await readJsonOption(this);
-      const data = await withRuntime(this, runtime =>
-        runtime.direct("actorSetImage", args, { timeoutMs: parseTimeout(opts.timeout, 30000) })
-      );
-      writeJson({ ok: true, data, meta: { action: "actorSetImage", directCdp: true, write: true } });
-    });
-
-  program
-    .command("create-token")
-    .description("Create one scene token from a world actor")
-    .requiredOption("--json <json>", "JSON object args or @file path")
-    .option("--timeout <ms>", "Runtime call timeout in milliseconds", "30000")
-    .action(async function (this: Command) {
-      const opts = this.opts<{ timeout?: string }>();
-      const args = await readJsonOption(this);
-      const data = await withRuntime(this, runtime =>
-        runtime.direct("createToken", args, { timeoutMs: parseTimeout(opts.timeout, 30000) })
-      );
-      writeJson({ ok: true, data, meta: { action: "createToken", directCdp: true, write: true } });
-    });
-
-  program
-    .command("delete-token")
-    .description("Delete one or more current-scene tokens")
-    .requiredOption("--json <json>", "JSON object args or @file path")
-    .option("--timeout <ms>", "Runtime call timeout in milliseconds", "30000")
-    .action(async function (this: Command) {
-      const opts = this.opts<{ timeout?: string }>();
-      const args = await readJsonOption(this);
-      const data = await withRuntime(this, runtime =>
-        runtime.direct("deleteToken", args, { timeoutMs: parseTimeout(opts.timeout, 30000) })
-      );
-      writeJson({ ok: true, data, meta: { action: "deleteToken", directCdp: true, write: true } });
-    });
-
-  program
-    .command("token-details")
-    .description("Read one current-scene token with HP, AC, effects, and actor basics")
-    .argument("<tokenId>", "Token id/name")
-    .option("--timeout <ms>", "Runtime call timeout in milliseconds", "30000")
-    .action(async function (this: Command, tokenId: string) {
-      const opts = this.opts<{ timeout?: string }>();
-      const data = await withRuntime(this, runtime =>
-        runtime.direct("tokenDetails", { tokenId }, { timeoutMs: parseTimeout(opts.timeout, 30000) })
-      );
-      writeJson({ ok: true, data, meta: { action: "tokenDetails", directCdp: true } });
-    });
-
-  program
-    .command("token-actions")
-    .description("List direct item/activity actions available on a current-scene token")
-    .argument("<tokenId>", "Token id/name")
-    .option("--include-passive", "Include items with no activities")
-    .option("--timeout <ms>", "Runtime call timeout in milliseconds", "30000")
-    .action(async function (this: Command, tokenId: string) {
-      const opts = this.opts<{ includePassive?: boolean; timeout?: string }>();
-      const data = await withRuntime(this, runtime =>
-        runtime.direct(
-          "tokenActions",
-          { tokenId, includePassive: !!opts.includePassive },
-          { timeoutMs: parseTimeout(opts.timeout, 30000) }
-        )
-      );
-      writeJson({ ok: true, data, meta: { action: "tokenActions", directCdp: true } });
-    });
-
-  program
-    .command("use-action")
-    .description("Use one item activity with the action inputContract and an explicit targetSpec")
-    .requiredOption("--json <json>", "JSON object args or @file path")
-    .option("--timeout <ms>", "Runtime call timeout in milliseconds", "120000")
-    .action(async function (this: Command) {
-      const opts = this.opts<{ timeout?: string }>();
-      const args = await readJsonOption(this);
-      const data = await withRuntime(this, runtime =>
-        runtime.direct("useAction", args, { timeoutMs: parseTimeout(opts.timeout, 120000) })
-      );
-      writeJson({ ok: true, data, meta: { action: "useAction", directCdp: true, write: true } });
     });
 
   function battleContextIndex(data: any, filePath: string): Record<string, unknown> {
@@ -1362,7 +773,8 @@ async function main(): Promise<void> {
   program
     .command("execute-turn")
     .description("Turn protocol v2: execute one action or actions[] sequence for the active combatant")
-    .requiredOption("--json <json>", "JSON object args or @file path")
+    .option("--json <json>", "JSON object args or @file path")
+    .option("--json-file <path>", "JSON object args file (quoting-safe alias for --json @path)")
     .option("--advance", "Advance active combat after executing the action or action sequence")
     .option("--timeout <ms>", "Runtime call timeout in milliseconds", "120000")
     .option("--no-gm", "Do not require the current Foundry user to be GM")
@@ -1384,103 +796,6 @@ async function main(): Promise<void> {
         writeJson(data);
       });
     });
-
-  program
-    .command("profile-execute-turn")
-    .description("Debug one execute-turn call with temporary browser-side runtime instrumentation")
-    .requiredOption("--json <json>", "JSON object args or @file path")
-    .option("--advance", "Advance active combat after executing the action")
-    .option("--include-context-after", "Return combat context after execution")
-    .option("--max-events <n>", "Maximum profiler timeline events to return", "800")
-    .option("--min-duration <ms>", "Only emit duration events at or above this threshold", "1")
-    .option("--no-hooks", "Do not instrument Foundry Hooks.call/callAll")
-    .option("--no-start-events", "Do not emit start events, only duration/error events")
-    .option("--out <path>", "Write the raw profile result JSON to this path")
-    .option("--timeout <ms>", "Runtime call timeout in milliseconds", "180000")
-    .action(async function (this: Command) {
-      const opts = this.opts<{
-        advance?: boolean;
-        includeContextAfter?: boolean;
-        maxEvents?: string;
-        minDuration?: string;
-        hooks?: boolean;
-        startEvents?: boolean;
-        out?: string;
-        timeout?: string;
-      }>();
-      const args = await readJsonOption(this);
-      if (opts.advance) args.advance = true;
-      if (opts.includeContextAfter) args.includeContextAfter = true;
-      args.profile = {
-        maxEvents: Number.parseInt(opts.maxEvents ?? "800", 10),
-        minDurationMs: Number(opts.minDuration ?? "1"),
-        includeHooks: opts.hooks !== false,
-        includeStartEvents: opts.startEvents !== false,
-      };
-      const data = await withRuntime(
-        this,
-        runtime => runtime.direct("profileExecuteTurn", args, { timeoutMs: parseTimeout(opts.timeout, 180000) }),
-        true,
-      );
-      if (opts.out) {
-        await writeFile(opts.out, `${JSON.stringify(data, null, 2)}\n`, "utf8");
-      }
-      writeJson({
-        ok: true,
-        data,
-        meta: {
-          action: "profileExecuteTurn",
-          directCdp: true,
-          write: true,
-          ...(opts.out ? { out: opts.out } : {}),
-        },
-      });
-    });
-
-  program
-    .command("apply-token-state")
-    .description("Directly set/adjust token HP/temp HP and conditions")
-    .requiredOption("--json <json>", "JSON object args or @file path")
-    .option("--timeout <ms>", "Runtime call timeout in milliseconds", "30000")
-    .action(async function (this: Command) {
-      const opts = this.opts<{ timeout?: string }>();
-      const args = await readJsonOption(this);
-      const data = await withRuntime(this, runtime =>
-        runtime.direct("applyTokenState", args, { timeoutMs: parseTimeout(opts.timeout, 30000) })
-      );
-      writeJson({ ok: true, data, meta: { action: "applyTokenState", directCdp: true, write: true } });
-    });
-
-  program
-    .command("start-combat")
-    .description("Create/start combat for current scene tokens without rolling initiative unless JSON requests it")
-    .option("--json <json>", "JSON object args or @file path", "{}")
-    .option("--timeout <ms>", "Runtime call timeout in milliseconds", "60000")
-    .action(async function (this: Command) {
-      const opts = this.opts<{ timeout?: string }>();
-      const args = await readJsonOption(this);
-      const data = await withRuntime(this, runtime =>
-        runtime.direct("startCombat", args, { timeoutMs: parseTimeout(opts.timeout, 60000) })
-      );
-      writeJson({ ok: true, data, meta: { action: "startCombat", directCdp: true, write: true } });
-    });
-
-  directCommand(
-    program,
-    "next-turn",
-    "Advance the active combat to the next turn",
-    "nextTurn",
-    () => ({}),
-    { write: true },
-  );
-  directCommand(
-    program,
-    "advance-turn",
-    "Alias for next-turn",
-    "nextTurn",
-    () => ({}),
-    { write: true },
-  );
 
   const mtCommandContext = {
     profileFlag: parseProfileFlag(process.env.ARCANE_FVTT_PROFILE),
