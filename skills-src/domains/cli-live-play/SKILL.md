@@ -62,6 +62,7 @@ arcanedesk-cli page-eval --script-file ambush-combat.js --yes [--target-url <pag
 ```
 
 - 上述 `return` 已回传 `active` 与全体参战者先攻时，无需再额外截图或翻源码；需要继续代出招时再读 `play-context --view turn`。Midi-QOL / DAE 自动化排障见 `references/midi-dae-automation.md`。
+- DM 询问通用规则、状态、武器精通、环境危害或专长裁定（含 2014 vs 2024 对照）时，免 CDP 离线/直连调用 `arcanedesk-cli content-5e-fetch --action rule|feat --name "<主题>" --ruleset 2014|2024|both` 查权威原文，不凭记忆猜测。
 
 ### 错误速查
 

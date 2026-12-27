@@ -62,13 +62,22 @@ describe("content-index.json metadata integrity & __ARCANEDESK_CONTENT_INDEX__ b
       class: new Set(["id", "kind", "identifier", "en", "zh", "s", "r"]),
       subclass: new Set(["id", "kind", "identifier", "cls", "en", "enShort", "zh", "zhShort", "s", "cs", "r"]),
       spell: new Set(["id", "kind", "identifier", "en", "zh", "s", "r", "lv", "sch", "cls"]),
+      feat: new Set(["id", "kind", "identifier", "en", "zh", "s", "r", "cat"]),
+      rule: new Set(["id", "kind", "identifier", "en", "zh", "s", "r", "cat", "loc"]),
     };
+    const allowedRuleLocKeys = new Set(["file", "arrayKey", "abbreviation", "sectionId"]);
 
     for (const entry of entries) {
       const allowed = allowedKeysByKind[entry.kind];
       assert.ok(allowed, `Unexpected entry kind: ${entry.kind}`);
       for (const k of Object.keys(entry)) {
         assert.ok(allowed.has(k), `Forbidden/unexpected key "${k}" on ${entry.id} (must have zero rules prose)`);
+      }
+      if (entry.kind === "rule") {
+        assert.ok(entry.loc && typeof entry.loc === "object", `Rule ${entry.id} must carry compact locator`);
+        for (const lk of Object.keys(entry.loc)) {
+          assert.ok(allowedRuleLocKeys.has(lk), `Unexpected locator key "${lk}" on ${entry.id}`);
+        }
       }
       assert.notEqual(String(entry.s).toUpperCase(), "WOW", "Homebrew WOW entries must be excluded");
       assert.ok(entry.en && entry.zh, `Entry ${entry.id} should carry bilingual en + zh names`);

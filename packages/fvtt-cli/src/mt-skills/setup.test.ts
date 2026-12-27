@@ -181,7 +181,7 @@ describe("setup skills read model", () => {
     expect(skills.installedValid).toBe(true);
     expect(skills).not.toHaveProperty("installedReason");
     expect(skills.latestRevision).toBe(4);
-    expect(skills.bundledRevision).toBe(4);
+    expect(skills.bundledRevision).toBe(5);
     expect(skills.minCliVersion).toBe("0.1.0");
     expect(skills.updateAvailable).toBe(true);
     expect(skills.pullAllowed).toBe(true);
@@ -211,7 +211,7 @@ describe("setup skills read model", () => {
       installedRevision: 2,
       installedValid: true,
       latestRevision: 4,
-      bundledRevision: 4,
+      bundledRevision: 5,
       minCliVersion: "0.1.0",
       updateAvailable: true,
       pullAllowed: true,
@@ -298,7 +298,7 @@ describe("setup skills read model", () => {
       installedRevision: 2,
       installedValid: true,
       latestRevision: null,
-      bundledRevision: 4,
+      bundledRevision: 5,
       minCliVersion: "0.3.1",
       updateAvailable: false,
       pullAllowed: false,

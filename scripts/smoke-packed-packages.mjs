@@ -31,6 +31,9 @@ const sdkPackage = JSON.parse(
 const cliPackage = JSON.parse(
   readFileSync(join(repositoryRoot, "packages/fvtt-cli/package.json"), "utf8")
 );
+const cliSkillsBundle = JSON.parse(
+  readFileSync(join(repositoryRoot, "packages/fvtt-cli/skills/bundle.json"), "utf8")
+);
 const temporaryRoot = resolve(tmpdir());
 const npmCli = process.env.npm_execpath;
 
@@ -178,7 +181,7 @@ const baseline = await import(
   pathToFileURL(join(packageRoot, "dist", "mt-skills", "baseline.js")).href
 );
 assert.equal(baseline.readCliVersion(), cliPackage.version);
-assert.equal((await baseline.readBaselineManifest()).revision, 2);
+assert.equal((await baseline.readBaselineManifest()).revision, ${JSON.stringify(cliSkillsBundle.revision)});
 `,
   );
   run(process.execPath, [join(cliConsumer, "smoke.mjs")], cliConsumer);

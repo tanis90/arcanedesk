@@ -4,9 +4,13 @@ import { lookupCanonicalClass, resolveClassIdentifier } from "./mappings.js";
 import type {
   ContentIndexClassEntry,
   ContentIndexEntry,
+  ContentIndexFeatEntry,
+  ContentIndexRuleEntry,
   ContentIndexSpellEntry,
   ContentIndexSubclassEntry,
+  RuleCategory,
   Ruleset,
+  RulesetFilter,
   Search5eContentHit,
   Search5eContentInput,
   Search5eContentResult,
@@ -40,6 +44,70 @@ const SOURCE_PRIORITY: Readonly<Record<string, number>> = {
   LLK: 52,
 };
 
+const RULE_CATEGORY_PRIORITY: Readonly<Record<RuleCategory, number>> = {
+  condition: 10,
+  status: 9,
+  "weapon-mastery": 9,
+  "weapon-property": 8,
+  "core-glossary": 8,
+  action: 7,
+  hazard: 7,
+  "variant-rule": 6,
+  "book-section": 5,
+};
+
+const SYNONYM_GROUPS: readonly (readonly string[])[] = [
+  ["迅捷", "迅击", "nick"],
+  ["散华", "光环", "emanation"],
+  ["擦伤", "擦掠", "graze"],
+  ["击倒", "失衡", "topple"],
+  ["烦扰", "侵扰", "vex"],
+  ["减速", "缓速", "slow"],
+  ["横扫", "cleave"],
+  ["推离", "push"],
+  ["削弱", "sap"],
+  ["突袭", "受惊", "被突袭", "surprised", "surprise"],
+  ["屏息", "憋气", "呛水", "溺水", "窒息", "suffocating", "suffocation"],
+  ["水下", "水下战斗", "水战", "underwater combat"],
+  ["双持", "双武器", "双武器战斗", "two-weapon fighting", "two weapon fighting", "light", "轻型"],
+  [
+    "一回合双法术",
+    "双法术",
+    "附赠动作施法",
+    "附赠法术",
+    "法术位限制",
+    "每回合仅能施放一个消耗法术位的法术",
+    "one spell with a spell slot per turn",
+    "bonus action",
+    "casting time",
+  ],
+  ["喝药", "喝血瓶", "饮用药水", "治疗药水", "potion of healing"],
+  ["重甲", "护甲力量", "重甲力量", "护甲受训", "heavy armor", "armor", "armor training"],
+  ["巨武器大师", "重武器大师", "gwm", "great weapon master"],
+  ["神射手", "sharpshooter"],
+  ["长柄武器大师", "长柄大师", "pam", "polearm master"],
+  ["哨兵", "sentinel"],
+  ["战地施法者", "战斗施法者", "war caster"],
+  ["警觉", "警戒", "alert"],
+  ["幸运", "鸿运", "lucky"],
+  ["擒抱", "抓抱", "受擒", "grapple", "grappling", "grappled", "unarmed strike", "徒手打击"],
+  ["推撞", "推挤", "推开", "shove", "shoving", "shoving a creature", "unarmed strike", "徒手打击"],
+  ["掩护", "半掩护", "四分之三掩护", "全掩护", "cover"],
+  ["坠落", "高空坠落", "掉落", "摔落", "falling"],
+  ["专注", "维持专注", "专注检定", "concentration"],
+  ["浴血", "半血", "bloodied"],
+  ["力竭", "疲劳", "exhaustion"],
+  ["躲藏", "隐匿", "潜行", "hide", "hiding"],
+  ["借机攻击", "借机", "opportunity attack", "opportunity attacks"],
+  ["死亡豁免", "濒死", "死亡豁免检定", "death saving throws", "death saving throw", "dropping to 0 hit points"],
+  ["短休", "short rest"],
+  ["长休", "long rest"],
+  ["同调", "attunement"],
+  ["倒地", "俯卧", "俯卧倒地", "prone"],
+  ["隐形", "不可见", "invisible"],
+  ["失能", "incapacitated"],
+];
+
 let cachedIndex: ContentIndexEntry[] | null = null;
 
 export function getContentIndex(): ContentIndexEntry[] {
@@ -66,6 +134,61 @@ function normalizeSearchText(value: string): string {
     .replace(/['’`·\-_()/]+/g, " ")
     .replace(/\s+/g, " ")
     .trim();
+}
+
+function stripDisambiguatorBrackets(value: string | undefined): string | undefined {
+  if (!value) return undefined;
+  const stripped = value
+    .replace(/\s*\[[^\]]*\]\s*/g, " ")
+    .replace(/\s*（[^）]*）\s*/g, " ")
+    .replace(/\s*\([^)]*\)\s*/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  return stripped && stripped !== value.trim() ? stripped : undefined;
+}
+
+function expandSearchAliases(rawQuery: string, normQuery: string): string[] {
+  if (!rawQuery) return [];
+  const aliases = new Set<string>();
+
+  for (const group of SYNONYM_GROUPS) {
+    let matched = false;
+    for (const term of group) {
+      const termLower = term.toLowerCase();
+      const termNorm = normalizeSearchText(term);
+      if (termLower === rawQuery || (normQuery && termNorm === normQuery)) {
+        matched = true;
+        break;
+      }
+      if (rawQuery.length >= 2 && /[\u3400-\u9fff]/.test(termLower) && termLower.length >= 2 && rawQuery.includes(termLower)) {
+        matched = true;
+        break;
+      }
+      if (normQuery.length >= 4 && !/[\u3400-\u9fff]/.test(termNorm) && termNorm.includes(" ") && termNorm.length >= 6 && normQuery.includes(termNorm)) {
+        matched = true;
+        break;
+      }
+    }
+    if (matched) {
+      for (const term of group) {
+        const termLower = term.toLowerCase();
+        const termNorm = normalizeSearchText(term);
+        if (termLower !== rawQuery && termNorm !== normQuery) {
+          aliases.add(term);
+        }
+      }
+    }
+  }
+
+  return [...aliases];
+}
+
+function mapAliasScore(score: number): number {
+  if (score >= 980) return 960;
+  if (score >= 780) return 760;
+  if (score >= 580) return 560;
+  if (score > 0) return 480;
+  return 0;
 }
 
 function resolveTargetClassFilter(classNameInput: string): string {
@@ -192,6 +315,35 @@ function toSearchHit(entry: ContentIndexEntry): Search5eContentHit {
     return hit;
   }
 
+  if (entry.kind === "feat") {
+    const hit: Search5eContentHit = {
+      kind: "feat",
+      identifier: entry.identifier,
+      name: entry.zh || entry.en,
+      enName: entry.en,
+      source: entry.s,
+      ruleset: entry.r,
+    };
+    if (entry.zh) hit.zhName = entry.zh;
+    if (entry.cat) hit.featCategory = entry.cat;
+    return hit;
+  }
+
+  if (entry.kind === "rule") {
+    const hit: Search5eContentHit = {
+      kind: "rule",
+      identifier: entry.identifier,
+      name: entry.zh || entry.en,
+      enName: entry.en,
+      source: entry.s,
+      ruleset: entry.r,
+      ruleCategory: entry.cat,
+      locator: { ...entry.loc },
+    };
+    if (entry.zh) hit.zhName = entry.zh;
+    return hit;
+  }
+
   const hit: Search5eContentHit = {
     kind: "spell",
     identifier: entry.identifier,
@@ -207,16 +359,30 @@ function toSearchHit(entry: ContentIndexEntry): Search5eContentHit {
   return hit;
 }
 
-export function searchLocalContentIndex(input: Search5eContentInput): Search5eContentResult {
+export interface ScoredIndexCandidate<T extends ContentIndexEntry = ContentIndexEntry> {
+  score: number;
+  sourceWeight: number;
+  catPriority: number;
+  entry: T;
+  hit: Search5eContentHit;
+}
+
+function rankIndexCandidates(input: Search5eContentInput): ScoredIndexCandidate[] {
   const kind = input.kind;
-  if (kind !== "class" && kind !== "subclass" && kind !== "spell") {
+  if (
+    kind !== "class" &&
+    kind !== "subclass" &&
+    kind !== "spell" &&
+    kind !== "rule" &&
+    kind !== "feat"
+  ) {
     throw new Error(`Unsupported search kind "${String(kind)}"`);
   }
 
   const query = String(input.query ?? "").trim();
-  const limitRaw = input.limit ?? 25;
-  const limit = Math.max(1, Math.min(200, Math.floor(Number.isFinite(limitRaw) ? limitRaw : 25)));
-  const rulesetFilter = input.ruleset;
+  const rulesetFilter: Ruleset | undefined =
+    input.ruleset === "2014" || input.ruleset === "2024" ? input.ruleset : undefined;
+  const isBothEditions = !rulesetFilter;
   const sourceFilter = input.source?.trim().toLowerCase();
   const targetClassId = input.className?.trim() ? resolveTargetClassFilter(input.className) : null;
 
@@ -225,8 +391,19 @@ export function searchLocalContentIndex(input: Search5eContentInput): Search5eCo
   const querySlug = /[a-z0-9]/i.test(query) ? toSlugIdentifier(query) : null;
   const tokens = normQuery.split(" ").filter(Boolean);
 
+  const expandedAliases =
+    (kind === "rule" || kind === "feat") && rawQuery
+      ? expandSearchAliases(rawQuery, normQuery).map((alias) => {
+          const aRaw = alias.trim().toLowerCase();
+          const aNorm = normalizeSearchText(alias);
+          const aSlug = /[a-z0-9]/i.test(alias) ? toSlugIdentifier(alias) : null;
+          const aTokens = aNorm.split(" ").filter(Boolean);
+          return { aRaw, aNorm, aSlug, aTokens };
+        })
+      : [];
+
   const index = getContentIndex();
-  const scored: Array<{ score: number; sourceWeight: number; entry: ContentIndexEntry; hit: Search5eContentHit }> = [];
+  const scored: ScoredIndexCandidate[] = [];
 
   for (const entry of index) {
     if (entry.kind !== kind) continue;
@@ -261,6 +438,39 @@ export function searchLocalContentIndex(input: Search5eContentInput): Search5eCo
         [entry.zh, entry.en, entry.identifier],
         [entry.zhShort, entry.enShort],
       );
+    } else if (entry.kind === "rule" || entry.kind === "feat") {
+      const primary = [entry.zh, entry.en, entry.identifier];
+      const secondary: Array<string | undefined> = [
+        stripDisambiguatorBrackets(entry.zh),
+        stripDisambiguatorBrackets(entry.en),
+        entry.kind === "rule" ? entry.loc.abbreviation : undefined,
+      ];
+      score = scoreCandidates(
+        rawQuery,
+        normQuery,
+        querySlug,
+        tokens,
+        entry.id,
+        primary,
+        secondary,
+      );
+      if (score < 980 && expandedAliases.length > 0) {
+        for (const al of expandedAliases) {
+          const aliasRawScore = scoreCandidates(
+            al.aRaw,
+            al.aNorm,
+            al.aSlug,
+            al.aTokens,
+            entry.id,
+            primary,
+            secondary,
+          );
+          const mapped = mapAliasScore(aliasRawScore);
+          if (mapped > score) {
+            score = mapped;
+          }
+        }
+      }
     } else {
       score = scoreCandidates(
         rawQuery,
@@ -278,6 +488,7 @@ export function searchLocalContentIndex(input: Search5eContentInput): Search5eCo
     scored.push({
       score,
       sourceWeight: getSourceWeight(entry.s),
+      catPriority: entry.kind === "rule" ? (RULE_CATEGORY_PRIORITY[entry.cat] ?? 5) : 0,
       entry,
       hit: toSearchHit(entry),
     });
@@ -290,6 +501,7 @@ export function searchLocalContentIndex(input: Search5eContentInput): Search5eCo
       if (lvDiff !== 0) return lvDiff;
     }
     if (b.sourceWeight !== a.sourceWeight) return b.sourceWeight - a.sourceWeight;
+    if (b.catPriority !== a.catPriority) return b.catPriority - a.catPriority;
     if (kind === "spell") {
       const lvDiff = (a.hit.level ?? 0) - (b.hit.level ?? 0);
       if (lvDiff !== 0) return lvDiff;
@@ -298,11 +510,60 @@ export function searchLocalContentIndex(input: Search5eContentInput): Search5eCo
     return a.hit.identifier.localeCompare(b.hit.identifier);
   });
 
+  // When ruleset is omitted or "both" on rule/feat queries, interleave top high-confidence 2024 & 2014 hits
+  // so both editions surface side-by-side at the top of search results instead of one edition crowding out the other.
+  if (isBothEditions && (kind === "rule" || kind === "feat") && rawQuery && scored.length >= 2) {
+    const topScore = scored[0]!.score;
+    const tierFloor = Math.max(560, topScore - 60);
+    const topTier2024 = scored.filter((s) => s.score >= tierFloor && s.entry.r === "2024");
+    const topTier2014 = scored.filter((s) => s.score >= tierFloor && s.entry.r === "2014");
+    if (topTier2024.length > 0 && topTier2014.length > 0) {
+      const rest = scored.filter((s) => s.score < tierFloor);
+      const interleaved: ScoredIndexCandidate[] = [];
+      const maxLen = Math.max(topTier2024.length, topTier2014.length);
+      for (let i = 0; i < maxLen; i++) {
+        if (topTier2024[i]) interleaved.push(topTier2024[i]!);
+        if (topTier2014[i]) interleaved.push(topTier2014[i]!);
+      }
+      return [...interleaved, ...rest];
+    }
+  }
+
+  return scored;
+}
+
+export function searchLocalContentIndex(input: Search5eContentInput): Search5eContentResult {
+  const limitRaw = input.limit ?? 25;
+  const limit = Math.max(1, Math.min(200, Math.floor(Number.isFinite(limitRaw) ? limitRaw : 25)));
+  const scored = rankIndexCandidates(input);
+
   return {
-    kind,
+    kind: input.kind,
     total: scored.length,
     results: scored.slice(0, limit).map((s) => s.hit),
   };
+}
+
+export function rankRuleIndexEntries(
+  query: string,
+  ruleset?: RulesetFilter,
+  source?: string,
+): Array<ScoredIndexCandidate<ContentIndexRuleEntry>> {
+  const input: Search5eContentInput = { kind: "rule", query };
+  if (ruleset) input.ruleset = ruleset;
+  if (source) input.source = source;
+  return rankIndexCandidates(input) as Array<ScoredIndexCandidate<ContentIndexRuleEntry>>;
+}
+
+export function rankFeatIndexEntries(
+  query: string,
+  ruleset?: RulesetFilter,
+  source?: string,
+): Array<ScoredIndexCandidate<ContentIndexFeatEntry>> {
+  const input: Search5eContentInput = { kind: "feat", query };
+  if (ruleset) input.ruleset = ruleset;
+  if (source) input.source = source;
+  return rankIndexCandidates(input) as Array<ScoredIndexCandidate<ContentIndexFeatEntry>>;
 }
 
 export function resolveClassIndexEntry(

@@ -27,6 +27,8 @@ export {
 
 export {
   getContentIndex,
+  rankFeatIndexEntries,
+  rankRuleIndexEntries,
   resolveClassIndexEntry,
   resolveSpellIndexEntry,
   resolveSubclassIndexEntry,
@@ -34,8 +36,18 @@ export {
 } from "./content-index.js";
 
 export {
+  flattenEntriesToText,
+  format5eInlineTags,
+  renderEntriesToHtml,
+  renderEntriesToPlainText,
+  stripTags,
+} from "./tags.js";
+
+export {
   DEFAULT_BASE_URLS,
   fetch5eClassBundle,
+  fetch5eFeat,
+  fetch5eRule,
   fetch5eSpell,
   search5eContent,
 } from "./fetcher.js";
@@ -62,17 +74,30 @@ export type {
   CompiledClassBundleSummary,
   ContentIndexClassEntry,
   ContentIndexEntry,
+  ContentIndexFeatEntry,
+  ContentIndexRuleEntry,
   ContentIndexSpellEntry,
   ContentIndexSubclassEntry,
   ContentKind,
+  ContentSearchKind,
   Fetch5eClassBundleInput,
+  Fetch5eFeatInput,
+  Fetch5eOptions,
+  Fetch5eRuleInput,
   Fetch5eSpellInput,
   Fetched5eClassBundle,
+  Fetched5eFeatEntry,
+  Fetched5eFeatResult,
+  Fetched5eRuleEntry,
+  Fetched5eRuleResult,
   Fetched5eSpell,
   FetchOptions,
   ResolvedFeatureSummary,
   ResolvedSubclassBundle,
+  RuleCategory,
+  RuleLocator,
   Ruleset,
+  RulesetFilter,
   Search5eContentHit,
   Search5eContentInput,
   Search5eContentResult,

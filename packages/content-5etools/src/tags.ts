@@ -31,12 +31,278 @@ export function stripTags(text: string): string {
     })
     .replace(/\{@(?:i|italic)\s+([^}]+)\}/gi, "$1")
     .replace(/\{@(?:b|bold)\s+([^}]+)\}/gi, "$1")
+    .replace(/\{@(?:book|adventure)\s+([^}]+)\}/gi, (_m, inner: string) => {
+      const segments = inner.split("|");
+      const label = segments[0]?.trim() || "";
+      const sec = segments[3]?.trim() || "";
+      if (sec && label && !label.includes(sec)) {
+        return `${label} (${sec})`;
+      }
+      return label || sec;
+    })
+    .replace(/\{@chance\s+([^}]+)\}/gi, (_m, inner: string) => {
+      const segments = inner.split("|");
+      return segments[1]?.trim() || (segments[0]?.trim() ? `${segments[0].trim()}%` : "");
+    })
     .replace(/\{@filter\s+([^|}]+)(?:\|[^}]*)?\}/gi, "$1")
     .replace(/\{@5etools\s+([^|}]+)(?:\|[^}]*)?\}/gi, "$1")
     .replace(/\{@[a-zA-Z0-9_]+\s+([^}]+)\}/g, (_m, inner: string) => {
       const segments = inner.split("|");
       return segments[2]?.trim() || segments[0]?.trim() || "";
     });
+}
+
+export function format5eInlineTags(text: string): string {
+  return String(text ?? "")
+    .replace(/\{@h\}/gi, "Hit: ")
+    .replace(/\{@m\}/gi, "Miss: ")
+    .replace(/\{@hom\}/gi, "Hit or Miss: ")
+    .replace(/\{@atk\s+([^}]+)\}/gi, (_m, inner: string) => {
+      const code = inner.trim().toLowerCase();
+      if (code === "mw") return "Melee Weapon Attack: ";
+      if (code === "rw") return "Ranged Weapon Attack: ";
+      if (code === "ms") return "Melee Spell Attack: ";
+      if (code === "rs") return "Ranged Spell Attack: ";
+      return "Attack: ";
+    })
+    .replace(/\{@dc\s+(\d+)(?:\|[^}]*)?\}/gi, "DC $1")
+    .replace(/\{@scaledamage\s+([^}]+)\}/gi, (_m, inner: string) => {
+      const parts = inner.split("|");
+      return parts[2]?.trim() || parts[0]?.trim() || "";
+    })
+    .replace(/\{@scaledice\s+([^}]+)\}/gi, (_m, inner: string) => {
+      const parts = inner.split("|");
+      return parts[2]?.trim() || parts[0]?.trim() || "";
+    })
+    .replace(/\{@damage\s+([^|}]+)(?:\|[^}]*)?\}/gi, "$1")
+    .replace(/\{@dice\s+([^|}]+)(?:\|[^}]*)?\}/gi, (_m, expr: string) => expr.trim())
+    .replace(/\{@d20\s+([+-]?\d+)(?:\|[^}]*)?\}/gi, (_m, n: string) => {
+      const val = Number.parseInt(n, 10);
+      return val >= 0 ? `+${val}` : `${val}`;
+    })
+    .replace(/\{@hit\s+([+-]?\d+)\}/gi, (_m, n: string) => {
+      const val = Number.parseInt(n, 10);
+      return val >= 0 ? `+${val}` : `${val}`;
+    })
+    .replace(/\{@(?:i|italic)\s+([^}]+)\}/gi, "$1")
+    .replace(/\{@(?:b|bold)\s+([^}]+)\}/gi, "**$1**")
+    .replace(/\{@(?:book|adventure)\s+([^}]+)\}/gi, (_m, inner: string) => {
+      const segments = inner.split("|");
+      const label = segments[0]?.trim() || "";
+      const sec = segments[3]?.trim() || "";
+      if (sec && label && !label.includes(sec)) {
+        return `${label} (${sec})`;
+      }
+      return label || sec;
+    })
+    .replace(/\{@chance\s+([^}]+)\}/gi, (_m, inner: string) => {
+      const segments = inner.split("|");
+      return segments[1]?.trim() || (segments[0]?.trim() ? `${segments[0].trim()}%` : "");
+    })
+    .replace(/\{@itemProperty\s+([^}]+)\}/gi, (_m, inner: string) => {
+      const segments = inner.split("|");
+      return segments[2]?.trim() || segments[0]?.trim() || "";
+    })
+    .replace(/\{@filter\s+([^|}]+)(?:\|[^}]*)?\}/gi, "$1")
+    .replace(/\{@5etools\s+([^|}]+)(?:\|[^}]*)?\}/gi, "$1")
+    .replace(/\{@([a-zA-Z0-9_]+)\s+([^}]+)\}/g, (_m, _tag: string, inner: string) => {
+      const segments = inner.split("|");
+      const target = segments[0]?.trim() || "";
+      const display = segments[2]?.trim() || "";
+      if (
+        display &&
+        target &&
+        display !== target &&
+        hasCjk(display) &&
+        !hasCjk(target) &&
+        /[a-zA-Z]{3,}/.test(target) &&
+        !display.toLowerCase().includes(target.toLowerCase())
+      ) {
+        return `${display} (${target})`;
+      }
+      return display || target;
+    });
+}
+
+function formatBilingualLabel(nameRaw: unknown, engNameRaw?: unknown): string {
+  const name = typeof nameRaw === "string" ? format5eInlineTags(nameRaw).trim() : "";
+  const eng = typeof engNameRaw === "string" ? format5eInlineTags(engNameRaw).trim() : "";
+  if (name && eng && hasCjk(name) && !hasCjk(eng) && !name.toLowerCase().includes(eng.toLowerCase())) {
+    return `${name} (${eng})`;
+  }
+  return name || eng;
+}
+
+function renderTableCellText(cell: unknown): string {
+  if (cell == null) return "";
+  if (typeof cell === "string" || typeof cell === "number") {
+    return format5eInlineTags(String(cell)).replace(/\s*\n+\s*/g, " ").replace(/\|/g, "\\|").trim();
+  }
+  if (typeof cell === "object") {
+    const obj = cell as Record<string, unknown>;
+    if (obj.type === "cell") {
+      let prefix = "";
+      if (obj.roll && typeof obj.roll === "object") {
+        const roll = obj.roll as Record<string, unknown>;
+        if (roll.exact != null) prefix = String(roll.exact);
+        else if (roll.min != null && roll.max != null) prefix = `${roll.min}–${roll.max}`;
+      }
+      const body =
+        obj.entry != null
+          ? renderEntriesToPlainText(obj.entry)
+          : obj.entries != null
+            ? renderEntriesToPlainText(obj.entries)
+            : "";
+      const combined = body ? (prefix && !body.startsWith(prefix) ? `${prefix} ${body}` : body) : prefix;
+      return combined.replace(/\s*\n+\s*/g, " ").replace(/\|/g, "\\|").trim();
+    }
+    return renderEntriesToPlainText(cell).replace(/\s*\n+\s*/g, " ").replace(/\|/g, "\\|").trim();
+  }
+  return format5eInlineTags(String(cell)).replace(/\|/g, "\\|").trim();
+}
+
+function renderTableToMarkdown(tableObj: Record<string, unknown>): string {
+  const lines: string[] = [];
+  if (typeof tableObj.caption === "string" && tableObj.caption.trim()) {
+    lines.push(`**${format5eInlineTags(tableObj.caption).trim()}**`);
+  }
+
+  const rawRows = Array.isArray(tableObj.rows) ? tableObj.rows : [];
+  const extractedRows: string[][] = [];
+  for (const rawRow of rawRows) {
+    let cellsRaw: unknown[] | null = null;
+    if (Array.isArray(rawRow)) {
+      cellsRaw = rawRow;
+    } else if (rawRow && typeof rawRow === "object" && Array.isArray((rawRow as Record<string, unknown>).row)) {
+      cellsRaw = (rawRow as Record<string, unknown>).row as unknown[];
+    }
+    if (!cellsRaw) continue;
+    extractedRows.push(cellsRaw.map((c) => renderTableCellText(c)));
+  }
+
+  const colLabels = Array.isArray(tableObj.colLabels)
+    ? tableObj.colLabels.map((h) => renderTableCellText(h))
+    : [];
+  const colCount = Math.max(
+    colLabels.length,
+    ...extractedRows.map((r) => r.length),
+    0,
+  );
+  if (colCount === 0) return lines.join("\n");
+
+  const headers =
+    colLabels.length > 0
+      ? [...colLabels, ...Array.from({ length: Math.max(0, colCount - colLabels.length) }, () => "")]
+      : Array.from({ length: colCount }, (_, i) => `Col ${i + 1}`);
+
+  lines.push(`| ${headers.join(" | ")} |`);
+  lines.push(`| ${headers.map(() => "---").join(" | ")} |`);
+
+  for (const row of extractedRows) {
+    const padded =
+      row.length < colCount
+        ? [...row, ...Array.from({ length: colCount - row.length }, () => "")]
+        : row.slice(0, colCount);
+    lines.push(`| ${padded.join(" | ")} |`);
+  }
+
+  return lines.join("\n");
+}
+
+function renderMarkdownNode(node: unknown, depth: number): string {
+  if (node == null) return "";
+  if (typeof node === "string") {
+    return format5eInlineTags(node).trim();
+  }
+  if (typeof node === "number" || typeof node === "boolean") {
+    return String(node);
+  }
+  if (Array.isArray(node)) {
+    return node
+      .map((child) => renderMarkdownNode(child, depth))
+      .filter(Boolean)
+      .join("\n\n");
+  }
+  if (typeof node === "object") {
+    const obj = node as Record<string, unknown>;
+    if (
+      obj.type === "image" ||
+      obj.type === "gallery" ||
+      obj.type === "hr" ||
+      obj.type === "refClassFeature" ||
+      obj.type === "refSubclassFeature" ||
+      obj.type === "refOptionalfeature"
+    ) {
+      return "";
+    }
+    if (obj.type === "table") {
+      return renderTableToMarkdown(obj);
+    }
+    if (obj.type === "list" && Array.isArray(obj.items)) {
+      const renderedItems = obj.items
+        .map((item) => {
+          if (typeof item === "string") {
+            const clean = format5eInlineTags(item).trim();
+            return clean ? `- ${clean}` : "";
+          }
+          if (item && typeof item === "object") {
+            const itemObj = item as Record<string, unknown>;
+            const label = formatBilingualLabel(itemObj.name, itemObj.ENG_name);
+            const body =
+              itemObj.entry != null
+                ? renderMarkdownNode(itemObj.entry, depth + 1)
+                : itemObj.entries != null
+                  ? renderMarkdownNode(itemObj.entries, depth + 1)
+                  : "";
+            const singleLineBody = body.replace(/\n{2,}/g, "\n  ");
+            if (label && singleLineBody) return `- **${label}**: ${singleLineBody}`;
+            if (label) return `- **${label}**`;
+            if (singleLineBody) return `- ${singleLineBody}`;
+          }
+          return "";
+        })
+        .filter(Boolean);
+      return renderedItems.join("\n");
+    }
+    if (obj.type === "abilityDc" && Array.isArray(obj.attributes)) {
+      const label = formatBilingualLabel(obj.name, obj.ENG_name) || "Spell";
+      const attrs = obj.attributes.map((a) => String(a).toUpperCase()).join(" / ");
+      return `**${label} Save DC** = 8 + Proficiency Bonus + ${attrs} modifier`;
+    }
+    if (obj.type === "abilityAttackMod" && Array.isArray(obj.attributes)) {
+      const label = formatBilingualLabel(obj.name, obj.ENG_name) || "Spell";
+      const attrs = obj.attributes.map((a) => String(a).toUpperCase()).join(" / ");
+      return `**${label} Attack Modifier** = Proficiency Bonus + ${attrs} modifier`;
+    }
+    if (obj.type === "quote" && Array.isArray(obj.entries)) {
+      const body = renderMarkdownNode(obj.entries, depth + 1)
+        .split("\n")
+        .map((line) => `> ${line}`)
+        .join("\n");
+      const by = typeof obj.by === "string" && obj.by.trim() ? `\n> — ${format5eInlineTags(obj.by).trim()}` : "";
+      return `${body}${by}`;
+    }
+
+    const label = formatBilingualLabel(obj.name, obj.ENG_name);
+    const bodyParts: string[] = [];
+    if (obj.entry != null) bodyParts.push(renderMarkdownNode(obj.entry, depth + 1));
+    if (obj.entries != null) bodyParts.push(renderMarkdownNode(obj.entries, depth + 1));
+    if (obj.items != null) bodyParts.push(renderMarkdownNode({ type: "list", items: obj.items }, depth + 1));
+    const body = bodyParts.filter(Boolean).join("\n\n");
+
+    if (label && body) {
+      if (depth <= 1) {
+        return `### ${label}\n${body}`;
+      }
+      return `**${label}**: ${body}`;
+    }
+    return label ? `### ${label}` : body;
+  }
+  return "";
+}
+
+export function renderEntriesToPlainText(entries: unknown): string {
+  return renderMarkdownNode(entries, 0).trim();
 }
 
 export function flattenEntriesToText(entries: unknown): string {

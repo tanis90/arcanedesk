@@ -40,6 +40,10 @@ const rulesetSchema = Type.Union([Type.Literal("2014"), Type.Literal("2024")], {
   description: "D&D 5e ruleset edition ('2014' or '2024').",
 });
 
+const rulesetFilterSchema = Type.Union([Type.Literal("2014"), Type.Literal("2024"), Type.Literal("both")], {
+  description: "D&D 5e ruleset filter ('2014', '2024', or 'both' to compare 2014 PHB/DMG/XGE and 2024 XPHB/XDMG side-by-side).",
+});
+
 const textResult = (data) => {
   const safe = jsonSafe(data);
   return { content: [{ type: /** @type {const} */ ("text"), text: JSON.stringify(safe) }], details: safe };
@@ -95,9 +99,16 @@ const fetchParamsContract = Type.Union([
   exact({
     action: Type.Literal("search"),
     kind: Type.Union(
-      [Type.Literal("monster"), Type.Literal("class"), Type.Literal("subclass"), Type.Literal("spell")],
+      [
+        Type.Literal("monster"),
+        Type.Literal("class"),
+        Type.Literal("subclass"),
+        Type.Literal("spell"),
+        Type.Literal("rule"),
+        Type.Literal("feat"),
+      ],
       {
-        description: "5etools content category to search ('monster', 'class', 'subclass', or 'spell').",
+        description: "5etools content category to search ('monster', 'class', 'subclass', 'spell', 'rule', or 'feat').",
       },
     ),
     query: Type.Optional(
@@ -109,7 +120,7 @@ const fetchParamsContract = Type.Union([
     ),
     source: Type.Optional(sourceBookSchema),
     className: Type.Optional(Type.String({ minLength: 1, maxLength: 120, description: "Optional parent class filter (for subclass or class spell search)." })),
-    ruleset: Type.Optional(rulesetSchema),
+    ruleset: Type.Optional(rulesetFilterSchema),
     limit: Type.Optional(Type.Integer({ minimum: 1, maximum: 30, description: "Maximum results to return (1..30)." })),
   }),
   exact({
@@ -126,6 +137,20 @@ const fetchParamsContract = Type.Union([
     })),
     ruleset: Type.Optional(rulesetSchema),
     maxLevel: Type.Optional(Type.Integer({ minimum: 1, maximum: 20, description: "Maximum class level to include (1..20, defaults to 20)." })),
+  }),
+  exact({
+    action: Type.Literal("rule"),
+    name: Type.Optional(Type.String({ minLength: 1, maxLength: 200, description: "Chinese or English rule/condition/action/weapon-mastery/hazard topic (e.g. '力竭', 'Exhaustion', '突袭', '躲藏', '擒抱', '迅捷', '专注', '浴血', '水下战斗', '窒息', '掩护', '坠落')." })),
+    query: Type.Optional(Type.String({ minLength: 1, maxLength: 200, description: "Alias for name when looking up a rule topic." })),
+    source: Type.Optional(sourceBookSchema),
+    ruleset: Type.Optional(rulesetFilterSchema),
+  }),
+  exact({
+    action: Type.Literal("feat"),
+    name: Type.Optional(Type.String({ minLength: 1, maxLength: 200, description: "Chinese or English feat name (e.g. '警觉', 'Alert', '巨武器大师', 'Great Weapon Master', '幸运', 'Lucky')." })),
+    query: Type.Optional(Type.String({ minLength: 1, maxLength: 200, description: "Alias for name when looking up a feat." })),
+    source: Type.Optional(sourceBookSchema),
+    ruleset: Type.Optional(rulesetFilterSchema),
   }),
 ]);
 
@@ -1564,14 +1589,15 @@ export function createContentPackTools(host, deps = {}) {
 
   const fiveEToolsFetch = defineTool({
     name: "content_5e_fetch",
-    label: "Fetch 5etools Content & Blueprints",
+    label: "Fetch 5etools Content, Rules & Blueprints",
     description:
       "Read-only 5etools D&D 5e (2014/2024, Chinese + English) lookup requiring no open VTT page. " +
-      "Three modes via `action`: " +
-      "(1) 'search': { action:'search', kind:'monster'|'class'|'subclass'|'spell', query?, source?, className?, ruleset?:'2014'|'2024', limit?:1..30 } -> fast monster & catalog discovery (when kind='monster', query is required and returns { query, total, results: [{ id, en, zh, source, cr, type, size }] } for monster_import); " +
-      "(2) 'spell': { action:'spell', name, source?, ruleset? } -> full spell blueprint ({ identifier, name, enName, zhName, source, ruleset, level, school, time, range, duration, components, spellClasses, plainText }); " +
-      "(3) 'class': { action:'class', className, subclassNames?, ruleset?, maxLevel?:1..20 } -> token-efficient class + subclass blueprint ({ identifier, hd, saves, spellcasting, ruleset, features[] } with each feature's identifier, level, consumes, and plainText truncated to 600 chars). " +
-      "Use the returned exact `identifier` values in `dsl_compile` and `pack_build`, or monster `id` in `monster_import`.",
+      "Five modes via `action`: " +
+      "(1) 'search': { action:'search', kind:'monster'|'class'|'subclass'|'spell'|'rule'|'feat', query?, source?, className?, ruleset?:'2014'|'2024'|'both', limit?:1..30 } -> instant offline bilingual catalog search; " +
+      "(2) 'rule': { action:'rule', name|query, source?, ruleset?:'2014'|'2024'|'both' } -> authoritative rules text & tables for conditions, combat actions, 2024 Rules Glossary, weapon masteries/properties, hazards, and PHB/XPHB core sections (underwater combat, cover, falling, suffocation, spellcasting slot limits, heavy armor, grappling, surprise, exhaustion, concentration, etc.; pass ruleset:'both' to compare 2014 vs 2024 side-by-side); " +
+      "(3) 'feat': { action:'feat', name|query, source?, ruleset?:'2014'|'2024'|'both' } -> authoritative feat prerequisites, ability increases, and rules text (pass ruleset:'both' to compare 2014 PHB vs 2024 XPHB side-by-side); " +
+      "(4) 'spell': { action:'spell', name, source?, ruleset? } -> full spell blueprint for dsl_compile / pack_build; " +
+      "(5) 'class': { action:'class', className, subclassNames?, ruleset?, maxLevel?:1..20 } -> Lv 1-20 class + subclass blueprint for dsl_compile / pack_build.",
     parameters: fetchParamsContract,
     execute: async (_toolCallId, params, signal) => {
       try {
@@ -1668,6 +1694,30 @@ export function createContentPackTools(host, deps = {}) {
             // Optional preview enrichment only; never fail fetch if preview throws in unit mocks.
           }
           return textResult(scaleValues.length > 0 ? { ...blueprint, scaleValues } : blueprint);
+        }
+
+        if (params.action === "rule" || params.action === "feat") {
+          const topic = nonEmptyTrimmed(params.name) || nonEmptyTrimmed(params.query);
+          if (!topic) {
+            return textResult({
+              status: "rejected",
+              code: "INPUT_INVALID",
+              message: `name or query is required when action is '${params.action}'.`,
+            });
+          }
+          const source = nonEmptyTrimmed(params.source);
+          const exportName = params.action === "rule" ? "fetch5eRule" : "fetch5eFeat";
+          const fetchFn = await resolveContentExport(deps, exportName);
+          const result = await fetchFn(
+            {
+              name: topic,
+              query: topic,
+              ...(source ? { source } : {}),
+              ...(params.ruleset ? { ruleset: params.ruleset } : {}),
+            },
+            signal ? { signal } : undefined,
+          );
+          return textResult(result);
         }
 
         return textResult({ status: "rejected", code: "INPUT_INVALID", message: `Unsupported action: ${String(params.action)}` });

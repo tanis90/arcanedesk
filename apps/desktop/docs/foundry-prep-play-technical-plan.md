@@ -1470,7 +1470,7 @@ JS 失败具体为 AC 与存量 Token 图片未修改、实际状态为空、将
 
 ## 18. SRD规则索引skill落地（2026-09-09）
 
-按用户最终决定，交付“原文Markdown + LLM索引”，取消第17节提案中提前建设专用查询脚本/结构化查询单元的安排。新增[arcane-dnd5e-rules/SKILL.md](../skills/prep/arcane-dnd5e-rules/SKILL.md)，既提供规则导航也说明如何使用现有PowerShell/read查阅。954份正文随prep bundle分发，附固定来源与署名；入口55个本地链接，不将全部正文预塞模型上下文。详情及差异见[调研文档第7节](srd-knowledge-design.md#7-实际交付索引skill不封装查询器)。
+按用户最终决定，交付“原文Markdown + LLM索引”，取消第17节提案中提前建设专用查询脚本/结构化查询单元的安排。当时新增 `arcane-dnd5e-rules/SKILL.md`（现已退役移除，由双语元数据索引与按需拉取工具 `content_5e_fetch` 统一取代），既提供规则导航也说明如何使用现有PowerShell/read查阅。954份正文随prep bundle分发，附固定来源与署名；入口55个本地链接，不将全部正文预塞模型上下文。详情及差异见[调研文档第7节](srd-knowledge-design.md#7-实际交付索引skill不封装查询器)。
 
 bundle revision 8→9，包目录校验名单同步更新；新增测试覆盖原文完整性、本地链接、打包解包迁移与真实Pi只发现一个skill。此交付没有增加Foundry工具，没有修改auto pack，没有启动新的模型benchmark。仅落地到源码与分发管线，尚未发布OSS bundle；模型正确率与延迟收益不作推断。
 

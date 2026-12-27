@@ -382,7 +382,7 @@ describe("arcanedesk-cli update skills", () => {
       managed: false,
       update: false,
       updated: true,
-      files: 7,
+      files: 18,
     });
     const installed = JSON.parse(await readFile(join(out, ".arcane-skill-manifest.json"), "utf8"));
     expect(installed.revision).toBe(2);

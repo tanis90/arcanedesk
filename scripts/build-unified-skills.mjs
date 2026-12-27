@@ -43,7 +43,6 @@ const TARGET_OUTPUTS = {
  * declared in the manifest), never the whole directory.
  */
 const SKILL_MD_ONLY = new Set([
-  "apps/desktop/skills/prep/arcane-dnd5e-rules",
   "apps/desktop/skills/prep/arcane-module-reader",
   "apps/desktop/skills/prep/arcane-module-style-marking",
   "apps/desktop/skills/prep/arcane-module-to-fvtt",

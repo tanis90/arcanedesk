@@ -55,5 +55,6 @@ return { combatId: combat.id, active: combat.active, combatants: combat.combatan
 ## 收尾
 
 - 战斗回执只报返回值明确给出的数值；没返回的由 DM 在 Foundry 界面看。
+- DM 询问易混通用规则、状态、武器精通、环境危害或专长裁定（尤其 2014 PHB vs 2024 XPHB 差异）且当前工具面含 `content_5e_fetch` 时，直接调用 `content_5e_fetch({ action: "rule"|"feat", name, ruleset: "2014"|"2024"|"both" })` 按原文裁定，不凭记忆混入旧版或测试版规则。
 - 战斗结束、切 Scene 或角色变更后，下次需要能力时重读一次 `foundry_static_context`。
 - `partial`/`indeterminate` 先读 `foundry_play_context(view=turn)` 对账，再决定是否重试；不自动重放。

@@ -1,4 +1,5 @@
 export type Ruleset = "2014" | "2024";
+export type RulesetFilter = Ruleset | "both";
 
 export interface FetchOptions {
   baseUrls?: string[];
@@ -9,7 +10,28 @@ export interface FetchOptions {
   signal?: AbortSignal;
 }
 
-export type ContentKind = "class" | "subclass" | "spell";
+export type Fetch5eOptions = FetchOptions;
+
+export type ContentKind = "class" | "subclass" | "spell" | "rule" | "feat";
+export type ContentSearchKind = ContentKind;
+
+export type RuleCategory =
+  | "condition"
+  | "status"
+  | "action"
+  | "core-glossary"
+  | "variant-rule"
+  | "hazard"
+  | "weapon-mastery"
+  | "weapon-property"
+  | "book-section";
+
+export interface RuleLocator {
+  file: string;
+  arrayKey?: string;
+  abbreviation?: string;
+  sectionId?: string;
+}
 
 export interface ContentIndexClassEntry {
   id: string;
@@ -48,16 +70,41 @@ export interface ContentIndexSpellEntry {
   cls?: string[];
 }
 
+export interface ContentIndexFeatEntry {
+  id: string;
+  kind: "feat";
+  identifier: string;
+  en: string;
+  zh: string;
+  s: string;
+  r: Ruleset;
+  cat?: string;
+}
+
+export interface ContentIndexRuleEntry {
+  id: string;
+  kind: "rule";
+  identifier: string;
+  en: string;
+  zh: string;
+  s: string;
+  r: Ruleset;
+  cat: RuleCategory;
+  loc: RuleLocator;
+}
+
 export type ContentIndexEntry =
   | ContentIndexClassEntry
   | ContentIndexSubclassEntry
-  | ContentIndexSpellEntry;
+  | ContentIndexSpellEntry
+  | ContentIndexFeatEntry
+  | ContentIndexRuleEntry;
 
 export interface Search5eContentInput {
   kind: ContentKind;
   query?: string;
   className?: string;
-  ruleset?: Ruleset;
+  ruleset?: RulesetFilter;
   source?: string;
   limit?: number;
 }
@@ -77,12 +124,77 @@ export interface Search5eContentHit {
   shortName?: string;
   enShortName?: string;
   spellClasses?: string[];
+  featCategory?: string;
+  ruleCategory?: RuleCategory;
+  locator?: RuleLocator;
 }
 
 export interface Search5eContentResult {
   kind: string;
   total: number;
   results: any[];
+}
+
+export interface Fetch5eRuleInput {
+  name?: string;
+  query?: string;
+  source?: string;
+  ruleset?: RulesetFilter;
+  maxEntries?: number;
+  maxCharsPerEntry?: number;
+}
+
+export interface Fetched5eRuleEntry {
+  identifier: string;
+  name: string;
+  enName: string;
+  zhName?: string;
+  source: string;
+  ruleset: Ruleset;
+  ruleCategory: RuleCategory;
+  plainText: string;
+  origin: string;
+  fellBackToEnglish: boolean;
+}
+
+export interface Fetched5eRuleResult {
+  kind: "rule";
+  query: string;
+  ruleset: RulesetFilter;
+  entries: Fetched5eRuleEntry[];
+}
+
+export interface Fetch5eFeatInput {
+  name?: string;
+  query?: string;
+  source?: string;
+  ruleset?: RulesetFilter;
+  maxEntries?: number;
+  maxCharsPerEntry?: number;
+}
+
+export interface Fetched5eFeatEntry {
+  identifier: string;
+  name: string;
+  enName: string;
+  zhName?: string;
+  source: string;
+  ruleset: Ruleset;
+  featCategory?: string;
+  prerequisite?: string;
+  abilityIncrease?: string;
+  repeatable: boolean;
+  plainText: string;
+  rawFeat: Record<string, any>;
+  origin: string;
+  fellBackToEnglish: boolean;
+}
+
+export interface Fetched5eFeatResult {
+  kind: "feat";
+  query: string;
+  ruleset: RulesetFilter;
+  entries: Fetched5eFeatEntry[];
 }
 
 export interface Fetch5eSpellInput {

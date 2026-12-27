@@ -3,10 +3,13 @@ import { mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
+  rankFeatIndexEntries,
+  rankRuleIndexEntries,
   resolveClassIndexEntry,
   resolveSpellIndexEntry,
   resolveSubclassIndexEntry,
   searchLocalContentIndex,
+  type ScoredIndexCandidate,
 } from "./content-index.js";
 import { toSlugIdentifier } from "./ids.js";
 import {
@@ -20,22 +23,34 @@ import {
 import {
   extractRawEntriesText,
   flattenEntriesToText,
+  format5eInlineTags,
   hasCjk,
   isAsiFeatureRecord,
   parseFeatureActivationHint,
   parseFeatureUsesHint,
   renderEntriesToHtml,
+  renderEntriesToPlainText,
 } from "./tags.js";
 import type {
+  ContentIndexFeatEntry,
+  ContentIndexRuleEntry,
   ContentIndexSubclassEntry,
   Fetch5eClassBundleInput,
+  Fetch5eFeatInput,
+  Fetch5eOptions,
+  Fetch5eRuleInput,
   Fetch5eSpellInput,
   Fetched5eClassBundle,
+  Fetched5eFeatEntry,
+  Fetched5eFeatResult,
+  Fetched5eRuleEntry,
+  Fetched5eRuleResult,
   Fetched5eSpell,
   FetchOptions,
   ResolvedFeatureSummary,
   ResolvedSubclassBundle,
   Ruleset,
+  RulesetFilter,
   Search5eContentInput,
   Search5eContentResult,
   SubclassAdditionalSpellGroup,
@@ -1417,4 +1432,722 @@ export async function fetch5eClassBundle(
   throw new Error(
     `Failed to fetch 5e.tools class bundle "${input.className}" across all mirrors:\n- ${errors.join("\n- ")}`,
   );
+}
+
+const DEFAULT_MAX_RULE_CHARS = 6_000;
+const DEFAULT_MAX_FEAT_CHARS = 6_000;
+
+const SELF_CONTAINED_DISCRETE_RULE_CATS = new Set([
+  "condition",
+  "weapon-mastery",
+  "weapon-property",
+  "hazard",
+]);
+
+function capPlainTextGenerously(text: string, maxChars: number): string {
+  const trimmed = text.trim();
+  if (trimmed.length <= maxChars) return trimmed;
+  const slice = trimmed.slice(0, maxChars);
+  const paraBreak = slice.lastIndexOf("\n\n");
+  if (paraBreak >= Math.floor(maxChars * 0.6)) {
+    return `${slice.slice(0, paraBreak).trim()}\n\n…`;
+  }
+  const lineBreak = slice.lastIndexOf("\n");
+  if (lineBreak >= Math.floor(maxChars * 0.6)) {
+    return `${slice.slice(0, lineBreak).trim()}\n…`;
+  }
+  return `${slice.trim()}…`;
+}
+
+function selectEditionRuleCandidates(
+  candidates: Array<ScoredIndexCandidate<ContentIndexRuleEntry>>,
+  maxCount: number,
+  overallFloorScore: number,
+): ContentIndexRuleEntry[] {
+  if (candidates.length === 0 || maxCount <= 0) return [];
+  const editionTopScore = candidates[0]!.score;
+  if (editionTopScore < overallFloorScore) return [];
+
+  const minScore = Math.max(560, editionTopScore - 420, overallFloorScore - 400);
+  const picked: ContentIndexRuleEntry[] = [];
+  const discreteCoveredKeys = new Set<string>();
+
+  for (const cand of candidates) {
+    if (picked.length >= maxCount) break;
+    if (cand.score < minScore) continue;
+    const entry = cand.entry;
+    const idSourceKey = `${entry.identifier}|${entry.s.toUpperCase()}`;
+
+    if (entry.cat === "book-section" && discreteCoveredKeys.has(idSourceKey)) {
+      // Skip duplicate book-section download when an identical self-contained discrete entry is already selected
+      continue;
+    }
+
+    picked.push(entry);
+    if (SELF_CONTAINED_DISCRETE_RULE_CATS.has(entry.cat)) {
+      discreteCoveredKeys.add(idSourceKey);
+    }
+  }
+
+  return picked;
+}
+
+function selectRuleEntriesForFetch(
+  ranked: Array<ScoredIndexCandidate<ContentIndexRuleEntry>>,
+  requestedRuleset: RulesetFilter,
+  maxEntries?: number,
+): ContentIndexRuleEntry[] {
+  if (ranked.length === 0) return [];
+  const overallTopScore = ranked[0]!.score;
+
+  if (requestedRuleset === "2014" || requestedRuleset === "2024") {
+    const cap = Math.max(1, Math.min(10, Math.floor(maxEntries ?? 3)));
+    return selectEditionRuleCandidates(ranked, cap, 0);
+  }
+
+  // "both": pick top 2 from 2014 + top 2 from 2024 (unless one edition has no high-signal match)
+  const totalCap = maxEntries != null ? Math.max(1, Math.min(10, Math.floor(maxEntries))) : 4;
+  const perEditionCap = Math.max(1, Math.ceil(totalCap / 2));
+  const editionFloor = Math.max(560, overallTopScore - 250);
+
+  const pool2014 = ranked.filter((c) => c.entry.r === "2014");
+  const pool2024 = ranked.filter((c) => c.entry.r === "2024");
+
+  const picked2014 = selectEditionRuleCandidates(pool2014, perEditionCap, editionFloor);
+  const picked2024 = selectEditionRuleCandidates(pool2024, perEditionCap, editionFloor);
+
+  if (picked2014.length > 0 && picked2024.length > 0) {
+    return [...picked2014, ...picked2024].slice(0, totalCap);
+  }
+  // Single-edition rule (e.g. 2024-only Nick, Emanation, Bloodied)
+  const activePool = picked2024.length > 0 ? pool2024 : pool2014;
+  return selectEditionRuleCandidates(activePool, Math.min(3, totalCap), 0);
+}
+
+function findBookSectionNode(
+  node: unknown,
+  targetSectionId: string | undefined,
+  targetEn: string,
+  targetZh: string,
+): Record<string, any> | null {
+  if (!node || typeof node !== "object") return null;
+  if (Array.isArray(node)) {
+    for (const item of node) {
+      const hit = findBookSectionNode(item, targetSectionId, targetEn, targetZh);
+      if (hit) return hit;
+    }
+    return null;
+  }
+
+  const obj = node as Record<string, any>;
+  if (targetSectionId && typeof obj.id === "string" && obj.id === targetSectionId) {
+    return obj;
+  }
+  if (!targetSectionId && typeof obj.name === "string") {
+    const rawName = obj.name.trim();
+    const enField = typeof obj.ENG_name === "string" ? obj.ENG_name.trim() : "";
+    if (
+      rawName.toLowerCase() === targetEn.toLowerCase() ||
+      (enField && enField.toLowerCase() === targetEn.toLowerCase()) ||
+      (targetZh && rawName === targetZh)
+    ) {
+      return obj;
+    }
+  }
+
+  for (const key of ["bookData", "data", "entries"]) {
+    if (obj[key] != null) {
+      const hit = findBookSectionNode(obj[key], targetSectionId, targetEn, targetZh);
+      if (hit) return hit;
+    }
+  }
+
+  return null;
+}
+
+function findDiscreteRuleRecord(
+  arr: unknown,
+  entry: ContentIndexRuleEntry,
+): Record<string, any> | null {
+  if (!Array.isArray(arr)) return null;
+  const targetSrc = entry.s.toLowerCase();
+  const targetEnLower = entry.en.toLowerCase();
+  const targetZh = entry.zh;
+  const targetAbbr = entry.loc.abbreviation?.toLowerCase();
+
+  const matchesRecord = (rec: Record<string, any>, requireSource: boolean): boolean => {
+    if (requireSource && String(rec.source ?? "PHB").trim().toLowerCase() !== targetSrc) {
+      return false;
+    }
+    if (targetAbbr) {
+      return String(rec.abbreviation ?? "").trim().toLowerCase() === targetAbbr;
+    }
+    const e0 =
+      Array.isArray(rec.entries) && rec.entries[0] && typeof rec.entries[0] === "object"
+        ? (rec.entries[0] as Record<string, any>)
+        : null;
+    const rawName = String(rec.name ?? e0?.name ?? "").trim();
+    const rawLower = rawName.toLowerCase();
+    const enField = String(rec.ENG_name ?? e0?.ENG_name ?? "").trim();
+    const enLower = enField.toLowerCase();
+
+    if (enLower && enLower === targetEnLower) return true;
+    if (rawLower === targetEnLower) return true;
+    if (targetZh && rawName === targetZh) return true;
+    const slug = toSlugIdentifier(enField || rawName);
+    return Boolean(slug && slug === entry.identifier);
+  };
+
+  for (const item of arr) {
+    if (item && typeof item === "object" && matchesRecord(item as Record<string, any>, true)) {
+      return item as Record<string, any>;
+    }
+  }
+  for (const item of arr) {
+    if (item && typeof item === "object" && matchesRecord(item as Record<string, any>, false)) {
+      return item as Record<string, any>;
+    }
+  }
+  return null;
+}
+
+async function fetchSingleRuleEntryFromOrigin(
+  origin: string,
+  isPrimary: boolean,
+  entry: ContentIndexRuleEntry,
+  maxChars: number,
+  options: Fetch5eOptions | undefined,
+  memCache: Map<string, Promise<unknown>>,
+): Promise<Fetched5eRuleEntry | null> {
+  const isBook = Boolean(entry.loc.sectionId) || entry.loc.file.startsWith("book/");
+  const effectiveOptions: Fetch5eOptions | undefined =
+    isBook && options?.timeoutMs == null
+      ? { ...options, timeoutMs: Math.max(DEFAULT_TIMEOUT_MS, 25_000) }
+      : options;
+
+  const json = await fetchJsonCached<Record<string, any>>(
+    origin,
+    `data/${entry.loc.file}`,
+    effectiveOptions,
+    memCache,
+  );
+
+  let record: Record<string, any> | null = null;
+  if (entry.loc.sectionId) {
+    record =
+      findBookSectionNode(json, entry.loc.sectionId, entry.en, entry.zh) ??
+      findBookSectionNode(json, undefined, entry.en, entry.zh);
+  } else if (entry.loc.arrayKey) {
+    record = findDiscreteRuleRecord(json?.[entry.loc.arrayKey], entry);
+  }
+
+  if (!record) return null;
+
+  let entriesPayload: unknown = record.entries;
+  if (
+    entry.loc.arrayKey === "itemProperty" &&
+    Array.isArray(record.entries) &&
+    record.entries.length === 1 &&
+    record.entries[0] &&
+    typeof record.entries[0] === "object" &&
+    (record.entries[0] as Record<string, unknown>).entries != null
+  ) {
+    entriesPayload = (record.entries[0] as Record<string, unknown>).entries;
+  }
+
+  let rendered = renderEntriesToPlainText(entriesPayload);
+  if (!rendered && record.entriesTemplate != null) {
+    rendered = renderEntriesToPlainText(record.entriesTemplate);
+  }
+  if (!rendered) {
+    rendered = `${entry.zh || entry.en} (${entry.en})`;
+  }
+
+  const plainText = capPlainTextGenerously(rendered, maxChars);
+  const rawName = String(
+    record.name ??
+      (Array.isArray(record.entries) && typeof record.entries[0]?.name === "string"
+        ? record.entries[0].name
+        : ""),
+  ).trim();
+  const hasChineseContent = hasCjk(rawName) || hasCjk(plainText);
+  const zhName = hasCjk(rawName) ? rawName : entry.zh || undefined;
+  const displayName = hasChineseContent ? zhName || entry.en : entry.en;
+
+  const result: Fetched5eRuleEntry = {
+    identifier: entry.identifier,
+    name: displayName,
+    enName: entry.en,
+    source: entry.s,
+    ruleset: entry.r,
+    ruleCategory: entry.cat,
+    plainText,
+    origin,
+    fellBackToEnglish: !isPrimary || !hasChineseContent,
+  };
+  if (zhName) result.zhName = zhName;
+  return result;
+}
+
+export async function fetch5eRule(
+  params: Fetch5eRuleInput,
+  options?: Fetch5eOptions,
+): Promise<Fetched5eRuleResult> {
+  const rawQueryInput = String(params.name ?? params.query ?? "").trim();
+  if (!rawQueryInput) {
+    throw new Error("fetch5eRule requires a non-empty `name` or `query`.");
+  }
+  const [queryPart, inlineSource] = rawQueryInput.split("|").map((s) => s.trim());
+  const targetQuery = queryPart || rawQueryInput;
+  const explicitSource = params.source?.trim() || inlineSource || undefined;
+  const requestedRuleset: RulesetFilter = params.ruleset ?? "both";
+  const maxChars = Math.max(500, Math.floor(params.maxCharsPerEntry ?? DEFAULT_MAX_RULE_CHARS));
+
+  const ranked = rankRuleIndexEntries(targetQuery, requestedRuleset, explicitSource);
+  const selected = selectRuleEntriesForFetch(ranked, requestedRuleset, params.maxEntries);
+  if (selected.length === 0) {
+    throw new Error(`No matching 5e.tools rule found for "${targetQuery}" (ruleset: ${requestedRuleset}).`);
+  }
+
+  const baseUrls = getBaseUrls(options);
+  const memCachesByOrigin = new Map<string, Map<string, Promise<unknown>>>();
+  const getMemCache = (origin: string): Map<string, Promise<unknown>> => {
+    let cache = memCachesByOrigin.get(origin);
+    if (!cache) {
+      cache = new Map();
+      memCachesByOrigin.set(origin, cache);
+    }
+    return cache;
+  };
+
+  const resolvedEntries: Fetched5eRuleEntry[] = [];
+  const errors: string[] = [];
+
+  for (const ruleEntry of selected) {
+    let fetchedEntry: Fetched5eRuleEntry | null = null;
+    for (let i = 0; i < baseUrls.length; i++) {
+      const origin = baseUrls[i]!;
+      try {
+        fetchedEntry = await fetchSingleRuleEntryFromOrigin(
+          origin,
+          i === 0,
+          ruleEntry,
+          maxChars,
+          options,
+          getMemCache(origin),
+        );
+        if (fetchedEntry) break;
+        errors.push(`${origin}: rule "${ruleEntry.en}" (${ruleEntry.s}) not found in ${ruleEntry.loc.file}`);
+      } catch (err) {
+        errors.push(`${origin} (${ruleEntry.loc.file}): ${err instanceof Error ? err.message : String(err)}`);
+      }
+    }
+    if (fetchedEntry) {
+      resolvedEntries.push(fetchedEntry);
+    }
+  }
+
+  if (resolvedEntries.length === 0) {
+    throw new Error(
+      `Failed to fetch 5e.tools rule "${targetQuery}" across all mirrors:\n- ${errors.join("\n- ")}`,
+    );
+  }
+
+  return {
+    kind: "rule",
+    query: targetQuery,
+    ruleset: requestedRuleset,
+    entries: resolvedEntries,
+  };
+}
+
+const FEAT_CATEGORY_LABELS: Readonly<Record<string, string>> = {
+  O: "起源专长 (Origin Feat)",
+  G: "通用专长 (General Feat)",
+  FS: "战斗风格专长 (Fighting Style Feat)",
+  "FS:P": "战斗风格专长：圣武士 (Fighting Style Feat: Paladin)",
+  "FS:R": "战斗风格专长：游侠 (Fighting Style Feat: Ranger)",
+  EB: "传奇恩惠专长 (Epic Boon Feat)",
+  D: "龙纹专长 (Dragonmark Feat)",
+  DG: "黑暗赠礼 (Dark Gift)",
+};
+
+const ABILITY_BILINGUAL_LABELS: Readonly<Record<string, { zh: string; en: string }>> = {
+  str: { zh: "力量", en: "Strength" },
+  dex: { zh: "敏捷", en: "Dexterity" },
+  con: { zh: "体质", en: "Constitution" },
+  int: { zh: "智力", en: "Intelligence" },
+  wis: { zh: "感知", en: "Wisdom" },
+  cha: { zh: "魅力", en: "Charisma" },
+};
+
+function formatAbilityLabel(code: string): string {
+  const hit = ABILITY_BILINGUAL_LABELS[code.trim().toLowerCase()];
+  return hit ? `${hit.zh} (${hit.en})` : code.toUpperCase();
+}
+
+function formatFeatAbilityIncrease(abilityRaw: unknown): string | undefined {
+  if (!Array.isArray(abilityRaw) || abilityRaw.length === 0) return undefined;
+  const optionStrings: string[] = [];
+
+  for (const item of abilityRaw) {
+    if (!item || typeof item !== "object") continue;
+    const obj = item as Record<string, any>;
+    const parts: string[] = [];
+    const maxCap = Number(obj.max ?? obj.choose?.max ?? 20);
+
+    for (const abKey of ["str", "dex", "con", "int", "wis", "cha"] as const) {
+      if (typeof obj[abKey] === "number" && obj[abKey] !== 0) {
+        const sign = obj[abKey] > 0 ? `+${obj[abKey]}` : `${obj[abKey]}`;
+        parts.push(`${formatAbilityLabel(abKey)} ${sign}`);
+      }
+    }
+
+    if (obj.choose && typeof obj.choose === "object") {
+      const choose = obj.choose as Record<string, any>;
+      const from: string[] = Array.isArray(choose.from) ? choose.from.map(String) : [];
+      const amount = Number(choose.amount ?? 1);
+      const count = Number(choose.count ?? 1);
+      const sign = amount >= 0 ? `+${amount}` : `${amount}`;
+      const isAllSix = from.length === 6;
+
+      if (isAllSix && count === 2 && amount === 1) {
+        parts.push("任选两项属性各 +1 (+1 to two abilities)");
+      } else if (isAllSix && count === 1) {
+        parts.push(`任选一项属性 ${sign} (${sign} to any one ability)`);
+      } else if (from.length > 0) {
+        const list = from.map(formatAbilityLabel).join(" / ");
+        if (count > 1) {
+          parts.push(`从 ${list} 中任选 ${count} 项各 ${sign}`);
+        } else {
+          parts.push(`${list} ${sign}`);
+        }
+      }
+    }
+
+    if (parts.length > 0) {
+      optionStrings.push(`${parts.join("，")}（上限 ${maxCap} / max ${maxCap}）`);
+    }
+  }
+
+  return optionStrings.length > 0 ? optionStrings.join("；或 ") : undefined;
+}
+
+function cleanPipeTagRef(raw: unknown): string {
+  const s = String(raw ?? "").trim();
+  if (!s) return "";
+  const cleaned = format5eInlineTags(s);
+  const parts = cleaned.split("|").map((p) => p.trim());
+  return parts[2] || parts[0] || cleaned;
+}
+
+function formatFeatPrerequisite(prereqRaw: unknown, featCategory?: string): string | undefined {
+  if (!Array.isArray(prereqRaw) || prereqRaw.length === 0) {
+    if (featCategory === "O") {
+      return "起源专长 (Origin Feat)";
+    }
+    return undefined;
+  }
+
+  const branchStrings: string[] = [];
+
+  for (const branch of prereqRaw) {
+    if (!branch || typeof branch !== "object") continue;
+    const obj = branch as Record<string, any>;
+    const conds: string[] = [];
+
+    if (obj.level != null) {
+      if (typeof obj.level === "number") {
+        conds.push(`等级 ${obj.level}+ (Level ${obj.level}+)`);
+      } else if (typeof obj.level === "object") {
+        const lv = obj.level.level ?? 1;
+        const clsName = obj.level.class?.name ? `${cleanPipeTagRef(obj.level.class.name)} ` : "";
+        conds.push(`${clsName}等级 ${lv}+ (Level ${lv}+)`);
+      }
+    }
+
+    if (Array.isArray(obj.ability) && obj.ability.length > 0) {
+      const abParts: string[] = [];
+      for (const abObj of obj.ability) {
+        if (!abObj || typeof abObj !== "object") continue;
+        for (const [k, v] of Object.entries(abObj)) {
+          const hit = ABILITY_BILINGUAL_LABELS[k.toLowerCase()];
+          if (hit) {
+            abParts.push(`${hit.zh} ${v}+ (${hit.en} ${v}+)`);
+          } else {
+            abParts.push(`${k.toUpperCase()} ${v}+`);
+          }
+        }
+      }
+      if (abParts.length > 0) conds.push(abParts.join(" 或 "));
+    }
+
+    if (obj.spellcasting || obj.spellcasting2020 || obj.spellcastingFeature) {
+      conds.push("施法或契约魔法特性 (Spellcasting or Pact Magic Feature)");
+    }
+
+    if (Array.isArray(obj.featCategory) && obj.featCategory.length > 0) {
+      const cats = obj.featCategory.map((c: string) => FEAT_CATEGORY_LABELS[c] ?? c).join(" / ");
+      conds.push(cats);
+    }
+
+    if (Array.isArray(obj.proficiency) && obj.proficiency.length > 0) {
+      const profParts: string[] = [];
+      for (const prof of obj.proficiency) {
+        if (!prof || typeof prof !== "object") continue;
+        for (const [pk, pv] of Object.entries(prof)) {
+          const val = String(pv).toLowerCase();
+          if (pk === "weapon" && val === "martial") {
+            profParts.push("军用武器熟练 (Martial Weapon Proficiency)");
+          } else if (pk === "armor") {
+            profParts.push(`${pv} 护甲熟练 (${pv} Armor Proficiency)`);
+          } else {
+            profParts.push(`${pk}: ${pv}`);
+          }
+        }
+      }
+      if (profParts.length > 0) conds.push(profParts.join("，"));
+    }
+
+    if (Array.isArray(obj.race) && obj.race.length > 0) {
+      const races = obj.race
+        .map((r: any) => {
+          if (typeof r === "string") return cleanPipeTagRef(r);
+          const zh = typeof r?.name === "string" ? r.name.trim() : "";
+          const en = typeof r?.ENG_name === "string" ? r.ENG_name.trim() : "";
+          const disp = typeof r?.displayEntry === "string" ? format5eInlineTags(r.displayEntry) : "";
+          return disp || (zh && en && zh !== en ? `${zh} (${en})` : zh || en);
+        })
+        .filter(Boolean);
+      if (races.length > 0) conds.push(races.join(" 或 "));
+    }
+
+    if (Array.isArray(obj.feat) && obj.feat.length > 0) {
+      const feats = obj.feat.map(cleanPipeTagRef).filter(Boolean);
+      if (feats.length > 0) conds.push(`专长：${feats.join("、")}`);
+    }
+
+    if (Array.isArray(obj.feature) && obj.feature.length > 0) {
+      const features = obj.feature.map(cleanPipeTagRef).filter(Boolean);
+      if (features.length > 0) conds.push(`特性：${features.join("、")}`);
+    }
+
+    if (Array.isArray(obj.background) && obj.background.length > 0) {
+      const bgs = obj.background
+        .map((b: any) => (typeof b === "string" ? cleanPipeTagRef(b) : cleanPipeTagRef(b?.name ?? b?.ENG_name)))
+        .filter(Boolean);
+      if (bgs.length > 0) conds.push(`背景：${bgs.join(" 或 ")}`);
+    }
+
+    if (obj.otherSummary && typeof obj.otherSummary === "object") {
+      const summary = obj.otherSummary.entrySummary ?? obj.otherSummary.entry;
+      if (summary) conds.push(format5eInlineTags(String(summary)));
+    } else if (typeof obj.other === "string" && obj.other.trim()) {
+      conds.push(format5eInlineTags(obj.other.trim()));
+    }
+
+    if (conds.length > 0) {
+      branchStrings.push(conds.join("，"));
+    }
+  }
+
+  return branchStrings.length > 0 ? branchStrings.join("；或 ") : undefined;
+}
+
+function selectFeatEntriesForFetch(
+  ranked: Array<ScoredIndexCandidate<ContentIndexFeatEntry>>,
+  requestedRuleset: RulesetFilter,
+  maxEntries?: number,
+): ContentIndexFeatEntry[] {
+  if (ranked.length === 0) return [];
+
+  if (requestedRuleset === "2014" || requestedRuleset === "2024") {
+    const cap = Math.max(1, Math.min(10, Math.floor(maxEntries ?? 1)));
+    const topScore = ranked[0]!.score;
+    return ranked
+      .filter((c, idx) => idx === 0 || c.score >= Math.max(760, topScore - 40))
+      .slice(0, cap)
+      .map((c) => c.entry);
+  }
+
+  // "both": return both 2014 and 2024 versions side-by-side when both exist!
+  const best2024 = ranked.find((c) => c.entry.r === "2024");
+  const best2014 = ranked.find((c) => c.entry.r === "2014");
+
+  if (best2014 && best2024) {
+    const topScore = Math.max(best2014.score, best2024.score);
+    const sameIdentifier = best2014.entry.identifier === best2024.entry.identifier;
+    const bothHighSignal = Math.min(best2014.score, best2024.score) >= topScore - 80;
+    if (sameIdentifier || bothHighSignal) {
+      const cap = maxEntries != null ? Math.max(1, Math.floor(maxEntries)) : 2;
+      return [best2014.entry, best2024.entry].slice(0, cap);
+    }
+  }
+
+  const single = best2024 ?? best2014;
+  return single ? [single.entry] : [];
+}
+
+function findMatchingFeatRecord(
+  featsArr: unknown,
+  entry: ContentIndexFeatEntry,
+): Record<string, any> | null {
+  if (!Array.isArray(featsArr)) return null;
+  const targetSrc = entry.s.toLowerCase();
+  const targetEnLower = entry.en.toLowerCase();
+  const targetZh = entry.zh;
+
+  const matches = (f: Record<string, any>, requireSource: boolean): boolean => {
+    if (requireSource && String(f.source ?? "PHB").trim().toLowerCase() !== targetSrc) {
+      return false;
+    }
+    const rawName = String(f.name ?? "").trim();
+    const rawLower = rawName.toLowerCase();
+    const enField = String(f.ENG_name ?? "").trim();
+    const enLower = enField.toLowerCase();
+    if (enLower && enLower === targetEnLower) return true;
+    if (rawLower === targetEnLower) return true;
+    if (targetZh && rawName === targetZh) return true;
+    return toSlugIdentifier(enField || rawName) === entry.identifier;
+  };
+
+  for (const item of featsArr) {
+    if (item && typeof item === "object" && matches(item as Record<string, any>, true)) {
+      return item as Record<string, any>;
+    }
+  }
+  for (const item of featsArr) {
+    if (item && typeof item === "object" && matches(item as Record<string, any>, false)) {
+      return item as Record<string, any>;
+    }
+  }
+  return null;
+}
+
+export async function fetch5eFeat(
+  params: Fetch5eFeatInput,
+  options?: Fetch5eOptions,
+): Promise<Fetched5eFeatResult> {
+  const rawQueryInput = String(params.name ?? params.query ?? "").trim();
+  if (!rawQueryInput) {
+    throw new Error("fetch5eFeat requires a non-empty `name` or `query`.");
+  }
+  const [queryPart, inlineSource] = rawQueryInput.split("|").map((s) => s.trim());
+  const targetQuery = queryPart || rawQueryInput;
+  const explicitSource = params.source?.trim() || inlineSource || undefined;
+  const requestedRuleset: RulesetFilter = params.ruleset ?? "both";
+  const maxChars = Math.max(500, Math.floor(params.maxCharsPerEntry ?? DEFAULT_MAX_FEAT_CHARS));
+
+  const ranked = rankFeatIndexEntries(targetQuery, requestedRuleset, explicitSource);
+  const selected = selectFeatEntriesForFetch(ranked, requestedRuleset, params.maxEntries);
+  if (selected.length === 0) {
+    throw new Error(`No matching 5e.tools feat found for "${targetQuery}" (ruleset: ${requestedRuleset}).`);
+  }
+
+  const baseUrls = getBaseUrls(options);
+  const memCachesByOrigin = new Map<string, Map<string, Promise<unknown>>>();
+  const getMemCache = (origin: string): Map<string, Promise<unknown>> => {
+    let cache = memCachesByOrigin.get(origin);
+    if (!cache) {
+      cache = new Map();
+      memCachesByOrigin.set(origin, cache);
+    }
+    return cache;
+  };
+
+  const resolvedEntries: Fetched5eFeatEntry[] = [];
+  const errors: string[] = [];
+
+  for (const featIndexEntry of selected) {
+    let built: Fetched5eFeatEntry | null = null;
+    for (let i = 0; i < baseUrls.length; i++) {
+      const origin = baseUrls[i]!;
+      const isPrimary = i === 0;
+      try {
+        const featsJson = await fetchJsonCached<{ feat?: Record<string, any>[] }>(
+          origin,
+          "data/feats.json",
+          options,
+          getMemCache(origin),
+        );
+        const found = findMatchingFeatRecord(featsJson?.feat, featIndexEntry);
+        if (!found) {
+          errors.push(`${origin}: feat "${featIndexEntry.en}" (${featIndexEntry.s}) not found in data/feats.json`);
+          continue;
+        }
+
+        const enName = String(found.ENG_name ?? featIndexEntry.en ?? found.name ?? targetQuery).trim();
+        const rawName = String(found.name ?? enName).trim();
+        const bodyText = renderEntriesToPlainText(found.entries);
+        const hasChineseContent = hasCjk(rawName) || hasCjk(bodyText);
+        const zhName = hasCjk(rawName) ? rawName : featIndexEntry.zh || undefined;
+        const displayName = hasChineseContent ? zhName || enName : enName;
+        const actualSource = String(found.source ?? featIndexEntry.s).trim();
+        const ruleset = inferRulesetFromRecord(found);
+        const featCategory =
+          typeof found.category === "string" && found.category.trim()
+            ? found.category.trim()
+            : featIndexEntry.cat;
+        const repeatable = Boolean(found.repeatable);
+        const prerequisite = formatFeatPrerequisite(found.prerequisite, featCategory);
+        const abilityIncrease = formatFeatAbilityIncrease(found.ability);
+
+        const headerLines: string[] = [];
+        if (featCategory) {
+          headerLines.push(`类别 (Category)：${FEAT_CATEGORY_LABELS[featCategory] ?? featCategory}`);
+        }
+        if (prerequisite) {
+          headerLines.push(`先决条件 (Prerequisite)：${prerequisite}`);
+        }
+        if (repeatable) {
+          headerLines.push("可重复选择 (Repeatable)：是 (Yes)");
+        }
+        if (abilityIncrease) {
+          headerLines.push(`属性值提升 (Ability Score Increase)：${abilityIncrease}`);
+        }
+
+        const fullText =
+          headerLines.length > 0
+            ? `${headerLines.join("\n")}\n\n${bodyText}`
+            : bodyText;
+
+        built = {
+          identifier: featIndexEntry.identifier,
+          name: displayName,
+          enName,
+          source: actualSource,
+          ruleset,
+          repeatable,
+          plainText: capPlainTextGenerously(fullText, maxChars),
+          rawFeat: deepClone(found),
+          origin,
+          fellBackToEnglish: !isPrimary || !hasChineseContent,
+        };
+        if (zhName) built.zhName = zhName;
+        if (featCategory) built.featCategory = featCategory;
+        if (prerequisite) built.prerequisite = prerequisite;
+        if (abilityIncrease) built.abilityIncrease = abilityIncrease;
+        break;
+      } catch (err) {
+        errors.push(`${origin}: ${err instanceof Error ? err.message : String(err)}`);
+      }
+    }
+
+    if (built) {
+      resolvedEntries.push(built);
+    }
+  }
+
+  if (resolvedEntries.length === 0) {
+    throw new Error(
+      `Failed to fetch 5e.tools feat "${targetQuery}" across all mirrors:\n- ${errors.join("\n- ")}`,
+    );
+  }
+
+  return {
+    kind: "feat",
+    query: targetQuery,
+    ruleset: requestedRuleset,
+    entries: resolvedEntries,
+  };
 }

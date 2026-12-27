@@ -27,6 +27,10 @@ test("content-pack tools expose strict object root schemas and sequential execut
   const fetchSchema = tools.get("content_5e_fetch").parameters;
   assert.equal(Value.Check(fetchSchema, { action: "search", kind: "monster", query: "成年红龙", source: "MM", limit: 10 }), true);
   assert.equal(Value.Check(fetchSchema, { action: "search", kind: "spell", query: "火球", source: "XPHB", ruleset: "2024", limit: 15 }), true);
+  assert.equal(Value.Check(fetchSchema, { action: "search", kind: "rule", query: "水下战斗", ruleset: "both", limit: 10 }), true);
+  assert.equal(Value.Check(fetchSchema, { action: "search", kind: "feat", query: "警觉", ruleset: "both", limit: 10 }), true);
+  assert.equal(Value.Check(fetchSchema, { action: "rule", name: "力竭", ruleset: "2024" }), true);
+  assert.equal(Value.Check(fetchSchema, { action: "feat", query: "巨武器大师", ruleset: "both" }), true);
   assert.equal(Value.Check(fetchSchema, { action: "search", kind: "monster", query: "dragon", limit: 31 }), false);
 
   const dslSchema = tools.get("dsl_compile").parameters;
@@ -195,6 +199,37 @@ test("content_5e_fetch runs search (monster + class/subclass/spell with source f
         ],
       };
     },
+    fetch5eRule: async (params) => {
+      calls.push({ fn: "fetch5eRule", params });
+      return {
+        query: params.query,
+        ruleset: params.ruleset ?? "2024",
+        total: 1,
+        entries: [
+          {
+            identifier: "exhaustion",
+            category: "condition",
+            name: "力竭",
+            enName: "Exhaustion",
+            source: "XPHB",
+            ruleset: "2024",
+            plainText: "D20 检定减少力竭等级×2，速度减少力竭等级×5 尺。",
+          },
+        ],
+      };
+    },
+    fetch5eFeat: async (params) => {
+      calls.push({ fn: "fetch5eFeat", params });
+      return {
+        query: params.query,
+        ruleset: params.ruleset ?? "both",
+        total: 2,
+        entries: [
+          { identifier: "alert", name: "警觉", enName: "Alert", source: "PHB", ruleset: "2014", plainText: "先攻 +5。" },
+          { identifier: "alert", name: "警觉", enName: "Alert", source: "XPHB", ruleset: "2024", plainText: "先攻熟练与先攻互换。" },
+        ],
+      };
+    },
   });
 
   // Invalid union branch rejected before dispatch
@@ -284,6 +319,35 @@ test("content_5e_fetch runs search (monster + class/subclass/spell with source f
   assert.equal(classRes.details.features[1].subclassIdentifier, "battle-master");
   assert.ok(classRes.details.features[1].plainText.length <= 600, "plainText truncated to <= 600 chars");
   assert.ok(classRes.details.features[1].plainText.endsWith("…"));
+
+  // 4) rule & feat (including blank rejection and ruleset='both')
+  const blankRule = await fetchTool.execute("f-rule-empty", { action: "rule", name: "   " });
+  assert.equal(blankRule.details.status, "rejected");
+  assert.equal(blankRule.details.code, "INPUT_INVALID");
+
+  const ruleRes = await fetchTool.execute("f-4", {
+    action: "rule",
+    name: " 力竭 ",
+    source: " XPHB ",
+    ruleset: "2024",
+  });
+  assert.equal(ruleRes.details.total, 1);
+  assert.equal(ruleRes.details.entries[0].identifier, "exhaustion");
+  assert.deepEqual(calls[4], {
+    fn: "fetch5eRule",
+    params: { name: "力竭", query: "力竭", source: "XPHB", ruleset: "2024" },
+  });
+
+  const featRes = await fetchTool.execute("f-5", {
+    action: "feat",
+    query: " 警觉 ",
+    ruleset: "both",
+  });
+  assert.equal(featRes.details.total, 2);
+  assert.deepEqual(calls[5], {
+    fn: "fetch5eFeat",
+    params: { name: "警觉", query: "警觉", ruleset: "both" },
+  });
 });
 
 test("dsl_compile batch-compiles items offline and returns actionable diagnostics + optional reference", async () => {

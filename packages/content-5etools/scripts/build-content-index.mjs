@@ -15,6 +15,43 @@ const EN_MIRROR_ORIGINS = [
 
 const EXCLUDED_SOURCES = new Set(["WOW"]);
 const RULESET_2024_SOURCES = new Set(["XPHB", "XDMG", "XMM", "EFA", "FRHOF", "FRAIF", "RHW", "AU"]);
+const HAZARD_ALLOWED_SOURCES = new Set(["PHB", "XPHB", "DMG", "XDMG", "XGE", "TCE"]);
+const WEAPON_PROPERTY_ALLOWED_SOURCES = new Set(["PHB", "XPHB", "DMG", "XDMG"]);
+const PHB_RULE_CHAPTERS = [5, 6, 7, 8, 9, 10];
+const XPHB_RULE_CHAPTERS = [1, 2, 6, 7];
+
+const SKIP_BOOK_SECTION_EN_EXACT = new Set([
+  "Spell Descriptions",
+  "Trade Goods",
+  "Trinkets",
+  "Player or DM?",
+  "Being a Player",
+  "Being the Dungeon Master",
+  "An Ongoing Game",
+  "Adventures",
+  "Campaigns",
+  "Social Interaction Examples",
+  "Exploration Example",
+  "Combat and Damage Example",
+  "Get Ready",
+  "Talk with Your DM",
+  "Choose a Character Sheet",
+  "Create Your Character",
+  "Step 1: Choose a Class",
+  "Step 2: Determine Origin",
+  "Step 3: Determine Ability Scores",
+  "Step 4: Choose an Alignment",
+  "Step 5: Fill in Details",
+  "Starting at Higher Levels",
+]);
+
+const SKIP_REPEATED_DEPTH3_EN = new Set([
+  "Ability Modifier",
+  "Proficiency Bonus",
+  "Difficulty Class",
+  "Armor Class",
+  "Spellcasting Ability",
+]);
 
 const CANONICAL_CLASS_ALIASES = new Map([
   ["barbarian", "barbarian"],
@@ -199,15 +236,165 @@ async function fetchJson(url, timeoutMs = 25000) {
   }
 }
 
-async function fetchEnglishClassFile(fileName) {
+async function fetchEnglishDataFile(relativePath, timeoutMs = 20000) {
+  const cleanRel = relativePath.replace(/^\/+/, "");
   for (const enOrigin of EN_MIRROR_ORIGINS) {
     try {
-      return await fetchJson(`${enOrigin}/data/class/${fileName}`, 15000);
+      return await fetchJson(`${enOrigin}/${cleanRel}`, timeoutMs);
     } catch {
       // try next mirror
     }
   }
   return null;
+}
+
+async function fetchEnglishClassFile(fileName) {
+  return fetchEnglishDataFile(`data/class/${fileName}`, 15000);
+}
+
+function collectBookNodesById(node, map = new Map()) {
+  if (!node || typeof node !== "object") return map;
+  if (Array.isArray(node)) {
+    for (const item of node) collectBookNodesById(item, map);
+    return map;
+  }
+  if (typeof node.id === "string" && typeof node.name === "string") {
+    map.set(node.id, node);
+  }
+  for (const key of ["bookData", "data", "entries"]) {
+    if (node[key]) collectBookNodesById(node[key], map);
+  }
+  return map;
+}
+
+function stripPriceSuffixEn(name) {
+  return name.replace(/\s*\(\s*(?:[\d,]+(?:\s*(?:cp|sp|ep|gp|pp))|varies|[^)]*(?:cp|sp|ep|gp|pp))\s*\)\s*$/i, "").trim();
+}
+
+function stripPriceSuffixZh(name) {
+  return name.replace(/\s*[（(][^）)]*(?:CP|SP|EP|GP|PP|多种|多类)[^）)]*[）)]\s*$/i, "").trim();
+}
+
+function extractRuleBookSections({ cnBook, enBook, file, source, ruleset, chapterIndices, registerUniqueId }) {
+  const chapters = Array.isArray(cnBook?.data)
+    ? cnBook.data
+    : Array.isArray(cnBook?.bookData?.[0]?.data)
+      ? cnBook.bookData[0].data
+      : [];
+  const enById = collectBookNodesById(enBook);
+  const out = [];
+
+  function walk(node, namedDepth, parentEn) {
+    if (!node || typeof node !== "object") return;
+    if (Array.isArray(node)) {
+      for (const child of node) walk(child, namedDepth, parentEn);
+      return;
+    }
+
+    const isRuleContainer = node.type === "section" || node.type === "entries" || node.type === "inset";
+    const rawZhOrName = typeof node.name === "string" ? node.name.trim() : "";
+    const hasEntries = Array.isArray(node.entries) && node.entries.length > 0;
+
+    let nextDepth = namedDepth;
+    let nextParentEn = parentEn;
+
+    if (isRuleContainer && rawZhOrName && typeof node.id === "string" && node.id && hasEntries) {
+      const enNode = enById.get(node.id);
+      let en = String(node.ENG_name ?? enNode?.name ?? (!hasCjk(rawZhOrName) ? rawZhOrName : "")).trim();
+      let zh = hasCjk(rawZhOrName) ? rawZhOrName : (node.ENG_name ? rawZhOrName : "");
+
+      // Clean inline 5e.tools tags if any appear in a heading
+      en = en.replace(/\{@[a-zA-Z0-9_]+\s+([^|}]+)(?:\|[^}]*)?\}/g, "$1").trim();
+      zh = zh.replace(/\{@[a-zA-Z0-9_]+\s+([^|}]+)(?:\|[^}]*)?\}/g, "$1").trim();
+
+      nextDepth = namedDepth + 1;
+      nextParentEn = en || parentEn;
+
+      // Prune non-rule subtrees completely
+      if (!en || /^[A-Z]$/.test(en) || /^\(\d+\)/.test(en) || SKIP_BOOK_SECTION_EN_EXACT.has(en)) {
+        return;
+      }
+      if (
+        parentEn &&
+        (/^Step \d+:/.test(parentEn) ||
+          parentEn === "Lifestyle Expenses" ||
+          parentEn === "Light Armor" ||
+          parentEn === "Medium Armor" ||
+          parentEn === "Heavy Armor")
+      ) {
+        return;
+      }
+
+      const isGearCatalogContainer =
+        en === "Adventuring Gear" || parentEn === "Adventuring Gear" || parentEn === "Artisan's Tools" || parentEn === "Other Tools";
+      const isHighSignalGearRule =
+        /^(?:Potion of Healing|Spell Scroll|Healer's Kit)\b/i.test(en) ||
+        /^(?:治疗药水|法术卷轴|医疗包)/.test(zh);
+      const hasPriceTag =
+        /\(\s*[\d,]+(?:\s*(?:cp|sp|ep|gp|pp))\s*\)/i.test(en) ||
+        /[（(][^）)]*(?:CP|SP|EP|GP|PP|多种|多类)[^）)]*[）)]/i.test(zh);
+
+      let skipSelf = false;
+      if (en === "Adventuring Gear") {
+        // Skip the generic wrapper itself, but still recurse to capture Potion of Healing / Spell Scroll
+        skipSelf = true;
+      } else if ((isGearCatalogContainer || hasPriceTag) && !isHighSignalGearRule) {
+        skipSelf = true;
+      } else if (nextDepth === 3 && SKIP_REPEATED_DEPTH3_EN.has(en)) {
+        skipSelf = true;
+      }
+
+      const maxAllowedDepth = node.type === "inset" ? 4 : 3;
+      if (!skipSelf && nextDepth >= 1 && nextDepth <= maxAllowedDepth) {
+        if (isHighSignalGearRule) {
+          en = stripPriceSuffixEn(en);
+          zh = stripPriceSuffixZh(zh);
+        }
+        // Fix kiwee book-xphb weapon property "Light" mistranslated as "光线" on node 646
+        if (source === "XPHB" && node.id === "646" && en === "Light" && zh === "光线") {
+          zh = "轻型";
+        }
+        const identifier = toSlugIdentifier(en || zh);
+        if (en && identifier) {
+          const id = registerUniqueId(`rule:book:${identifier}:${source.toLowerCase()}:${node.id.toLowerCase()}`);
+          out.push({
+            id,
+            kind: "rule",
+            identifier,
+            en,
+            zh,
+            s: source,
+            r: ruleset,
+            cat: "book-section",
+            loc: {
+              file,
+              sectionId: node.id,
+            },
+          });
+        }
+      }
+    }
+
+    if (nextDepth < 3 && hasEntries) {
+      for (const child of node.entries) {
+        walk(child, nextDepth, nextParentEn);
+      }
+    } else if (nextDepth === 3 && hasEntries) {
+      for (const child of node.entries) {
+        if (child && typeof child === "object" && (child.type === "inset" || !child.name)) {
+          walk(child, nextDepth, nextParentEn);
+        }
+      }
+    }
+  }
+
+  for (const chIdx of chapterIndices) {
+    const chapter = chapters[chIdx];
+    if (!chapter?.entries) continue;
+    walk(chapter.entries, 0, "");
+  }
+
+  return out;
 }
 
 async function main() {
@@ -219,6 +406,8 @@ async function main() {
   const classEntries = [];
   const subclassEntries = [];
   const spellEntries = [];
+  const featEntries = [];
+  const ruleEntries = [];
   const loadedClassFiles = [];
   const loadedSpellBooks = [];
 
@@ -406,6 +595,209 @@ async function main() {
     }
   }
 
+  // 3. Feats (data/feats.json)
+  const [featsCn, featsEn] = await Promise.all([
+    fetchJson(`${PRIMARY_ORIGIN}/data/feats.json`),
+    fetchEnglishDataFile("data/feats.json"),
+  ]);
+  const enFeatByKey = new Map();
+  for (const ef of featsEn?.feat ?? []) {
+    const en = String(ef.name ?? "").trim();
+    const s = String(ef.source ?? "PHB").trim().toLowerCase();
+    if (en) enFeatByKey.set(`${en.toLowerCase()}|${s}`, ef);
+  }
+  for (const rawFeat of featsCn?.feat ?? []) {
+    const s = String(rawFeat.source ?? "PHB").trim();
+    if (isExcludedSource(s)) continue;
+    const rawName = String(rawFeat.name ?? "").trim();
+    const enCandidate = String(rawFeat.ENG_name ?? (!hasCjk(rawName) ? rawName : "")).trim();
+    const enFallback = enCandidate ? enFeatByKey.get(`${enCandidate.toLowerCase()}|${s.toLowerCase()}`) : undefined;
+    const en = enCandidate || String(enFallback?.name ?? "").trim();
+    const zh = hasCjk(rawName) ? rawName : "";
+    const identifier = toSlugIdentifier(en || rawName);
+    if (!en || !identifier) continue;
+
+    const r = inferRuleset(rawFeat);
+    const cat = typeof rawFeat.category === "string" && rawFeat.category.trim() ? rawFeat.category.trim() : "";
+    const id = registerUniqueId(`feat:${identifier}:${s.toLowerCase()}`);
+    const entry = {
+      id,
+      kind: "feat",
+      identifier,
+      en,
+      zh,
+      s,
+      r,
+      ...(cat ? { cat } : {}),
+    };
+    featEntries.push(entry);
+  }
+
+  // 4. Rules (discrete 5e.tools rule JSONs + core PHB/XPHB rulebook subsections)
+  const [
+    condCn,
+    condEn,
+    actionsCn,
+    actionsEn,
+    variantRulesCn,
+    variantRulesEn,
+    hazardsCn,
+    hazardsEn,
+    itemsBaseCn,
+    itemsBaseEn,
+    bookPhbCn,
+    bookPhbEn,
+    bookXphbCn,
+    bookXphbEn,
+  ] = await Promise.all([
+    fetchJson(`${PRIMARY_ORIGIN}/data/conditionsdiseases.json`),
+    fetchEnglishDataFile("data/conditionsdiseases.json"),
+    fetchJson(`${PRIMARY_ORIGIN}/data/actions.json`),
+    fetchEnglishDataFile("data/actions.json"),
+    fetchJson(`${PRIMARY_ORIGIN}/data/variantrules.json`),
+    fetchEnglishDataFile("data/variantrules.json"),
+    fetchJson(`${PRIMARY_ORIGIN}/data/trapshazards.json`),
+    fetchEnglishDataFile("data/trapshazards.json"),
+    fetchJson(`${PRIMARY_ORIGIN}/data/items-base.json`),
+    fetchEnglishDataFile("data/items-base.json"),
+    fetchJson(`${PRIMARY_ORIGIN}/data/book/book-phb.json`, 40000),
+    fetchEnglishDataFile("data/book/book-phb.json", 40000),
+    fetchJson(`${PRIMARY_ORIGIN}/data/book/book-xphb.json`, 40000),
+    fetchEnglishDataFile("data/book/book-xphb.json", 40000),
+  ]);
+
+  function indexDiscreteRuleArray({ cnArray, enArray, file, arrayKey, resolveCategory, allowedSources }) {
+    const enLookup = new Map();
+    for (const er of enArray ?? []) {
+      const en = String(er.name ?? er.entries?.[0]?.name ?? "").trim();
+      const s = String(er.source ?? "PHB").trim().toLowerCase();
+      if (en) enLookup.set(`${en.toLowerCase()}|${s}`, er);
+      if (er.abbreviation) {
+        enLookup.set(`abbr:${String(er.abbreviation).toLowerCase()}|${s}`, er);
+      }
+    }
+
+    for (const rec of cnArray ?? []) {
+      const s = String(rec.source ?? "PHB").trim();
+      if (isExcludedSource(s)) continue;
+      if (allowedSources && !allowedSources.has(s.toUpperCase())) continue;
+
+      const abbr = typeof rec.abbreviation === "string" && rec.abbreviation.trim() ? rec.abbreviation.trim() : "";
+      const e0 = Array.isArray(rec.entries) && rec.entries[0] && typeof rec.entries[0] === "object" ? rec.entries[0] : null;
+
+      const rawName = String(rec.name ?? e0?.name ?? "").trim();
+      const enDirect = String(rec.ENG_name ?? e0?.ENG_name ?? (!hasCjk(rawName) ? rawName : "")).trim();
+      const enFallback =
+        (abbr ? enLookup.get(`abbr:${abbr.toLowerCase()}|${s.toLowerCase()}`) : undefined) ??
+        (enDirect ? enLookup.get(`${enDirect.toLowerCase()}|${s.toLowerCase()}`) : undefined);
+      const enFallbackName = String(enFallback?.name ?? enFallback?.entries?.[0]?.name ?? "").trim();
+
+      let en = enDirect || enFallbackName;
+      if (arrayKey === "itemProperty" && en) {
+        // Capitalize lowercase "special" -> "Special" on itemProperty S|PHB
+        en = en.charAt(0).toUpperCase() + en.slice(1);
+      }
+      const zh = hasCjk(rawName) ? rawName : "";
+      const identifier = toSlugIdentifier(en || rawName);
+      if (!en || !identifier) continue;
+
+      const r = inferRuleset(rec);
+      const cat = typeof resolveCategory === "function" ? resolveCategory(rec) : resolveCategory;
+      const id = registerUniqueId(
+        `rule:${cat}:${identifier}:${s.toLowerCase()}${abbr ? `:${abbr.toLowerCase()}` : ""}`,
+      );
+      const loc = {
+        file,
+        arrayKey,
+        ...(abbr ? { abbreviation: abbr } : {}),
+      };
+
+      ruleEntries.push({
+        id,
+        kind: "rule",
+        identifier,
+        en,
+        zh,
+        s,
+        r,
+        cat,
+        loc,
+      });
+    }
+  }
+
+  indexDiscreteRuleArray({
+    cnArray: condCn?.condition,
+    enArray: condEn?.condition,
+    file: "conditionsdiseases.json",
+    arrayKey: "condition",
+    resolveCategory: "condition",
+  });
+  indexDiscreteRuleArray({
+    cnArray: condCn?.status,
+    enArray: condEn?.status,
+    file: "conditionsdiseases.json",
+    arrayKey: "status",
+    resolveCategory: "status",
+  });
+  indexDiscreteRuleArray({
+    cnArray: actionsCn?.action,
+    enArray: actionsEn?.action,
+    file: "actions.json",
+    arrayKey: "action",
+    resolveCategory: "action",
+  });
+  indexDiscreteRuleArray({
+    cnArray: variantRulesCn?.variantrule,
+    enArray: variantRulesEn?.variantrule,
+    file: "variantrules.json",
+    arrayKey: "variantrule",
+    resolveCategory: (rec) => (rec?.ruleType === "C" ? "core-glossary" : "variant-rule"),
+  });
+  indexDiscreteRuleArray({
+    cnArray: hazardsCn?.hazard,
+    enArray: hazardsEn?.hazard,
+    file: "trapshazards.json",
+    arrayKey: "hazard",
+    resolveCategory: "hazard",
+    allowedSources: HAZARD_ALLOWED_SOURCES,
+  });
+  indexDiscreteRuleArray({
+    cnArray: itemsBaseCn?.itemMastery,
+    enArray: itemsBaseEn?.itemMastery,
+    file: "items-base.json",
+    arrayKey: "itemMastery",
+    resolveCategory: "weapon-mastery",
+  });
+  indexDiscreteRuleArray({
+    cnArray: itemsBaseCn?.itemProperty,
+    enArray: itemsBaseEn?.itemProperty,
+    file: "items-base.json",
+    arrayKey: "itemProperty",
+    resolveCategory: "weapon-property",
+    allowedSources: WEAPON_PROPERTY_ALLOWED_SOURCES,
+  });
+
+  const phbBookRules = extractRuleBookSections({
+    cnBook: bookPhbCn,
+    enBook: bookPhbEn,
+    file: "book/book-phb.json",
+    source: "PHB",
+    ruleset: "2014",
+    chapterIndices: PHB_RULE_CHAPTERS,
+    registerUniqueId,
+  });
+  const xphbBookRules = extractRuleBookSections({
+    cnBook: bookXphbCn,
+    enBook: bookXphbEn,
+    file: "book/book-xphb.json",
+    source: "XPHB",
+    ruleset: "2024",
+    chapterIndices: XPHB_RULE_CHAPTERS,
+    registerUniqueId,
+  });
+  ruleEntries.push(...phbBookRules, ...xphbBookRules);
+
   classEntries.sort((a, b) => a.identifier.localeCompare(b.identifier) || a.s.localeCompare(b.s));
   subclassEntries.sort(
     (a, b) =>
@@ -414,8 +806,16 @@ async function main() {
       a.s.localeCompare(b.s),
   );
   spellEntries.sort((a, b) => a.identifier.localeCompare(b.identifier) || a.s.localeCompare(b.s));
+  featEntries.sort((a, b) => a.identifier.localeCompare(b.identifier) || a.s.localeCompare(b.s));
+  ruleEntries.sort(
+    (a, b) =>
+      a.identifier.localeCompare(b.identifier) ||
+      a.cat.localeCompare(b.cat) ||
+      a.s.localeCompare(b.s) ||
+      a.id.localeCompare(b.id),
+  );
 
-  const allEntries = [...classEntries, ...subclassEntries, ...spellEntries];
+  const allEntries = [...classEntries, ...subclassEntries, ...spellEntries, ...featEntries, ...ruleEntries];
   mkdirSync(dirname(OUTPUT_PATH), { recursive: true });
   const payload = JSON.stringify(allEntries);
   writeFileSync(OUTPUT_PATH, payload, "utf8");
@@ -424,7 +824,10 @@ async function main() {
   console.log(`Loaded class files (${loadedClassFiles.length}): ${loadedClassFiles.join(", ")}`);
   console.log(`Loaded spell books (${loadedSpellBooks.length}): ${loadedSpellBooks.join(", ")}`);
   console.log(
-    `Counts: classes=${classEntries.length}, subclasses=${subclassEntries.length}, spells=${spellEntries.length}, total=${allEntries.length}`,
+    `Loaded rule sections: discrete=${ruleEntries.length - phbBookRules.length - xphbBookRules.length}, phbBook=${phbBookRules.length}, xphbBook=${xphbBookRules.length}`,
+  );
+  console.log(
+    `Counts: classes=${classEntries.length}, subclasses=${subclassEntries.length}, spells=${spellEntries.length}, feats=${featEntries.length}, rules=${ruleEntries.length}, total=${allEntries.length}`,
   );
   console.log(`Wrote ${payload.length} bytes (${(payload.length / 1024).toFixed(1)} KB) to ${OUTPUT_PATH}`);
 }

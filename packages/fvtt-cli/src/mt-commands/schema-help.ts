@@ -154,9 +154,11 @@ export const COMMAND_SCHEMA_HELP: Record<string, string[]> = {
     "    arcanedesk-cli monster-import --json-file payload.json --yes"
   ],
   "content-5e-fetch": [
-    "Offline/direct 5e.tools search & blueprint fetch (no CDP connection required):",
+    "Offline/direct 5e.tools search, rule/feat lookup & blueprint fetch (no CDP connection required):",
     "  arcanedesk-cli content-5e-fetch --action search --kind monster --query \"噬脑怪\" [--source MM] [--limit 10]",
-    "  arcanedesk-cli content-5e-fetch --action search --kind class --query \"战士\" --ruleset 2024",
+    "  arcanedesk-cli content-5e-fetch --action search --kind rule --query \"水下战斗\" [--ruleset both]",
+    "  arcanedesk-cli content-5e-fetch --action rule --name \"力竭\" --ruleset both",
+    "  arcanedesk-cli content-5e-fetch --action feat --name \"警觉\" --ruleset both",
     "  arcanedesk-cli content-5e-fetch --action spell --name \"火球术\" --ruleset 2024",
     "  arcanedesk-cli content-5e-fetch --action class --class-name \"Fighter\" --subclass \"Battle Master\" --max-level 20",
     "  PowerShell-safe payload file:",

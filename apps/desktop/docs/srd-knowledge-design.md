@@ -111,7 +111,7 @@ srd51:spell:fireball                       法术 Fireball
 
 ## 7. 实际交付：索引skill，不封装查询器
 
-用户后续决定先使用现有PowerShell/read查询，明确要求SKILL.md既是index，也说明如何查。已新增[arcane-dnd5e-rules](../skills/prep/arcane-dnd5e-rules/SKILL.md)，通过现有prep bundle分发；revision由8递增到9，App包校验名单同步加入新skill。没有生产工具或模型接口变化。
+用户后续决定先使用现有PowerShell/read查询，明确要求SKILL.md既是index，也说明如何查。当时新增 `arcane-dnd5e-rules`（现已退役移除，统一归口至 `content_5e_fetch`），通过现有prep bundle分发；revision由8递增到9，App包校验名单同步加入新skill。没有生产工具或模型接口变化。
 
 - 入口提供中文分类索引、12职业和9种族路径，以及施法、装备、NPC、状态与通用规则导航；共55个本地Markdown链接。名称与描述通过既有skill loader可发现。
 - 954份英文规则正文，共1,576,337个UTF-8字节，来自上述固定5thSRD提交。只标准化LF、排除index/search/privacy网站页面、将monster_rules.md中3个网站导航根链接改成绝对URL。原文数值、表格和规则段落不重写。授权署名随包保留在NOTICE.md。

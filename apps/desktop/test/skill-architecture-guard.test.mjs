@@ -204,13 +204,12 @@ test("new orthogonal desktop and CLI skills exist; retired skill directories are
     "arcane-live-play", "arcane-builder-source-attach", "arcane-mt-campaigns", "arcane-mt-packs",
     "arcane-fvtt-ops", "arcane-fvtt-mods", "arcane-fvtt-setup", "arcane-compendium-discovery",
     "arcane-file-reader", "arcane-module-reader", "arcane-module-style-marking", "arcane-module-to-fvtt",
-    "arcane-dnd5e-rules",
   ]) {
     assert.ok(existsSync(path.join(desktopSkillsRoot, name, "SKILL.md")), `missing desktop skill ${name}`);
   }
   for (const retired of [
     "arcane-content-catalog", "arcane-actor-update", "arcane-scene-import", "arcane-mt-lobby",
-    "arcane-world-create", "arcane-world-import",
+    "arcane-world-create", "arcane-world-import", "arcane-dnd5e-rules",
   ]) {
     assert.equal(existsSync(path.join(desktopSkillsRoot, retired)), false, `retired desktop skill still present: ${retired}`);
   }

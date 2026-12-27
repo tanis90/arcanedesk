@@ -183,6 +183,31 @@ function createMockDeps(): ContentPackDeps & { zipCalls: Array<Record<string, an
         },
       ],
     }),
+    fetch5eRule: async params => ({
+      query: params.query ?? params.name,
+      ruleset: params.ruleset ?? "2024",
+      total: 1,
+      entries: [
+        {
+          identifier: "exhaustion",
+          category: "condition",
+          name: "力竭",
+          enName: "Exhaustion",
+          source: params.source ?? "XPHB",
+          ruleset: "2024",
+          plainText: "D20 检定 -2×等级，速度 -5 尺×等级。",
+        },
+      ],
+    }),
+    fetch5eFeat: async params => ({
+      query: params.query ?? params.name,
+      ruleset: params.ruleset ?? "both",
+      total: 2,
+      entries: [
+        { identifier: "alert", name: "警觉", enName: "Alert", source: "PHB", ruleset: "2014" },
+        { identifier: "alert", name: "警觉", enName: "Alert", source: "XPHB", ruleset: "2024" },
+      ],
+    }),
     compile5eSpellToItem: (spell, { moduleId, spellClasses }) => ({
       _id: deterministicFoundryId(`${moduleId}:spell:${spell.identifier}`),
       name: spell.name,
@@ -333,6 +358,40 @@ describe("content-5e-fetch", () => {
     expect(classResp.data.features).toHaveLength(1);
     expect(classResp.data.features[0].plainText.length).toBeLessThanOrEqual(600);
     expect(classResp.data.features[0].plainText.endsWith("…")).toBe(true);
+
+    out.lines.length = 0;
+    await program.parseAsync([
+      "node",
+      "cli",
+      "content-5e-fetch",
+      "--action",
+      "rule",
+      "--name",
+      "力竭",
+      "--ruleset",
+      "2024",
+    ]);
+    const ruleResp = out.lastJson();
+    expect(ruleResp.ok).toBe(true);
+    expect(ruleResp.meta).toMatchObject({ mode: "rule", offline: true });
+    expect(ruleResp.data.entries[0]).toMatchObject({ identifier: "exhaustion", ruleset: "2024" });
+
+    out.lines.length = 0;
+    await program.parseAsync([
+      "node",
+      "cli",
+      "content-5e-fetch",
+      "--action",
+      "feat",
+      "--query",
+      "警觉",
+      "--ruleset",
+      "both",
+    ]);
+    const featResp = out.lastJson();
+    expect(featResp.ok).toBe(true);
+    expect(featResp.meta).toMatchObject({ mode: "feat", offline: true });
+    expect(featResp.data.total).toBe(2);
   });
 
   it("searches offline bilingual monster index via --action search --kind monster", async () => {
@@ -468,6 +527,16 @@ describe("content-5e-fetch", () => {
     });
     await expect(
       parseContent5eFetchInput({ action: "search", kind: "monster", query: "   " })
+    ).rejects.toMatchObject({
+      code: "INPUT_INVALID",
+    });
+    await expect(
+      parseContent5eFetchInput({ action: "rule", name: "   " })
+    ).rejects.toMatchObject({
+      code: "INPUT_INVALID",
+    });
+    await expect(
+      parseContent5eFetchInput({ action: "feat", name: "警觉", ruleset: "3.5e" })
     ).rejects.toMatchObject({
       code: "INPUT_INVALID",
     });

@@ -42,12 +42,15 @@ let cachedCompilerPromise: Promise<Record<string, any>> | null = null;
 let cachedContentPromise: Promise<Record<string, any>> | null = null;
 
 export type RulesetEdition = "2014" | "2024";
+export type RulesetFilter = RulesetEdition | "both";
 
 export interface ContentPackDeps {
   searchMonsters?: (params: MonsterSearchInput) => Promise<any> | any;
   search5eContent?: (params: Record<string, any>, options?: Record<string, any>) => Promise<any> | any;
   fetch5eSpell?: (params: Record<string, any>, options?: Record<string, any>) => Promise<any>;
   fetch5eClassBundle?: (params: Record<string, any>, options?: Record<string, any>) => Promise<any>;
+  fetch5eRule?: (params: Record<string, any>, options?: Record<string, any>) => Promise<any>;
+  fetch5eFeat?: (params: Record<string, any>, options?: Record<string, any>) => Promise<any>;
   compile5eSpellToItem?: (spell: any, options: Record<string, any>) => Promise<any> | any;
   compile5eClassBundleToPackDocs?: (bundle: any, options: Record<string, any>) => Promise<any> | any;
   buildFoundryModuleZip?: (options: Record<string, any>) => Promise<any>;
@@ -59,11 +62,11 @@ export interface ContentPackDeps {
 export type Content5eFetchInput =
   | {
       action: "search";
-      kind: "monster" | "class" | "subclass" | "spell";
+      kind: "monster" | "class" | "subclass" | "spell" | "rule" | "feat";
       query?: string;
       source?: string;
       className?: string;
-      ruleset?: RulesetEdition;
+      ruleset?: RulesetFilter;
       limit?: number;
     }
   | {
@@ -78,6 +81,18 @@ export type Content5eFetchInput =
       subclassNames?: string[];
       ruleset?: RulesetEdition;
       maxLevel?: number;
+    }
+  | {
+      action: "rule";
+      name: string;
+      source?: string;
+      ruleset?: RulesetFilter;
+    }
+  | {
+      action: "feat";
+      name: string;
+      source?: string;
+      ruleset?: RulesetFilter;
     };
 
 export interface DslCompileBatchItemInput {
@@ -197,6 +212,16 @@ function parseRuleset(value: unknown, fieldName = "ruleset"): RulesetEdition | u
   return text;
 }
 
+function parseRulesetFilter(value: unknown, fieldName = "ruleset"): RulesetFilter | undefined {
+  if (value === undefined || value === null) return undefined;
+  const text = String(value).trim();
+  if (!text) return undefined;
+  if (text !== "2014" && text !== "2024" && text !== "both") {
+    throw new CliError("INPUT_INVALID", `${fieldName} must be "2014", "2024", or "both"`, { value });
+  }
+  return text;
+}
+
 async function readOptionalJsonPayload(opts: Record<string, any>): Promise<Record<string, any>> {
   const rawJson = resolveJsonArg(opts);
   if (rawJson === undefined) return {};
@@ -261,22 +286,35 @@ export async function parseContent5eFetchInput(
   const action =
     optionalNonEmptyString(opts.action, "--action") ??
     optionalNonEmptyString(jsonArgs.action, "action");
-  if (action !== "search" && action !== "spell" && action !== "class") {
+  if (
+    action !== "search" &&
+    action !== "spell" &&
+    action !== "class" &&
+    action !== "rule" &&
+    action !== "feat"
+  ) {
     throw new CliError(
       "INPUT_INVALID",
-      'content-5e-fetch requires --action <search|spell|class> (or action in --json / --json-file)'
+      "content-5e-fetch requires --action <search|spell|class|rule|feat> (or action in --json / --json-file)"
     );
   }
-  const ruleset = parseRuleset(opts.ruleset ?? jsonArgs.ruleset, "--ruleset");
 
   if (action === "search") {
+    const ruleset = parseRulesetFilter(opts.ruleset ?? jsonArgs.ruleset, "--ruleset");
     const kind =
       optionalNonEmptyString(opts.kind, "--kind") ??
       optionalNonEmptyString(jsonArgs.kind, "kind");
-    if (kind !== "monster" && kind !== "class" && kind !== "subclass" && kind !== "spell") {
+    if (
+      kind !== "monster" &&
+      kind !== "class" &&
+      kind !== "subclass" &&
+      kind !== "spell" &&
+      kind !== "rule" &&
+      kind !== "feat"
+    ) {
       throw new CliError(
         "INPUT_INVALID",
-        'content-5e-fetch --action search requires --kind <monster|class|subclass|spell>'
+        "content-5e-fetch --action search requires --kind <monster|class|subclass|spell|rule|feat>"
       );
     }
     const query =
@@ -307,6 +345,32 @@ export async function parseContent5eFetchInput(
       ...(limit !== undefined ? { limit } : {}),
     };
   }
+
+  if (action === "rule" || action === "feat") {
+    const ruleset = parseRulesetFilter(opts.ruleset ?? jsonArgs.ruleset, "--ruleset");
+    const name =
+      optionalNonEmptyString(opts.name, "--name") ??
+      optionalNonEmptyString(jsonArgs.name, "name") ??
+      optionalNonEmptyString(opts.query, "--query") ??
+      optionalNonEmptyString(jsonArgs.query, "query");
+    if (!name) {
+      throw new CliError(
+        "INPUT_INVALID",
+        `content-5e-fetch --action ${action} requires --name <topic> or --query <topic>`
+      );
+    }
+    const source =
+      optionalNonEmptyString(opts.source, "--source") ??
+      optionalNonEmptyString(jsonArgs.source, "source");
+    return {
+      action,
+      name,
+      ...(source !== undefined ? { source } : {}),
+      ...(ruleset !== undefined ? { ruleset } : {}),
+    };
+  }
+
+  const ruleset = parseRuleset(opts.ruleset ?? jsonArgs.ruleset, "--ruleset");
 
   if (action === "spell") {
     const name =
@@ -644,6 +708,16 @@ export async function executeContent5eFetch(
       name: input.name,
       source: input.source ?? null,
       ruleset: input.ruleset ?? null,
+    });
+  }
+  if (input.action === "rule" || input.action === "feat") {
+    const fnName = input.action === "rule" ? "fetch5eRule" : "fetch5eFeat";
+    const fetchFn = await resolveContentFn(deps, fnName);
+    return await fetchFn({
+      name: input.name,
+      query: input.name,
+      ...(input.source !== undefined ? { source: input.source } : {}),
+      ...(input.ruleset !== undefined ? { ruleset: input.ruleset } : {}),
     });
   }
   const fetch5eClassBundle = await resolveContentFn(deps, "fetch5eClassBundle");
@@ -2013,12 +2087,12 @@ export function registerContentPackCommands(
   const fetchCmd = program
     .command("content-5e-fetch")
     .description(
-      "Search 5e.tools monsters/classes/subclasses/spells or fetch token-efficient spell & class blueprints (offline / no CDP required)"
+      "Search 5e.tools monsters/classes/subclasses/spells/rules/feats or fetch authoritative rules, feats, spell & class blueprints (offline / no CDP required)"
     )
-    .option("--action <mode>", "Fetch mode: search | spell | class")
-    .option("--kind <kind>", "Search category when --action search: monster | class | subclass | spell")
-    .option("--query <text>", "Search keyword filter (Chinese or English)")
-    .option("--name <name>", "Spell name when --action spell (Chinese or English)")
+    .option("--action <mode>", "Fetch mode: search | rule | feat | spell | class")
+    .option("--kind <kind>", "Search category when --action search: monster | class | subclass | spell | rule | feat")
+    .option("--query <text>", "Search keyword or rule/feat topic (Chinese or English)")
+    .option("--name <name>", "Spell, rule, or feat name (Chinese or English)")
     .option("--class-name <name>", "Class name when --action class (or parent class filter for search)")
     .option(
       "--subclass <name>",
@@ -2027,7 +2101,7 @@ export function registerContentPackCommands(
       []
     )
     .option("--source <book>", "5e.tools source book code (e.g. MM, XMM, MPMM, XPHB, PHB, XGE, TCE)")
-    .option("--ruleset <year>", "Ruleset edition: 2014 | 2024")
+    .option("--ruleset <year>", "Ruleset edition: 2014 | 2024 | both")
     .option("--max-level <n>", "Maximum class level 1..20 when --action class")
     .option("--limit <n>", "Maximum search results 1..30 when --action search")
     .option("--out <path>", "Write the complete result JSON to this path")

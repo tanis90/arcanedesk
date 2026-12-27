@@ -174,7 +174,7 @@ describe("skill pull", () => {
       minCliVersion: "0.3.1",
       out: "installed",
     });
-    expect(result.json.data.files).toHaveLength(16);
+    expect(result.json.data.files).toHaveLength(18);
 
     const output = join(cwd, "installed");
     // Windows has no POSIX permission bits: Node reports 0666 for entries created with 0700/0600.
@@ -191,7 +191,7 @@ describe("skill pull", () => {
       await readFile(join(output, ".arcane-skill-manifest.json"), "utf8")
     );
     expect(installedManifest.revision).toBe(5);
-    expect(installedManifest.files).toHaveLength(16);
+    expect(installedManifest.files).toHaveLength(18);
 
     const files = new Map<string, string>(
       result.json.data.files.map((file: any) => [file.path, file.sha256])
@@ -292,7 +292,7 @@ describe("skill pull", () => {
       await readFile(join(cwd, "installed", ".arcane-skill-manifest.json"), "utf8")
     );
     expect(manifest.source).toBe("remote");
-    expect(manifest.files).toHaveLength(16);
+    expect(manifest.files).toHaveLength(18);
   });
 
   it("refuses an existing output path that is not a directory", async () => {
