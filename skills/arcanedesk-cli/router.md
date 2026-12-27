@@ -15,7 +15,7 @@
 | 任务 | 领域 skill |
 |---|---|
 | 内容发现与人物：`content-search`、`compendium-browse`、`advancement-plan`、`actor-create`、`actor-read`、`actor-edit`、`actor-grant-items`、`actor-advance`、`image-apply`（**标准 Foundry `/game` 与奥法地图 `play.html` 双端通用**） | `arcane-cli-actor` |
-| 物品、日志、车卡器接入：世界 Item/活动/advancement、`actor-grant-items`、`image-apply`、JournalEntry/JournalEntryPage 单页循环创建、`builder-source-attach`（**双端通用**） | `arcane-cli-item-journal` |
+| 物品、日志、5e 规则/专长/职业/法术核查与合集打包、车卡器接入：`content-5e-fetch`（`rule`/`feat`/`spell`/`class`）、`dsl-compile`、`pack-build`、世界 Item/活动/advancement、`actor-grant-items`、`image-apply`、JournalEntry/JournalEntryPage 单页循环创建、`builder-source-attach`（**双端通用**） | `arcane-cli-item-journal` |
 | 单场景、地图导入、灯光/迷雾、遭遇 Token：`scene-read`、`scene-apply`、`image-apply`、`conditions-set`、`page-eval`（**双端通用**；`scene-import` 与 `navigate` 仅 `mtcompat` 提供） | `arcane-cli-scene-encounter` |
 | 现场跑团：`static-context`、`play-context`、`execute-action`、`execute-turn`、`conditions-set`、临时开战 `page-eval`（**双端通用**） | `arcane-cli-live-play` |
 | 奥法地图大厅：规则集、战役列表、空白创建 `lobbyCampaignCreate`、世界/合集导入 dry-run→Job、`lobby-return`（**仅奥法地图 `mtcompat` 大厅**，`lobby.html`） | `arcane-cli-mt-campaigns` |

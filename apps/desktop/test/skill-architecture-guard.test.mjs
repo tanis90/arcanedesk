@@ -284,6 +284,7 @@ test("skills-src contains zero bespoke arcane-bench task proper nouns (anti-over
     "学者法袍", "腐心古树", "缠根藤蔓", "护木反击", "铸星武士", "星辉覆甲",
     "灰塔学徒", "守钟人", "钟铭拓片", "钟楼地下墓穴", "林间伏击点", "巡逻小队长",
     "林地伪装祝福", "石廊酒馆", "噬脑怪", "塔莎狂笑术", "保全生命", "cleric-life-2024",
+    "沉船战规则裁定速查",
   ];
   const pattern = new RegExp(bespokeBenchNouns.join("|"));
   const leaks = [];
