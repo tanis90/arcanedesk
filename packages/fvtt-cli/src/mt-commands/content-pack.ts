@@ -1875,6 +1875,79 @@ export async function executePackBuildModuleZip(
     }
   }
 
+  const allBuiltUuids = new Set<string>();
+  let allIdsValid16CharAlnum = true;
+  for (const [packName, docs] of Object.entries(prepared.nonEmptyPacks)) {
+    for (const doc of docs) {
+      const id = typeof doc?._id === "string" ? doc._id : "";
+      if (!/^[0-9a-zA-Z]{16}$/.test(id)) allIdsValid16CharAlnum = false;
+      else allBuiltUuids.add(`Compendium.${prepared.moduleId}.${packName}.Item.${id}`);
+    }
+  }
+  const unresolvedGrantUuids: string[] = [];
+  const summarizeProgressionDoc = (doc: Record<string, any>, includeSubclassMeta = false) => {
+    const advs: Array<Record<string, any>> = Array.isArray(doc?.system?.advancement) ? doc.system.advancement : [];
+    const levelsSet = new Set<number>();
+    const asiLevels: number[] = [];
+    let subclassLevel: number | null = null;
+    let grantedFeatureCount = 0;
+    for (const adv of advs) {
+      if (typeof adv?.level === "number") levelsSet.add(adv.level);
+      if (adv?.type === "AbilityScoreImprovement" && typeof adv?.level === "number") asiLevels.push(adv.level);
+      if (adv?.type === "Subclass" && typeof adv?.level === "number") subclassLevel = adv.level;
+      if (adv?.type === "ItemGrant" && Array.isArray(adv?.configuration?.items)) {
+        for (const entry of adv.configuration.items) {
+          const uuid = typeof entry === "string" ? entry : entry?.uuid;
+          if (typeof uuid === "string" && uuid) {
+            grantedFeatureCount += 1;
+            if (uuid.startsWith(`Compendium.${prepared.moduleId}.`) && !allBuiltUuids.has(uuid)) {
+              unresolvedGrantUuids.push(uuid);
+            }
+          }
+        }
+      }
+    }
+    return {
+      identifier: doc?.system?.identifier ?? null,
+      ...(includeSubclassMeta ? { classIdentifier: doc?.system?.classIdentifier ?? null } : {}),
+      name: doc?.name ?? null,
+      rules: doc?.system?.source?.rules ?? null,
+      levelsCovered: [...levelsSet].sort((a, b) => a - b),
+      ...(!includeSubclassMeta ? { asiLevels: asiLevels.sort((a, b) => a - b), subclassLevel } : {}),
+      advancementCount: advs.length,
+      grantedFeatureCount,
+    };
+  };
+  const featureDocs: Array<Record<string, any>> = [
+    ...(prepared.nonEmptyPacks.classfeatures ?? []),
+    ...(prepared.nonEmptyPacks.features ?? []),
+  ];
+  const automatedFeatures = featureDocs
+    .map(doc => {
+      const acts: Array<Record<string, any>> =
+        doc?.system?.activities && typeof doc.system.activities === "object"
+          ? Object.values(doc.system.activities)
+          : [];
+      const effs = Array.isArray(doc?.effects) ? doc.effects : [];
+      return {
+        identifier: doc?.system?.identifier ?? null,
+        name: doc?.name ?? null,
+        activitiesCount: acts.length,
+        activityTypes: [...new Set(acts.map(a => a?.type).filter(Boolean))],
+        effectsCount: effs.length,
+      };
+    })
+    .filter(f => f.activitiesCount > 0 || f.effectsCount > 0);
+  const verification = {
+    format: "foundry-v13-leveldb",
+    allIdsValid16CharAlnum,
+    unresolvedGrantUuids,
+    classes: (prepared.nonEmptyPacks.classes ?? []).map((d: Record<string, any>) => summarizeProgressionDoc(d, false)),
+    subclasses: (prepared.nonEmptyPacks.subclasses ?? []).map((d: Record<string, any>) => summarizeProgressionDoc(d, true)),
+    automatedFeatures,
+    spellsCount: (prepared.nonEmptyPacks.spells ?? []).length,
+  };
+
   return {
     status: "completed",
     targetMode: "module_zip",
@@ -1885,6 +1958,7 @@ export async function executePackBuildModuleZip(
     sourcePath: outputTarget.sourcePath,
     byteLength,
     packCounts,
+    verification,
     packIdsForCampaign: Object.keys(prepared.nonEmptyPacks).map(
       p => `user-${prepared.moduleId}.${p}`
     ),

@@ -416,6 +416,83 @@ export default cleanRoomSpell({
 });
 ```
 
+### 模板 7：复合法术「主目标攻击 + 命中点周围范围豁免溅射」（`selected` + `eventNeighborhood` 同 `rule`）
+
+当法术先对单个主目标投攻击检定造成伤害，随后无论命中与否以该目标为中心对周围半径内生物触发豁免与二次伤害时，**在同一个 `rule` 的 `targets` 里并列声明 `selected` 与 `eventNeighborhood(..., { anchor: "target", radius, units: "ft", includeAnchor: true, kind: "creature" })`**，并在同一个 `do` 数组里依次写出攻击+伤害与范围豁免+伤害（编译器会自动拆分为主攻击活动与溅射豁免跟进活动）：
+
+```js
+import {
+  cleanRoomSpell, consume, dice, eventNeighborhood, graphFragment, instant,
+  operation, perSlotAboveBase, publicAction, rule, selected, spellContract,
+  spellLifetime, trigger,
+} from "@arcanedesk/spell-compiler/dsl";
+
+export default cleanRoomSpell({
+  id: "shard-burst",
+  contract: spellContract({
+    ruleset: "2024",
+    level: 1,
+    school: "con",
+    components: { verbal: false, somatic: true, material: true },
+    lifetime: spellLifetime(instant()),
+  }),
+  support: { level: "full", omissions: [] },
+  fragments: [
+    graphFragment({
+      id: "shard-burst-graph",
+      actions: [publicAction("cast", "Shard Burst", { activationType: "action" })],
+      rules: [
+        rule({
+          id: "cast-shard-burst",
+          on: trigger("action-used", { actionId: "cast" }),
+          targets: [
+            selected("target:foe", { min: 1, max: 1, range: 60, kind: "creature" }),
+            eventNeighborhood("target:burst", {
+              anchor: "target",
+              radius: 5,
+              units: "ft",
+              includeAnchor: true,
+              kind: "creature",
+            }),
+          ],
+          do: [
+            consume(),
+            operation("attack-roll", {
+              id: "cast:attack",
+              target: "target:foe",
+              attack: { source: "spellcasting", range: "ranged" },
+            }),
+            operation("damage", {
+              id: "cast:primary",
+              target: "target:foe",
+              formula: dice(1, 10),
+              damageTypes: ["piercing"],
+            }),
+            operation("saving-throw", {
+              id: "cast:save",
+              ability: ["dex"],
+              target: "target:burst",
+              onSave: "negates",
+            }),
+            operation("damage", {
+              id: "cast:splash",
+              target: "target:burst",
+              formula: perSlotAboveBase(dice(2, 6), dice(1, 6)),
+              damageTypes: ["cold"],
+              onSave: "negates",
+            }),
+          ],
+        }),
+      ],
+    }),
+  ],
+});
+```
+
+### 模板 8：按职业等级缩放的治疗特性 / 治疗池（`operation("healing", ...)` + `multiply(constant(N), classLevel(...))`）
+
+- **严禁把 `hit-point-pool` 用于治疗特性**（`hit-point-pool` 仅用于催眠术/七彩喷射这类按当前 HP 阈值施加状态的法术）；按职业等级缩放的治疗或治疗能量池统一用 `operation("healing", { id, target, formula: multiply(constant(5), classLevel("<classId>")), healingTypes: ["healing"] })`，自由分配与上限说明写入 `support.omissions`。
+
 ## 合法枚举与高频原语速查表
 
 | 类别 | 合法取值 / 签名 |

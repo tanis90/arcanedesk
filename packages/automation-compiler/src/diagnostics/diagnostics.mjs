@@ -513,7 +513,7 @@ function enrichSingleMessage(rawMessage, stage) {
         code: "INVALID_SAVE_DC_CONFIG",
         message,
         allowedValues: ALLOWED_SAVE_DC_CALCULATIONS,
-        fixHint: `Pass dc as { calculation: "str" } (automatically computes 8 + @prof + ability mod for "str"|"dex"|"con"|"int"|"wis"|"cha"), { calculation: "flat", formula: 15 } for a fixed DC, or omit dc to use spellcasting DC.`,
+        fixHint: `Pass dc: { calculation: "str" } (automatically computes 8 + @prof + ability mod for "str"|"dex"|"con"|"int"|"wis"|"cha"), dc: { calculation: "flat", formula: 15 } for a fixed DC, or omit dc to use spellcasting DC.`,
       });
     }
     if (/save ability\/outcome does not match the semantic operation|applies .+ on the wrong save outcome/.test(message)) {
@@ -917,6 +917,17 @@ function enrichSingleMessage(rawMessage, stage) {
     }
   }
 
+  // 22b. Misuse of hit-point-pool eligibility for healing features/spells
+  if (/\.eligibility(?:\.|$)/.test(message) || /requiredSusceptibility/.test(message)) {
+    return createDiagnostic({
+      stage,
+      path,
+      code: "SCHEMA_VALIDATION_ERROR",
+      message,
+      fixHint: `hit-point-pool (with eligibility / requiredSusceptibility) is ONLY for Sleep / Color Spray current-HP-threshold status pools — never for healing! For direct healing or class-level healing pools, use operation('healing', { id, target, formula: multiply(constant(5), classLevel('<classId>')), healingTypes: ['healing'] }).`,
+    });
+  }
+
   // 23. Unknown field(s)
   {
     const unknownFieldMatch = /^(.+?) has unknown field\(s\): (.+)$/.exec(message);
@@ -925,7 +936,9 @@ function enrichSingleMessage(rawMessage, stage) {
       const unknownFields = unknownFieldMatch[2];
       const fieldNames = unknownFields.split(",").map(s => s.trim());
       let extraHint = "";
-      if (fieldNames.some(f => ["abilities", "save", "saveAbility", "dcCalculation"].includes(f))) {
+      if (fieldNames.some(f => ["healingTypes", "heal"].includes(f)) && /\.do\[\d+\]$/.test(fieldPath)) {
+        extraHint = ` For healing or class-level healing pools, use operation('healing', { id, target, formula, healingTypes: ['healing'] }) (do NOT use hit-point-pool for healing).`;
+      } else if (fieldNames.some(f => ["abilities", "save", "saveAbility", "dcCalculation"].includes(f))) {
         extraHint = ` For saving throws, use operation('saving-throw', { id, target, ability: [AbilityId], onSave: 'negates'|'half'|'none', dc?: { calculation, formula? } }).`;
       } else if (fieldNames.some(f => ["range", "source", "attackType", "classification"].includes(f)) && /\.do\[\d+\]$/.test(fieldPath)) {
         extraHint = ` For attack rolls, nest attack fields under attack: operation('attack-roll', { id, target, attack: { source: 'spellcasting'|AbilityId, range: 'melee'|'ranged' } }).`;
@@ -935,7 +948,7 @@ function enrichSingleMessage(rawMessage, stage) {
         path: fieldPath,
         code: "UNKNOWN_FIELD",
         message,
-        fixHint: `Remove unsupported field(s) (${unknownFields}) from ${fieldPath}.${extraHint} Call listDslPrimitivesReference() to inspect exact parameter shapes.`,
+        fixHint: `Remove unsupported field(s) (${unknownFields}) from ${fieldPath}.${extraHint} Pass includeReference: true to dsl_compile (CLI: dsl-compile) to inspect exact parameter shapes.`,
       });
     }
   }

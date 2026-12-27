@@ -1825,6 +1825,78 @@ export function createContentPackTools(host, deps = {}) {
             }
           }
 
+          const allBuiltUuids = new Set();
+          let allIdsValid16CharAlnum = true;
+          for (const [packName, docs] of Object.entries(prepared.nonEmptyPacks)) {
+            for (const doc of docs) {
+              const id = typeof doc?._id === "string" ? doc._id : "";
+              if (!/^[0-9a-zA-Z]{16}$/.test(id)) allIdsValid16CharAlnum = false;
+              else allBuiltUuids.add(`Compendium.${prepared.moduleId}.${packName}.Item.${id}`);
+            }
+          }
+          const unresolvedGrantUuids = [];
+          const summarizeProgressionDoc = (doc, includeSubclassMeta = false) => {
+            const advs = Array.isArray(doc?.system?.advancement) ? doc.system.advancement : [];
+            const levelsSet = new Set();
+            const asiLevels = [];
+            let subclassLevel = null;
+            let grantedFeatureCount = 0;
+            for (const adv of advs) {
+              if (typeof adv?.level === "number") levelsSet.add(adv.level);
+              if (adv?.type === "AbilityScoreImprovement" && typeof adv?.level === "number") asiLevels.push(adv.level);
+              if (adv?.type === "Subclass" && typeof adv?.level === "number") subclassLevel = adv.level;
+              if (adv?.type === "ItemGrant" && Array.isArray(adv?.configuration?.items)) {
+                for (const entry of adv.configuration.items) {
+                  const uuid = typeof entry === "string" ? entry : entry?.uuid;
+                  if (typeof uuid === "string" && uuid) {
+                    grantedFeatureCount += 1;
+                    if (uuid.startsWith(`Compendium.${prepared.moduleId}.`) && !allBuiltUuids.has(uuid)) {
+                      unresolvedGrantUuids.push(uuid);
+                    }
+                  }
+                }
+              }
+            }
+            return {
+              identifier: doc?.system?.identifier ?? null,
+              ...(includeSubclassMeta ? { classIdentifier: doc?.system?.classIdentifier ?? null } : {}),
+              name: doc?.name ?? null,
+              rules: doc?.system?.source?.rules ?? null,
+              levelsCovered: [...levelsSet].sort((a, b) => a - b),
+              ...(!includeSubclassMeta ? { asiLevels: asiLevels.sort((a, b) => a - b), subclassLevel } : {}),
+              advancementCount: advs.length,
+              grantedFeatureCount,
+            };
+          };
+          const featureDocs = [
+            ...(prepared.nonEmptyPacks.classfeatures ?? []),
+            ...(prepared.nonEmptyPacks.features ?? []),
+          ];
+          const automatedFeatures = featureDocs
+            .map((doc) => {
+              const acts = doc?.system?.activities && typeof doc.system.activities === "object"
+                ? Object.values(doc.system.activities)
+                : [];
+              const effs = Array.isArray(doc?.effects) ? doc.effects : [];
+              return {
+                identifier: doc?.system?.identifier ?? null,
+                name: doc?.name ?? null,
+                activitiesCount: acts.length,
+                activityTypes: [...new Set(acts.map((a) => a?.type).filter(Boolean))],
+                effectsCount: effs.length,
+              };
+            })
+            .filter((f) => f.activitiesCount > 0 || f.effectsCount > 0);
+          const verification = {
+            format: "foundry-v13-leveldb",
+            allIdsValid16CharAlnum,
+            unresolvedGrantUuids,
+            classes: (prepared.nonEmptyPacks.classes ?? []).map((d) => summarizeProgressionDoc(d, false)),
+            subclasses: (prepared.nonEmptyPacks.subclasses ?? []).map((d) => summarizeProgressionDoc(d, true)),
+            automatedFeatures,
+            spellsCount: (prepared.nonEmptyPacks.spells ?? []).length,
+          };
+
           return textResult({
             status: "completed",
             moduleId: prepared.moduleId,
@@ -1836,8 +1908,9 @@ export function createContentPackTools(host, deps = {}) {
             packCounts,
             packIdsForCampaign: Object.keys(prepared.nonEmptyPacks).map((p) => `user-${prepared.moduleId}.${p}`),
             dslCompiledIdentifiers: prepared.dslCompiledIdentifiers,
+            verification,
             nextStepHint:
-              "Use map_lobby_return (if on play.html) -> map_lobby_import_start({ sourcePath, expectedKind: 'collection' }) -> map_lobby_import_job -> map_api_call({ id: 'lobbyCampaignPacksGet' / 'lobbyCampaignPacksUpdate' }) to import and enable in the campaign.",
+              "LevelDB archive verified in `verification` (no need to extract or parse binary .ldb files). If importing into ArcaneMap, use map_lobby_return (if on play.html) -> map_lobby_import_start({ sourcePath, expectedKind: 'collection' }) -> map_lobby_import_job -> map_api_call({ id: 'lobbyCampaignPacksGet' / 'lobbyCampaignPacksUpdate' }).",
           });
         } catch (error) {
           return textResult({
