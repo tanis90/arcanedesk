@@ -26,7 +26,7 @@
         "journal",
         "builder-source-attach"
       ],
-      "description": "用 arcanedesk-cli 在标准 Foundry（/game）或奥法地图（mtcompat play.html）创建/更新世界 Item、给 Actor 授予/换图、创建或续写 JournalEntry（HTML 文字页、handout 权限）、以及用 builder-source-attach 把自建职业/子职业/种族/专长/法术接入车卡器（双端通用）。含 dnd5e v5 system.activities 与 ItemGrant 的 page-eval 配方、日志单页循环创建配方。当用户要“建物品/改物品/给玩家写日志/把自建职业接入车卡器”时使用。先读 arcane-cli-shared。",
+      "description": "用 arcanedesk-cli 在标准 Foundry（/game）或奥法地图（mtcompat play.html）从 5e.tools 拉取职业/子职（1–20 级）/法术、用 DSL 批量编译自动化并构建 LevelDB 合集包或直写世界（content-5e-fetch → dsl-compile → pack-build），创建/更新世界 Item、给 Actor 授予/换图、创建或续写 JournalEntry（HTML 文字页、handout 权限）、以及用 builder-source-attach 把手建世界 Item 接入车卡器（双端通用）。含机制 DSL 一页通速查表、dnd5e v5 system.activities 与 ItemGrant 的 page-eval 配方、日志单页循环创建配方。当用户要“从 5e.tools 做 1–20 级自动化职业/法术包”“建物品/改物品/给玩家写日志/把自建职业接入车卡器”时使用。先读 arcane-cli-shared。",
       "requires-cli": ">=0.3.1"
     },
     {

@@ -46,6 +46,7 @@ arcanedesk-cli lobby-import-start --yes --expected-plan-sha256 <hash> --json-fil
 ```
 
 `import.json` 用 `sourcePath` + `"expectedKind": "collection"`（无 `ruleset`）。dry-run 展示 `kind/filename/size/sha256/planSha256` 与 `entryCount/assetCount`；正式导入回传同一哈希。
+- **与 `pack-build`（5e.tools / DSL 自动化包）衔接**：`arcanedesk-cli pack-build`（见 `arcane-cli-item-journal`）已在当前备团目录写出就绪的 LevelDB Module `.zip`（`sourcePath`）并返回 `packIdsForCampaign`。直接将该 `sourcePath` 填入 `import.json`（`"expectedKind": "collection"`）走 `lobby-import-start` 导入，随后用 `lobby-campaign-packs-get` + `lobby-campaign-packs-update --yes --expected-revision <rev> --add <packIdsForCampaign逗号拼接>` 即可在当前战役启用。
 
 ### 错误速查
 

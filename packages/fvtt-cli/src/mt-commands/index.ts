@@ -6,6 +6,7 @@ import { listPageTargets, selectPageTarget, type PageTarget } from "../page-targ
 import type { MtHandler } from "../mt-play/types.js";
 import { registerLobbyCommands } from "./lobby.js";
 import { registerModsCommands } from "./mods.js";
+import { registerContentPackCommands } from "./content-pack.js";
 import { registerMonsterSearchCommand } from "./monster.js";
 import { registerPlayCommands } from "./play.js";
 import { registerSkillCommands } from "./skills.js";
@@ -163,6 +164,7 @@ export function registerMtCommands(program: Command, ctx: MtCommandContext): voi
   registerLobbyCommands(program, ctx);
   registerModsCommands(program);
   registerMonsterSearchCommand(program);
+  registerContentPackCommands(program);
   registerSkillCommands(program, ctx);
   registerUpdateCommands(program, ctx);
   registerPlayCommands(program, ctx, MT_COMPAT_HANDLERS, routeMtmOrFoundry);

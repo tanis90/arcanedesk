@@ -41,14 +41,14 @@ for (const legacy of [{}, { mode: "combat" }, { mode: "prep", builtinTools: fals
   t.after(() => session.dispose());
   verifyActiveTools(session, expected);
   assert.deepEqual(new Set(session.getActiveToolNames()), new Set(expected));
-  assert.equal(expected.length, 31); // 33 静态会员 - 未配置的 web_search/web_fetch
-  assert.equal(activeToolNames("prep").length, 33, "foundry prep 静态 allowlist 33 含 7 内置");
+  assert.equal(expected.length, 34); // 36 静态会员 - 未配置的 web_search/web_fetch
+  assert.equal(activeToolNames("prep").length, 36, "foundry prep 静态 allowlist 36 含 7 内置");
   assert.equal(session.getActiveToolNames().includes("foundry_static_context"), true);
   assert.equal(session.getActiveToolNames().includes("foundry_execute_action"), true);
   assert.equal(session.getActiveToolNames().includes("browser_evaluate"), true);
   assert.equal(session.getActiveToolNames().includes("request_user_input"), true);
   assert.equal(session.getActiveToolNames().includes("foundry_conditions_set"), true);
-  for (const name of ["foundry_actor_advance", "foundry_monster_search", "foundry_monster_import", "foundry_module_prepare", "foundry_compendium_browse", "foundry_advancement_plan", "foundry_scene_get", "foundry_scene_apply"]) {
+  for (const name of ["foundry_actor_advance", "foundry_monster_search", "foundry_monster_import", "foundry_5etools_fetch", "foundry_dsl_compile", "foundry_pack_build", "foundry_module_prepare", "foundry_compendium_browse", "foundry_advancement_plan", "foundry_scene_get", "foundry_scene_apply"]) {
     assert.equal(session.getActiveToolNames().includes(name), true, name);
   }
   for (const builtin of ["read", process.platform === "win32" ? "powershell" : "bash", "edit", "write", "grep", "find", "ls"]) {
@@ -86,7 +86,7 @@ test("real Pi prep session activates web_search and web_fetch when search is con
   customTools.push(createReadTool(cwd), createWriteTool(cwd), createEditTool(cwd),
     process.platform === "win32" ? createPowerShellTool(cwd) : createBashTool(cwd));
   const expected = activeToolNamesForPool("prep", customTools);
-  assert.equal(expected.length, 33); // 31 基线 + web_search + web_fetch
+  assert.equal(expected.length, 36); // 34 基线 + web_search + web_fetch
   const { session } = await createAgentSession({ cwd, agentDir: cwd, settingsManager, resourceLoader: loader,
     sessionManager: SessionManager.inMemory(cwd), modelRuntime: runtime, model: runtime.getModel("test", "model"),
     customTools, tools: expected });
@@ -111,7 +111,7 @@ test("real Pi mtcompat prep session activates map_page_eval（foundry 档不可�
   customTools.push(createReadTool(cwd), createWriteTool(cwd), createEditTool(cwd),
     process.platform === "win32" ? createPowerShellTool(cwd) : createBashTool(cwd));
   const expected = activeToolNamesForPoolInProfile("prep", customTools, "mtcompat");
-  assert.equal(expected.length, 39, "mtcompat 统一档 41 静态成员 - 未配置的 web_search/web_fetch");
+  assert.equal(expected.length, 42, "mtcompat 统一档 44 静态成员 - 未配置的 web_search/web_fetch");
   assert.equal(activeToolNamesForPoolInProfile("prep", customTools, "foundry").includes("map_page_eval"), false);
   const { session } = await createAgentSession({ cwd, agentDir: cwd, settingsManager, resourceLoader: loader,
     sessionManager: SessionManager.inMemory(cwd), modelRuntime: runtime, model: runtime.getModel("test", "model"),
@@ -150,8 +150,8 @@ test("档位维度：mtcompat 档自带策略面，foundry 档名单逐字节不
   assert.equal(prepMtcompat.includes("map_builder_source_attach"), true);
   // 旧调用方语义：无档位 = 开放默认档；模式校验照旧。
   assert.equal(activeToolNames("combat").length, 6);
-  assert.equal(activeToolNames("prep").length, 33, "静态 allowlist 33 = 31 有效 + web_search/web_fetch 静态成员");
-  assert.equal(prepMtcompat.length, 41, "mtcompat 统一档 41 = foundry 统一档 33 + pageEval + sceneImport + 3 lobby + 2 Map API + 1 builder source");
+  assert.equal(activeToolNames("prep").length, 36, "静态 allowlist 36 = 34 有效 + web_search/web_fetch 静态成员");
+  assert.equal(prepMtcompat.length, 44, "mtcompat 统一档 44 = foundry 统一档 36 + pageEval + sceneImport + 3 lobby + 2 Map API + 1 builder source");
   assert.throws(() => activeToolNamesForProfile("unknown-mode", "mtcompat"), /Unknown tool mode/);
 });
 

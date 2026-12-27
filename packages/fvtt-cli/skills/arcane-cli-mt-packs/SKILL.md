@@ -52,6 +52,7 @@ arcanedesk-cli lobby-import-start --yes --expected-plan-sha256 <hash> --json-fil
 ```
 
 `import.json` 用 `sourcePath` + `"expectedKind": "collection"`（无 `ruleset`）。dry-run 展示 `kind/filename/size/sha256/planSha256` 与 `entryCount/assetCount`；正式导入回传同一哈希。
+- **与 `pack-build`（5e.tools / DSL 自动化包）衔接**：`arcanedesk-cli pack-build`（见 `arcane-cli-item-journal`）已在当前备团目录写出就绪的 LevelDB Module `.zip`（`sourcePath`）并返回 `packIdsForCampaign`。直接将该 `sourcePath` 填入 `import.json`（`"expectedKind": "collection"`）走 `lobby-import-start` 导入，随后用 `lobby-campaign-packs-get` + `lobby-campaign-packs-update --yes --expected-revision <rev> --add <packIdsForCampaign逗号拼接>` 即可在当前战役启用。
 
 ### 错误速查
 
@@ -126,6 +127,8 @@ mt compat 大厅里有两层内容资源：**个人内容包库**（上传后归
 5. 返回 `{jobId, plan}` 后，用 `map_lobby_import_job` 跟进。轮询只说 `phase`/`progress`/`currentItem`/`failureCount`，完整报告在终态读。
 6. 替换语义：同 moduleId 的旧包会在本次素材上传/复用完成后、新包写库前 purge（只清旧包的 meta/条目/批次，保留本次要用的资源），随后写入新包；**其它 moduleId 的包不动**，世界快照不动，可复用的素材继续复用。不要为了“更新”先删旧包——替换会自动完成，先删只会白丢素材与批次。
 7. 完成后用 `map_api_call({ id: "lobbyPacksList", args: {} })` 回读库清单与新的 `revision`（`packCount` 是整库包数；有 `moduleId` 过滤时看 `total`），在报告里给出实际包名、条目数与替换结果。
+
+> **与 `foundry_pack_build`（5e.tools / DSL 自动化包）衔接**：由 `arcane-item-update` 的 `foundry_pack_build`（`targetMode: "module_zip"`）生成的 Foundry v13 LevelDB 模块 `.zip` 已直接落在当前备团工作目录（`sourcePath`），并随回执给出 `packIdsForCampaign`（`["user-<moduleId>.classes", ...]`）。无需额外暂存或手改 `module.json`：直接传 `map_lobby_import_start({ sourcePath, expectedKind: "collection" })` + `map_lobby_import_job` 导入，再用下方 `lobbyCampaignPacksGet` + `lobbyCampaignPacksUpdate({ campaignId, expectedRevision, add: packIdsForCampaign })` 一步勾选进当前战役即可。
 
 ## 清单与条目预览（只读）
 

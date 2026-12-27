@@ -62,6 +62,8 @@ mt compat 大厅里有两层内容资源：**个人内容包库**（上传后归
 6. 替换语义：同 moduleId 的旧包会在本次素材上传/复用完成后、新包写库前 purge（只清旧包的 meta/条目/批次，保留本次要用的资源），随后写入新包；**其它 moduleId 的包不动**，世界快照不动，可复用的素材继续复用。不要为了“更新”先删旧包——替换会自动完成，先删只会白丢素材与批次。
 7. 完成后用 `map_api_call({ id: "lobbyPacksList", args: {} })` 回读库清单与新的 `revision`（`packCount` 是整库包数；有 `moduleId` 过滤时看 `total`），在报告里给出实际包名、条目数与替换结果。
 
+> **与 `foundry_pack_build`（5e.tools / DSL 自动化包）衔接**：由 `arcane-item-update` 的 `foundry_pack_build`（`targetMode: "module_zip"`）生成的 Foundry v13 LevelDB 模块 `.zip` 已直接落在当前备团工作目录（`sourcePath`），并随回执给出 `packIdsForCampaign`（`["user-<moduleId>.classes", ...]`）。无需额外暂存或手改 `module.json`：直接传 `map_lobby_import_start({ sourcePath, expectedKind: "collection" })` + `map_lobby_import_job` 导入，再用下方 `lobbyCampaignPacksGet` + `lobbyCampaignPacksUpdate({ campaignId, expectedRevision, add: packIdsForCampaign })` 一步勾选进当前战役即可。
+
 ## 清单与条目预览（只读）
 
 - `map_api_call({ id: "lobbyPacksList", args: { cursor?, limit? } })`：库清单，含 `revision` 与按 moduleId 分组的当前页包。默认 50 / 最大 100；`packCount` 是整库包数，`total` 才是当前过滤的命中数。报告总数、模块数、包名与条目数即可，不倾倒整份清单。

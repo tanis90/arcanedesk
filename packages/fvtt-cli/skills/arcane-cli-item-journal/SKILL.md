@@ -1,12 +1,25 @@
 ---
 name: arcane-cli-item-journal
-description: 用 arcanedesk-cli 在标准 Foundry（/game）或奥法地图（mtcompat play.html）创建/更新世界 Item、给 Actor 授予/换图、创建或续写 JournalEntry（HTML 文字页、handout 权限）、以及用 builder-source-attach 把自建职业/子职业/种族/专长/法术接入车卡器（双端通用）。含 dnd5e v5 system.activities 与 ItemGrant 的 page-eval 配方、日志单页循环创建配方。当用户要“建物品/改物品/给玩家写日志/把自建职业接入车卡器”时使用。先读 arcane-cli-shared。
+description: 用 arcanedesk-cli 在标准 Foundry（/game）或奥法地图（mtcompat play.html）从 5e.tools 拉取职业/子职（1–20 级）/法术、用 DSL 批量编译自动化并构建 LevelDB 合集包或直写世界（content-5e-fetch → dsl-compile → pack-build），创建/更新世界 Item、给 Actor 授予/换图、创建或续写 JournalEntry（HTML 文字页、handout 权限）、以及用 builder-source-attach 把手建世界 Item 接入车卡器（双端通用）。含机制 DSL 一页通速查表、dnd5e v5 system.activities 与 ItemGrant 的 page-eval 配方、日志单页循环创建配方。当用户要“从 5e.tools 做 1–20 级自动化职业/法术包”“建物品/改物品/给玩家写日志/把自建职业接入车卡器”时使用。先读 arcane-cli-shared。
 requires-cli: ">=0.3.1"
 ---
 
 ## CLI 命令与 `page-eval` 配方（arcane-cli-item-journal）
 
 PowerShell 下用 `--json-file` / `--script-file`，用户请求明确时直接加 `--yes` 端到端执行。`page-eval` 脚本是**异步函数体**（允许顶层 `await`，用 `return` 返回结果），写成文件后 `--script-file script.js`。
+
+### 0. 5e.tools 职业/子职（1–20 级）与法术 DSL 自动化打包流水线
+
+```bash
+arcanedesk-cli content-5e-fetch --json-file fetch.json --out fetch-out.json
+arcanedesk-cli dsl-compile --json-file dsl-batch.json --out dsl-out.json
+arcanedesk-cli pack-build --json-file pack.json --yes --out pack-out.json
+```
+
+1. **拉取清单（`content-5e-fetch`）**：先确认当前战役 `ruleset`（`"2014"` 或 `"2024"`，必须与战役规则一致，否则车卡器按 `source.rules` 过滤不显示）。`fetch.json` 支持 `{ "action": "search", "kind": "class"|"subclass"|"spell", "query": "...", "ruleset": "2014" }`、`{ "action": "class", "className": "Fighter", "subclassNames": ["Battle Master"], "ruleset": "2014", "maxLevel": 20 }`（返回 1–20 级 `features[]` 的确切 `identifier`、`level`、`consumes` 与 `plainText`）或 `{ "action": "spell", "name": "Thunderwave", "ruleset": "2014" }`。
+2. **批量离线校验 DSL（`dsl-compile`）**：挑选核心主动/增益/附伤/豁免/常驻抗性特性（通常 4–10 个标志性特性，纯叙事特性不必强写 DSL）或目标法术，对照 `references/dsl-authoring-cheatsheet.md` 编写 `cleanRoomFeature` / `cleanRoomSpell`（`id` 严格等于 `identifier`），**一次性把全部待定制条目放进同一个 `items: [...]` 批量校验**（严禁用 `powershell`/`grep` 翻找编译器源码）。`dsl-batch.json`：`{ "items": [{ "identifier": "second-wind", "kind": "feat", "dslSource": "...", "ruleset": "2014" }] }`；若有 `diagnostics`，按 `didYouMean` / `allowedValues` / `fixHint` 一轮修绿。
+3. **一步构建合集包或直写世界（`pack-build`）**：`pack.json` 传 `{ "targetMode": "module_zip", "moduleId": "fighter-auto", "title": "战士自动化合集", "ruleset": "2014", "classes": [{ "className": "Fighter", "subclassNames": ["Battle Master"], "maxLevel": 20, "includeSpells": true }], "dslOverrides": [{ "identifier": "second-wind", "dslSource": "..." }] }`，自动写出含完整 1–20 级 `Advancement` 与伴随法术包的 LevelDB `.zip`（`sourcePath`）并返回 `packIdsForCampaign`；若只需直写当前已就绪的 `/game` 或 `play.html` 世界条目，设 `"targetMode": "world_items"`。
+4. **奥法地图（`mtcompat`）导入当前战役并启用**：`lobby-return`（返回的 `from.campaignId` 或 `status` 的 `world.id` 即当前 `campaignId`，无需额外 `page-eval`/`lobby-campaigns` 查询；同时留存 `returnPlayUrl`）→ `lobby-import-start --dry-run --json-file import.json` + `lobby-import-start --yes --expected-plan-sha256 <hash> --json-file import.json --wait 30`（`import.json` 传 `{ "sourcePath": "<sourcePath>", "expectedKind": "collection" }`）→ `lobby-campaign-packs-get --campaign-id <id> --no-builtins` 拿 `revision` → `lobby-campaign-packs-update --campaign-id <id> --expected-revision <rev> --yes --add <packIdsForCampaign逗号拼接>` → `open --url <returnPlayUrl>` 回到战役验证！
 
 ### 1. 世界 Item / 嵌入 Item 创建与更新（`page-eval`）
 
@@ -178,6 +191,19 @@ arcanedesk-cli builder-source-attach --json-file attach.json --yes [--out receip
 - 自有提问为 0：能复用合集来源就不自建；缺少自定义字段时保留来源默认值并在报告里说明，不凭记忆编字段。登录与写操作审批沿用 App 既有流程。
 - 先用 `world_status` 确认 ready 游戏页与 GM 身份。大厅、登录页和玩家账号不做物品写入。
 - 发现来源用 `arcane-actor` 的 `foundry_compendium_browse`；确需按名称兜底用 `foundry_content_search`。不要猜 UUID，不要拿世界 Item 当 compendium Item。
+
+## 5e.tools 职业/子职（1–20 级）与法术自动化合集包流水线
+
+当用户要求从 5e.tools 拉取职业+子职业（1–20 级）或法术、补齐核心机制自动化并生成合集包导入战役（或直写当前世界）时，**直接走下面四步确定性流水线**（不要用 `browser_evaluate` / `map_page_eval` 手搓 20 级 `Advancement` 或逐条建特性）：
+
+1. **对齐战役 `ruleset` 并拉取清单（`foundry_5etools_fetch`）**：先通过 `world_status` 或大厅战役信息确认当前战役 `ruleset`（`"2014"` 或 `"2024"`——**拉取、编译、打包必须与战役规则一致**，否则车卡器按 `source.rules` 过滤不显示！）。英文名不确定先 `foundry_5etools_fetch({ action: "search", kind: "class"|"subclass"|"spell", query, className?, ruleset })`；再调 `foundry_5etools_fetch({ action: "class", className, subclassNames: [...], ruleset, maxLevel: 20 })` 拿 1–20 级 `features[]`（确切 `identifier`、`level`、`consumes` 与规则 `plainText`），或 `action: "spell"` 拿法术 `identifier`、`level`、`school`、`spellClasses` 与原文。
+2. **编写核心机制 DSL 并一次批量校验（`foundry_dsl_compile`）**：从清单挑选核心主动/增益/附伤/豁免/常驻抗性特性（通常 **4–10 个标志性特性**即可，纯叙事特性保留原文不必强写 DSL）或目标法术，严格对照 [references/dsl-authoring-cheatsheet.md](references/dsl-authoring-cheatsheet.md) 编写 `cleanRoomFeature` / `cleanRoomSpell`（`id` 必须严格等于 `identifier`）。**一次性把本次要定制的全部特性/法术放进同一个 `items: [...]` 数组批量调用 `foundry_dsl_compile({ items: [{ identifier, kind: "feat"|"spell", dslSource, ruleset }] })`**（1..30 条 <5ms；不要拆成单条逐个调，也**严禁用 `powershell`/`grep` 翻找本地包或编译器源码**）；若有 `diagnostics`，按 `didYouMean` / `allowedValues` / `fixHint` 一轮全部修绿。
+3. **一步构建 LevelDB 合集包或直写世界（`foundry_pack_build`）**：调用 **`foundry_pack_build({ targetMode: "module_zip", moduleId, title, ruleset, classes: [{ className, subclassNames, maxLevel: 20, includeSpells: true }], spells?: [...], dslOverrides: [{ identifier, dslSource }] })`** 自动生成完整 1–20 级 `Advancement` 树（`HitPoints`/`Trait`/`Subclass`/`ItemGrant`/`ASI`/`ScaleValue`）、伴随职业法术包（带 `spellClasses`）并合并 DSL 自动化，输出 Foundry v13 LevelDB `.zip`（`sourcePath`）与 `packIdsForCampaign`（`["user-<moduleId>.classes", ...]`）。仅需把编译好的法术/特性直接写入当前已就绪的 `/game` 或 `play.html` 世界时，传 `targetMode: "world_items"` 一步落盘。
+4. **奥法地图（`mtcompat`）导入当前战役并启用（4 步闭环）**：
+   - 在奥法地图 `play.html` 上，`world_status` 返回的 `world.id`（以及 `map_lobby_return({})` 返回的 `from.campaignId`）**就是当前 `campaignId`**，直接用于选包接口，**无需额外跑 `map_page_eval` 或 `lobbyCampaignsList` 查战役 ID**；调 `map_lobby_return({})` 回大厅并留存 `returnPlayUrl` 与 `from.campaignId`；
+   - 调 `map_lobby_import_start({ sourcePath, expectedKind: "collection" })` → 轮询 `map_lobby_import_job({ jobId, action: "status", waitMs: 25000 })` 直至 `succeeded`；
+   - 调 `map_api_call({ id: "lobbyCampaignPacksGet", args: { campaignId, includeBuiltins: false } })` 拿 `revision` → 调 `map_api_call({ id: "lobbyCampaignPacksUpdate", args: { campaignId, expectedRevision: revision, add: packIdsForCampaign } })` 把 `packIdsForCampaign` 全勾上；
+   - 调 `foundry_open({ url: returnPlayUrl })` 回到战役验证（若建了临时验收 Actor，验完用一次 `await game.actors.get(actorId)?.delete()` 清理即可）！
 
 ## 已有合集物品：授予 Actor 用 typed 工具
 
@@ -518,7 +544,7 @@ const pack = game.packs.get("world.homebrew-builder")
 
 ## 领域速查
 
-- 命令：`actor-grant-items`、`image-apply`、`page-eval --script-file`、`builder-source-attach`（Foundry 与奥法地图双端通用）。
+- 命令：`content-5e-fetch`、`dsl-compile`、`pack-build`（5e.tools 1–20 级职业/法术 DSL 自动化打包，见 `references/dsl-authoring-cheatsheet.md`）、`actor-grant-items`、`image-apply`、`page-eval --script-file`、`builder-source-attach`（Foundry 与奥法地图双端通用）。
 - 世界 Item 绑定 dnd5e 活动：`system.activities` 是 16 位 ID 键控对象（`attack`/`save` + `ActiveEffect statuses`/`reaction`/`utility`），见 `references/dnd5e-activity-eval.md`。
 - Journal：`ownership: { default: 0 }` 私有 / `{ default: 2 }` 玩家 handout（无剧透）；**多页循环单页创建**；`text.content` 为 HTML；`@UUID[Actor.<id>]{显示名}`。
 - `builder-source-attach --json-file attach.json --yes`：本地 Foundry 建 `world.homebrew-builder` 世界 Item 合集包（ownership 字符串键）；mtcompat 走大厅发布。

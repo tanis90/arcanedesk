@@ -47,14 +47,25 @@ function explicitContextWindow(value) {
 function modelCompatibility(provider, model) {
   // These hybrid models default to thinking on. Pi's generic OpenAI adapter
   // otherwise omits the vendor flag when the user selects thinking off.
-  if ((provider.api ?? "openai-completions") !== "openai-completions"
-      || !["qwen3.7-plus", "qwen3.7-plus-2026-05-26"].includes(model.id)) return {};
+  if ((provider.api ?? "openai-completions") !== "openai-completions") return {};
   try {
     const url = new URL(provider.baseUrl);
-    const officialHosts = ["token-plan.cn-beijing.maas.aliyuncs.com", "dashscope.aliyuncs.com",
-      "dashscope-intl.aliyuncs.com", "dashscope-us.aliyuncs.com"];
+    const officialHosts = ["token-plan.maas.qianwenaiapi.com", "token-plan.cn-beijing.maas.aliyuncs.com",
+      "dashscope.aliyuncs.com", "dashscope-intl.aliyuncs.com", "dashscope-us.aliyuncs.com"];
     if (url.protocol !== "https:" || !officialHosts.includes(url.hostname) || url.port) return {};
-    return { reasoning: true, compat: { thinkingFormat: "qwen", supportsReasoningEffort: false, supportsDeveloperRole: false } };
+    const qwenHybrid = ["qwen3.7-plus", "qwen3.7-plus-2026-05-26"].includes(model.id);
+    const tokenPlanHybrid = url.hostname === "token-plan.maas.qianwenaiapi.com"
+      && ["qwen3.7-plus", "qwen3.7-plus-2026-05-26", "deepseek-v4.1-flash"].includes(model.id);
+    if (!qwenHybrid && !tokenPlanHybrid) return {};
+    return {
+      reasoning: true,
+      compat: {
+        thinkingFormat: "qwen",
+        supportsReasoningEffort: false,
+        supportsDeveloperRole: false,
+        ...(url.hostname === "token-plan.maas.qianwenaiapi.com" ? { supportsStore: false } : {}),
+      },
+    };
   } catch { return {}; }
 }
 

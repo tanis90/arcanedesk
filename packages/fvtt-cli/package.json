@@ -32,6 +32,8 @@
     "commander": "14.0.2"
   },
   "devDependencies": {
+    "@arcanedesk/automation-compiler": "0.1.0",
+    "@arcanedesk/content-5etools": "0.1.0",
     "@arcanedesk/foundry-sdk": "0.1.0",
     "@arcanedesk/monster-5etools": "0.1.0",
     "@types/node": "24.13.3",

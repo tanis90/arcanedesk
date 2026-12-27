@@ -160,6 +160,33 @@ export const COMMAND_SCHEMA_HELP: Record<string, string[]> = {
     "    Set-Content payload.json -Encoding utf8 '{ \"id\": \"intellect-devourer:mm\", \"targetFolder\": \"怪物\" }'",
     "    arcanedesk-cli monster-import --json-file payload.json --yes"
   ],
+  "content-5e-fetch": [
+    "Offline/direct 5e.tools search & blueprint fetch (no CDP connection required):",
+    "  arcanedesk-cli content-5e-fetch --action search --kind class --query \"战士\" --ruleset 2024",
+    "  arcanedesk-cli content-5e-fetch --action spell --name \"火球术\" --ruleset 2024",
+    "  arcanedesk-cli content-5e-fetch --action class --class-name \"Fighter\" --subclass \"Battle Master\" --max-level 20",
+    "  PowerShell-safe payload file:",
+    "    Set-Content payload.json -Encoding utf8 '{ \"action\": \"class\", \"className\": \"Fighter\", \"subclassNames\": [\"Battle Master\"], \"ruleset\": \"2024\", \"maxLevel\": 20 }'",
+    "    arcanedesk-cli content-5e-fetch --json-file payload.json"
+  ],
+  "dsl-compile": [
+    "Offline batch Automation DSL validator & compiler (1..30 items, no CDP connection required):",
+    "  arcanedesk-cli dsl-compile --identifier \"second-wind\" --kind feat --dsl-file second-wind.yaml [--include-reference]",
+    "  --json / --json-file shape: { \"items\": [ { \"identifier\": \"second-wind\", \"kind\": \"feat\", \"dslSource\": \"...\" } ], \"includeReference\": false }",
+    "  PowerShell-safe payload file:",
+    "    Set-Content payload.json -Encoding utf8 '{ \"items\": [ { \"identifier\": \"second-wind\", \"kind\": \"feat\", \"dslSource\": \"kind: feat\" } ] }'",
+    "    arcanedesk-cli dsl-compile --json-file payload.json"
+  ],
+  "pack-build": [
+    "Build a Foundry v13 LevelDB Module .zip (default targetMode: \"module_zip\", offline) or upsert live world Items (\"world_items\", requires --yes):",
+    "  --json / --json-file shape:",
+    "  { \"targetMode\": \"module_zip\", \"moduleId\": \"arcane-fighter-2024\", \"title\": \"战士1-20级自动化合集\", \"ruleset\": \"2024\",",
+    "    \"classes\": [ { \"className\": \"Fighter\", \"subclassNames\": [\"Battle Master\"], \"maxLevel\": 20 } ],",
+    "    \"spells\": [ { \"name\": \"Shield\" } ], \"dslOverrides\": [ { \"identifier\": \"second-wind\", \"dslSource\": \"...\" } ] }",
+    "  PowerShell-safe payload file:",
+    "    arcanedesk-cli pack-build --json-file pack.json",
+    "    arcanedesk-cli pack-build --target-mode world_items --json-file pack.json --yes"
+  ],
   "mods-list": [
     "Inspect Foundry Data/systems and Data/modules (offline filesystem scan; no CDP required):",
     "  arcanedesk-cli mods-list --data-path \"C:\\Users\\you\\AppData\\Local\\FoundryVTT\"",

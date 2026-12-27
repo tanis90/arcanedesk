@@ -1,0 +1,11 @@
+ArcaneDesk Automation Compiler
+Copyright 2026 ArcaneDesk contributors
+
+This package vendors and extends @arcanedesk/automation-contracts (0.1.0) and
+@arcanedesk/spell-compiler (0.9.0) under the Apache License, Version 2.0, adding
+zero-dependency Node crypto hashing, D&D 5e feature/feat compilation, a zero-RCE
+recursive-descent DSL parser, and structured self-correction diagnostics.
+
+The initial compatibility adapters were developed in the private Arcane-Desk project.
+Foundry VTT, Dice So Nice, Monk's Common Display and D&D are owned by their respective owners.
+Third-party software is not bundled. This project does not claim endorsement by those owners.

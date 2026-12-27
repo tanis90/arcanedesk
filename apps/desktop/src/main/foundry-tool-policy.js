@@ -16,6 +16,7 @@ export const TOOL_NAMES_BY_MODE = Object.freeze({
     "foundry_static_context", "foundry_play_context", "foundry_execute_action", "foundry_conditions_set",
     "foundry_content_search", "foundry_compendium_browse", "foundry_advancement_plan", "foundry_actor_get", "foundry_actor_create",
     "foundry_actor_update", "foundry_actor_grant_items", "foundry_actor_advance", "foundry_monster_search", "foundry_monster_import",
+    "foundry_5etools_fetch", "foundry_dsl_compile", "foundry_pack_build",
     "foundry_scene_get", "foundry_scene_apply", "foundry_image", "foundry_module_prepare", "request_user_input", "open_document",
     "web_search", "web_fetch"]),
 });
@@ -57,6 +58,7 @@ const MTCOMPAT_TOOL_NAMES_BY_MODE = Object.freeze({
   prep: Object.freeze(["foundry_open", "foundry_screenshot", "browser_evaluate", "map_page_eval", "world_status",
     "foundry_static_context", "foundry_play_context", "foundry_execute_action", "foundry_conditions_set", "foundry_content_search", "foundry_compendium_browse", "foundry_advancement_plan", "foundry_actor_get", "foundry_actor_create",
     "foundry_actor_update", "foundry_actor_grant_items", "foundry_actor_advance", "foundry_monster_search", "foundry_monster_import",
+    "foundry_5etools_fetch", "foundry_dsl_compile", "foundry_pack_build",
     "foundry_scene_get", "foundry_scene_apply", "map_scene_import", "foundry_image", "foundry_module_prepare", "request_user_input", "open_document",
     ...LOBBY_TOOL_NAMES,
     ...MAP_API_TOOL_NAMES,

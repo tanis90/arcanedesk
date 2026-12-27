@@ -27,6 +27,7 @@ import {
 } from "../mt-play/commands/prep.js";
 import { sceneImportHandler } from "../mt-play/commands/assets.js";
 import { builderSourceAttachHandler } from "./builder-source.js";
+import { registerPackBuildCommand } from "./content-pack.js";
 import { monsterImportHandler } from "./monster.js";
 import {
   advancementPlanHandler,
@@ -468,4 +469,6 @@ export function registerPlayCommands(
     true,
     "60000"
   );
+
+  registerPackBuildCommand(program, route, handlers, FOUNDRY_PLAY_HANDLERS);
 }

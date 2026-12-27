@@ -1,0 +1,45 @@
+{
+  "name": "@arcanedesk/content-5etools",
+  "version": "0.1.0",
+  "description": "Zero-config 5e.tools class, subclass, feature, and spell compiler with Foundry v13 LevelDB module ZIP builder for Arcane Desk",
+  "type": "module",
+  "license": "Apache-2.0",
+  "sideEffects": false,
+  "files": [
+    "dist",
+    "README.md"
+  ],
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js",
+      "default": "./dist/index.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "scripts": {
+    "build": "node -e \"require('node:fs').rmSync('dist',{recursive:true,force:true})\" && tsc -p tsconfig.json",
+    "test": "npm run build && node --test",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "prepack": "npm run typecheck && npm test"
+  },
+  "engines": {
+    "node": ">=24 <25"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/tanis90/arcanedesk.git",
+    "directory": "packages/content-5etools"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "dependencies": {
+    "classic-level": "3.0.0",
+    "fflate": "0.8.3"
+  },
+  "devDependencies": {
+    "@types/node": "24.13.3",
+    "typescript": "7.0.2"
+  }
+}

@@ -1,0 +1,58 @@
+{
+  "name": "@arcanedesk/automation-compiler",
+  "version": "0.1.0",
+  "description": "Zero-dependency clean-room D&D 5e spell and feature automation DSL parser, validator, compiler, and Foundry v13 Item emitter for Arcane Desk",
+  "type": "module",
+  "license": "Apache-2.0",
+  "sideEffects": false,
+  "files": [
+    "src",
+    "README.md",
+    "LICENSE",
+    "NOTICE"
+  ],
+  "exports": {
+    ".": {
+      "types": "./src/index.d.ts",
+      "import": "./src/index.mjs",
+      "default": "./src/index.mjs"
+    },
+    "./dsl": {
+      "types": "./src/dsl.d.ts",
+      "import": "./src/dsl.mjs",
+      "default": "./src/dsl.mjs"
+    },
+    "./compiler": "./src/compiler/spell-automation-compiler.mjs",
+    "./emitter": "./src/compiler/spell-automation-emitter.mjs",
+    "./content": "./src/compiler/spell-automation-cleanroom.mjs",
+    "./runtime-profile": "./src/contracts/runtime-profile.mjs",
+    "./compose": "./src/compiler/compose-spell-item.mjs",
+    "./binding": "./src/compiler/spell-plan-binding.mjs",
+    "./requirements": "./src/contracts/requirements.mjs",
+    "./semantics": "./src/contracts/semantics.mjs",
+    "./bindings": "./src/contracts/bindings.mjs",
+    "./runtime-adapters": "./src/contracts/runtime-adapters.mjs",
+    "./package.json": "./package.json"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json --noEmit",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "npm run typecheck && node --test test/*.test.mjs",
+    "prepack": "npm run typecheck && npm test"
+  },
+  "engines": {
+    "node": ">=24 <25"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/tanis90/arcanedesk.git",
+    "directory": "packages/automation-compiler"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "devDependencies": {
+    "@types/node": "24.13.3",
+    "typescript": "7.0.2"
+  }
+}

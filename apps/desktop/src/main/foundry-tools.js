@@ -2,6 +2,7 @@ import { Type } from "typebox";
 import { Value } from "typebox/value";
 import { defineTool as definePiTool } from "@earendil-works/pi-coding-agent";
 import { jsonSafe } from "./json-safe.js";
+import { createContentPackTools } from "./content-pack-tools.js";
 import { createMonsterTools } from "./monster-tools.js";
 
 /** @template {import("typebox").TProperties} P @param {P} properties */
@@ -246,5 +247,6 @@ export function createFoundryTools(host) {
       },
     }),
     ...createMonsterTools(host),
+    ...createContentPackTools(host),
   ];
 }
