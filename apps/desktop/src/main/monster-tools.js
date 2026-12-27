@@ -2,8 +2,8 @@
 //
 // 两个 prep 模式工具：
 // - foundry_monster_search: 只读，调用 @arcanedesk/monster-5etools 的 searchMonsters，
-//   支持中英文搜索与来源书过滤，无需 Foundry 页面就绪、无需审批。
-// - foundry_monster_import: 写入（sequential），经审批门后调用 importMonsterPayload
+//   支持中英文搜索与来源书过滤，无需 Foundry 页面就绪。
+// - foundry_monster_import: 写入（sequential），调用 importMonsterPayload
 //   拉取并 Clean-Room 转换为 dnd5e 5.x Actor + Activities，再将 buildFoundryImportScript()
 //   派发到当前活跃的 Foundry /game 或 mt-compat play.html 页面执行。
 import { Type } from "typebox";
@@ -101,16 +101,6 @@ function nonEmptyTrimmed(value) {
   return typeof value === "string" ? value.trim() : "";
 }
 
-function buildImportSummary(params) {
-  const target = nonEmptyTrimmed(params.overrides?.name)
-    || nonEmptyTrimmed(params.name)
-    || nonEmptyTrimmed(params.id)
-    || "monster";
-  const sourcePart = nonEmptyTrimmed(params.source) ? ` (${nonEmptyTrimmed(params.source)})` : "";
-  const folderPart = nonEmptyTrimmed(params.targetFolder) ? ` into folder "${nonEmptyTrimmed(params.targetFolder)}"` : "";
-  return `Import 5etools monster ${target}${sourcePart}${folderPart}`;
-}
-
 function buildPageExpression(scriptSource, payload) {
   const cleaned = String(scriptSource ?? "").trim().replace(/;+$/, "");
   if (!cleaned) throw new Error("CAPABILITY_UNAVAILABLE: buildFoundryImportScript() returned an empty script");
@@ -146,7 +136,7 @@ export function createMonsterTools(host, deps = {}) {
     label: "Search 5etools Monsters",
     description:
       "Search the local 5etools D&D 5e monster index by Chinese or English name, alias, or keyword, with optional source book filter and result limit (1..30). " +
-      "Read-only and requires no open Foundry page or approval; works before or during prep. " +
+      "Read-only and requires no open Foundry page; works before or during prep. " +
       "Returns { query, total, results: [{ id, en, zh, source, cr, type, size }] }. Use the returned id or name+source with foundry_monster_import.",
     parameters: searchParamsSchema,
     execute: async (_toolCallId, params) => {
@@ -191,7 +181,7 @@ export function createMonsterTools(host, deps = {}) {
       "Fetch a D&D 5e monster from 5etools (auto-fallback Chinese -> English), convert it to a Clean-Room dnd5e 5.x NPC Actor with native Activities, " +
       "and create it in the active Foundry VTT (/game) or ArcaneMap mt-compat (play.html) world. " +
       "Supply at least id (from foundry_monster_search) or name, plus optional source, targetFolder, and stat overrides ({ name, hp, ac, cr }). " +
-      "Requires a ready GM world page and DM approval (when approvals are enabled). Returns a structured receipt with actorUuid, name, source, origin, itemCount, activitiesCount, and fellBackToEnglish. " +
+      "Requires a ready GM world page. Returns a structured receipt with actorUuid, name, source, origin, itemCount, activitiesCount, and fellBackToEnglish. " +
       "Never replay indeterminate results without inspecting world Actors first. Prep-only.",
     parameters: importParamsSchema,
     executionMode: "sequential",
@@ -216,7 +206,7 @@ export function createMonsterTools(host, deps = {}) {
         return textResult({ status: "rejected", code: "ABORTED", message: "Cancelled before dispatch." });
       }
 
-      // Reject mt-compat lobby/auth pages before prompting for approval.
+      // Reject mt-compat lobby/auth pages before importing.
       let panel = null;
       try {
         panel = host?.lobbyClient?.()?.classifyPanelUrl?.();
@@ -229,21 +219,6 @@ export function createMonsterTools(host, deps = {}) {
           code: "PROFILE_MISMATCH",
           message: "foundry_monster_import requires an active Foundry /game or mt-compat play.html page; lobby and login pages are not supported.",
         });
-      }
-
-      if (typeof host?.maybeRequestApproval === "function") {
-        const approved = await host.maybeRequestApproval({
-          tool: "foundry_monster_import",
-          summary: buildImportSummary(params),
-          args: params,
-        });
-        if (!approved) {
-          return textResult({ status: "rejected", code: "DECLINED", message: "DM declined; do not retry." });
-        }
-      }
-
-      if (signal?.aborted) {
-        return textResult({ status: "rejected", code: "ABORTED", message: "Cancelled before dispatch." });
       }
 
       const source = nonEmptyTrimmed(params.source);

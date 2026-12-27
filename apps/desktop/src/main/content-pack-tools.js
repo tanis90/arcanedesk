@@ -1,11 +1,11 @@
 // content-pack-tools.js — 5etools 职业/法术拉取、自动化 DSL 离线批量编译、以及 Foundry v13 合集包 / 世界物品构建工具。
 //
 // 三个 prep 模式工具（foundry 与 mtcompat 双档位激活）：
-// - foundry_5etools_fetch: 只读（search / spell / class 三态），返回高信噪比蓝图，无需页面就绪与审批。
-// - foundry_dsl_compile: 只读离线批量编译器（1..30 条），返回 1-turn 自纠错 diagnostics 或精简通过摘要。
+// - foundry_5etools_fetch: 只读（search / spell / class 三态），返回高信噪比蓝图，无需页面就绪。
+// - foundry_dsl_compile: 只读离线批量编译器，返回 1-turn 自纠错 diagnostics 或精简通过摘要。
 // - foundry_pack_build: sequential 构建工具，支持 module_zip（在 prep 目录生成 LevelDB Module .zip，
 //   可直接交给 map_lobby_import_start({ sourcePath, expectedKind: "collection" })）与 world_items
-//   （经审批与 GM 就绪校验后在当前活跃的 Foundry /game 或 mtcompat play.html 创建/更新自动化物品）。
+//   （经 GM 就绪校验后在当前活跃的 Foundry /game 或 mtcompat play.html 创建/更新自动化物品）。
 import { createHash } from "node:crypto";
 import { mkdir, realpath, stat } from "node:fs/promises";
 import path from "node:path";
@@ -103,7 +103,6 @@ const fetchParamsContract = Type.Union([
     action: Type.Literal("class"),
     className: Type.String({ minLength: 1, maxLength: 120, description: "Chinese or English class name (e.g. '战士', 'Fighter')." }),
     subclassNames: Type.Optional(Type.Array(Type.String({ minLength: 1, maxLength: 120 }), {
-      maxItems: 10,
       description: "Optional subclass names to include in the blueprint (e.g. ['Battle Master'] or ['战斗大师']).",
     })),
     ruleset: Type.Optional(rulesetSchema),
@@ -133,8 +132,7 @@ const dslCompileItemSchema = exact({
 const dslCompileParamsSchema = exact({
   items: Type.Array(dslCompileItemSchema, {
     minItems: 1,
-    maxItems: 30,
-    description: "Batch of 1..30 spell/feat DSL definitions to validate and compile in a single call.",
+    description: "Batch of spell/feat DSL definitions to validate and compile in a single call.",
   }),
   includeReference: Type.Optional(Type.Boolean({
     description: "Set true to include listDslPrimitivesReference() alongside compilation results.",
@@ -143,7 +141,7 @@ const dslCompileParamsSchema = exact({
 
 const packClassRequestSchema = exact({
   className: Type.String({ minLength: 1, maxLength: 120, description: "Chinese or English 5etools class name." }),
-  subclassNames: Type.Optional(Type.Array(Type.String({ minLength: 1, maxLength: 120 }), { maxItems: 10 })),
+  subclassNames: Type.Optional(Type.Array(Type.String({ minLength: 1, maxLength: 120 }))),
   maxLevel: Type.Optional(Type.Integer({ minimum: 1, maximum: 20 })),
   includeSpells: Type.Optional(Type.Boolean()),
 });
@@ -151,7 +149,7 @@ const packClassRequestSchema = exact({
 const packSpellRequestSchema = exact({
   name: Type.String({ minLength: 1, maxLength: 200, description: "Chinese or English 5etools spell name." }),
   source: Type.Optional(Type.String({ minLength: 1, maxLength: 64 })),
-  spellClasses: Type.Optional(Type.Array(Type.String({ minLength: 1, maxLength: 64 }), { maxItems: 20 })),
+  spellClasses: Type.Optional(Type.Array(Type.String({ minLength: 1, maxLength: 64 }))),
 });
 
 const packDslOverrideSchema = exact({
@@ -178,7 +176,7 @@ const packDslOverrideSchema = exact({
     description: "Optional HTML/plain description for standalone items.",
   })),
   img: Type.Optional(Type.String({ minLength: 1, maxLength: 512 })),
-  spellClasses: Type.Optional(Type.Array(Type.String({ minLength: 1, maxLength: 64 }), { maxItems: 20 })),
+  spellClasses: Type.Optional(Type.Array(Type.String({ minLength: 1, maxLength: 64 }))),
 });
 
 const packBuildParamsSchema = exact({
@@ -206,9 +204,9 @@ const packBuildParamsSchema = exact({
     maxLength: 200,
     description: "Optional world Item folder name when targetMode='world_items'.",
   })),
-  classes: Type.Optional(Type.Array(packClassRequestSchema, { maxItems: 12 })),
-  spells: Type.Optional(Type.Array(packSpellRequestSchema, { maxItems: 200 })),
-  dslOverrides: Type.Optional(Type.Array(packDslOverrideSchema, { maxItems: 100 })),
+  classes: Type.Optional(Type.Array(packClassRequestSchema)),
+  spells: Type.Optional(Type.Array(packSpellRequestSchema)),
+  dslOverrides: Type.Optional(Type.Array(packDslOverrideSchema)),
 });
 
 // ---- Package & Helper Utilities ----
@@ -1507,21 +1505,6 @@ async function runWithBrowserLease(host, signal, operation) {
   return operation(binding);
 }
 
-function buildWorldItemsApprovalSummary(params) {
-  const parts = [];
-  if (Array.isArray(params.classes) && params.classes.length > 0) {
-    parts.push(`classes: ${params.classes.map((c) => c.className).join(", ")}`);
-  }
-  if (Array.isArray(params.spells) && params.spells.length > 0) {
-    parts.push(`spells: ${params.spells.map((s) => s.name).join(", ")}`);
-  }
-  if (Array.isArray(params.dslOverrides) && params.dslOverrides.length > 0) {
-    parts.push(`DSL items: ${params.dslOverrides.map((d) => d.name || d.identifier).join(", ")}`);
-  }
-  const folder = nonEmptyTrimmed(params.targetFolder);
-  return `Create/update automated world Items (${parts.join("; ") || "pack"})${folder ? ` in folder "${folder}"` : ""}`;
-}
-
 /**
  * Definitions are mode-independent; activation belongs to `foundry-tool-policy.js`.
  * @param {any} host
@@ -1548,7 +1531,7 @@ export function createContentPackTools(host, deps = {}) {
     name: "foundry_5etools_fetch",
     label: "Fetch 5etools Class/Spell Blueprint",
     description:
-      "Read-only 5etools D&D 5e (2014/2024, Chinese + English) lookup requiring no open Foundry page and no approval. " +
+      "Read-only 5etools D&D 5e (2014/2024, Chinese + English) lookup requiring no open Foundry page. " +
       "Three modes via `action`: " +
       "(1) 'search': { action:'search', kind:'class'|'subclass'|'spell', query?, className?, ruleset?:'2014'|'2024', limit?:1..30 } -> fast catalog discovery; " +
       "(2) 'spell': { action:'spell', name, source?, ruleset? } -> full spell blueprint ({ identifier, name, enName, zhName, source, ruleset, level, school, time, range, duration, components, spellClasses, plainText }); " +
@@ -1648,8 +1631,8 @@ export function createContentPackTools(host, deps = {}) {
     name: "foundry_dsl_compile",
     label: "Compile & Validate Automation DSL Batch",
     description:
-      "Read-only, zero-approval offline batch compiler and validator for Foundry v13 dnd5e 5.x + Midi-QOL Automation DSL. " +
-      "Validate 1..30 spell/feat DSL definitions in ONE tool call (`items: [{ identifier, kind:'spell'|'feat', dslSource, name?, ruleset?, hostModuleId? }]`). " +
+      "Read-only offline batch compiler and validator for Foundry v13 dnd5e 5.x + Midi-QOL Automation DSL. " +
+      "Validate one or more spell/feat DSL definitions in ONE tool call (`items: [{ identifier, kind:'spell'|'feat', dslSource, name?, ruleset?, hostModuleId? }]`). " +
       "Returns `{ ok, passedCount, failedCount, results }` with actionable 1-turn self-correction `diagnostics` (`didYouMean`, `allowedValues`, `fixHint`) for failed items, " +
       "and compact `{ ok:true, identifier, kind, summary, activityNames, effectNames }` for passed items. " +
       "Pass `includeReference: true` when you need the full DSL primitives reference.",
@@ -1659,7 +1642,7 @@ export function createContentPackTools(host, deps = {}) {
         return textResult({
           status: "rejected",
           code: "INPUT_INVALID",
-          message: "Invalid foundry_dsl_compile arguments; supply items (1..30 entries with identifier, kind, and dslSource).",
+          message: "Invalid foundry_dsl_compile arguments; supply a non-empty items array (entries with identifier, kind, and dslSource).",
         });
       }
       for (const entry of params.items) {
@@ -1690,7 +1673,7 @@ export function createContentPackTools(host, deps = {}) {
     description:
       "Fetch 5etools classes/subclasses/spells, apply compiled Automation DSL overrides (`dslOverrides`), and output either: " +
       "(1) `targetMode: 'module_zip'` (default): builds a Foundry v13 LevelDB Module `.zip` inside the prep directory and returns `sourcePath` ready for `map_lobby_import_start({ sourcePath, expectedKind: 'collection' })` plus `packIdsForCampaign` (`user-<moduleId>.<pack>`); " +
-      "(2) `targetMode: 'world_items'`: directly creates/updates the compiled automated Spell/Feat Items in the open Foundry `/game` or `mtcompat` `play.html` world (requires ready GM page and DM approval), returning `itemUuids`. " +
+      "(2) `targetMode: 'world_items'`: directly creates/updates the compiled automated Spell/Feat Items in the open Foundry `/game` or `mtcompat` `play.html` world (requires ready GM page), returning `itemUuids`. " +
       "Fails closed with `DSL_COMPILATION_FAILED` and full diagnostics before writing any ZIP or world Item if any `dslOverrides` entry fails compilation or has an unknown `identifier`.",
     parameters: packBuildParamsSchema,
     executionMode: "sequential",
@@ -1820,7 +1803,7 @@ export function createContentPackTools(host, deps = {}) {
         });
       }
 
-      // Reject mt-compat lobby/auth pages before prompting for approval.
+      // Reject mt-compat lobby/auth pages before building world items.
       let panel = null;
       try {
         panel = host?.lobbyClient?.()?.classifyPanelUrl?.();
@@ -1836,7 +1819,7 @@ export function createContentPackTools(host, deps = {}) {
         });
       }
 
-      // Validate input presence before approval
+      // Validate input presence before compilation
       const classesCount = Array.isArray(params.classes) ? params.classes.length : 0;
       const spellsCount = Array.isArray(params.spells) ? params.spells.length : 0;
       const standaloneCount = Array.isArray(params.dslOverrides)
@@ -1849,21 +1832,6 @@ export function createContentPackTools(host, deps = {}) {
           message:
             "Supply at least one entry in classes, spells, or standalone dslOverrides ({ identifier, kind, name, dslSource }).",
         });
-      }
-
-      if (typeof host?.maybeRequestApproval === "function") {
-        const approved = await host.maybeRequestApproval({
-          tool: "foundry_pack_build",
-          summary: buildWorldItemsApprovalSummary(params),
-          args: params,
-        });
-        if (!approved) {
-          return textResult({ status: "rejected", code: "DECLINED", message: "DM declined; do not retry." });
-        }
-      }
-
-      if (signal?.aborted) {
-        return textResult({ status: "rejected", code: "ABORTED", message: "Cancelled before compilation." });
       }
 
       let prepared;

@@ -727,7 +727,7 @@ export function registerLobbyCommands(program: Command, ctx: MtCommandContext): 
     timeoutDefault: "60000",
     configure: command => {
       command.option("--dry-run", "Inspect the plan without starting a job");
-      command.option("--yes", "Confirm the import after user approval");
+      command.option("--yes", "Confirm write execution");
       command.option("--expected-plan-sha256 <hash>", "planSha256 from the dry run");
       command.option("--json <json>", "Import parameters JSON or @file path");
       command.option("--json-file <path>", "JSON object args file (quoting-safe alias for --json @path)");
@@ -752,7 +752,7 @@ export function registerLobbyCommands(program: Command, ctx: MtCommandContext): 
         "urlDigest of the lobby page that started the job"
       );
       command.option("--action <action>", "status or cancel", "status");
-      command.option("--yes", "Confirm the cancel after user approval");
+      command.option("--yes", "Confirm write execution");
       command.option("--wait <seconds>", "Wait for the job to finish (1..600)");
     },
   });
@@ -777,7 +777,7 @@ export function registerLobbyCommands(program: Command, ctx: MtCommandContext): 
       command.requiredOption("--campaign-id <id>", "Campaign id");
       command.requiredOption("--expected-revision <rev>", "Revision from lobby-campaign-packs-get");
       command.option("--dry-run", "Show the planned diff without writing");
-      command.option("--yes", "Confirm the update after user approval");
+      command.option("--yes", "Confirm write execution");
       command.option("--add <list>", "Comma-separated pack ids to add");
       command.option("--remove <list>", "Comma-separated pack ids to remove");
       command.option("--json <json>", "Patch JSON or @file path");
@@ -805,14 +805,14 @@ export function registerLobbyCommands(program: Command, ctx: MtCommandContext): 
       command.requiredOption("--pack-ids <list>", "Comma-separated pack ids");
       command.requiredOption("--expected-revision <rev>", "Revision from lobby-packs-read");
       command.option("--dry-run", "Preview the deletion without writing");
-      command.option("--yes", "Confirm the deletion after user approval");
+      command.option("--yes", "Confirm write execution");
     },
   });
 
   const lobbyReturn = program
     .command("lobby-return")
     .description("Leave the mtcompat play page and return to its campaign lobby");
-  lobbyReturn.option("--yes", "Confirm the navigation after user approval");
+  lobbyReturn.option("--yes", "Confirm write execution");
   lobbyReturn.option(
     "--timeout <seconds>",
     "Total return timeout in seconds (1..30)",

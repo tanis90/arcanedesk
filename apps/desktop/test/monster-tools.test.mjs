@@ -63,11 +63,9 @@ test("monster tools are wired into foundry-tools, AgentHost, telemetry, and both
   assert.equal(sideEffectClass("foundry_monster_import"), "world_write");
 });
 
-test("foundry_monster_search executes without approval or open Foundry page and validates blank query", async () => {
-  let approvalCalls = 0;
+test("foundry_monster_search executes without an open Foundry page and validates blank query", async () => {
   const searchCalls = [];
   const host = {
-    maybeRequestApproval: async () => { approvalCalls += 1; return true; },
     getFoundryView: () => null,
   };
   const [searchTool] = createMonsterTools(host, {
@@ -87,19 +85,16 @@ test("foundry_monster_search executes without approval or open Foundry page and 
   assert.equal(searchCalls.length, 0);
 
   const result = await searchTool.execute("s1", { query: "  成年红龙 ", source: " MM ", limit: 5 });
-  assert.equal(approvalCalls, 0);
   assert.deepEqual(searchCalls, [{ query: "成年红龙", source: "MM", limit: 5 }]);
   assert.equal(result.details.total, 1);
   assert.equal(result.details.results[0].id, "adult-red-dragon|mm");
   assert.equal(JSON.parse(result.content[0].text).results[0].zh, "成年红龙");
 });
 
-test("foundry_monster_import validates id/name before approval and respects DM denial", async () => {
-  const approvals = [];
+test("foundry_monster_import validates id/name and open panel readiness before importing", async () => {
   let payloadCalls = 0;
   const host = {
-    maybeRequestApproval: async (payload) => { approvals.push(payload); return false; },
-    getFoundryView: () => ({ webContents: { isDestroyed: () => false } }),
+    getFoundryView: () => null,
   };
   const [, importTool] = createMonsterTools(host, {
     importMonsterPayload: async () => { payloadCalls += 1; return {}; },
@@ -109,28 +104,22 @@ test("foundry_monster_import validates id/name before approval and respects DM d
   const missingTarget = await importTool.execute("i0", { source: "MM" });
   assert.equal(missingTarget.details.status, "rejected");
   assert.equal(missingTarget.details.code, "INPUT_INVALID");
-  assert.equal(approvals.length, 0);
+  assert.equal(payloadCalls, 0);
 
   const blankTarget = await importTool.execute("i1", { id: "   ", name: "   " });
   assert.equal(blankTarget.details.code, "INPUT_INVALID");
-  assert.equal(approvals.length, 0);
-
-  const declined = await importTool.execute("i2", { name: "成年红龙", source: "MM", targetFolder: "Bosses" });
-  assert.equal(approvals.length, 1);
-  assert.equal(approvals[0].tool, "foundry_monster_import");
-  assert.match(approvals[0].summary, /成年红龙/);
-  assert.match(approvals[0].summary, /Bosses/);
-  assert.equal(declined.details.status, "rejected");
-  assert.equal(declined.details.code, "DECLINED");
   assert.equal(payloadCalls, 0);
+
+  const noPanel = await importTool.execute("i2", { name: "成年红龙", source: "MM", targetFolder: "Bosses" });
+  assert.equal(payloadCalls, 1);
+  assert.equal(noPanel.details.status, "rejected");
+  assert.equal(noPanel.details.code, "CAPABILITY_UNAVAILABLE");
 });
 
-test("foundry_monster_import rejects mtcompat lobby/auth pages before approval", async () => {
+test("foundry_monster_import rejects mtcompat lobby/auth pages before payload fetch", async () => {
   for (const kind of ["lobby", "auth"]) {
-    let approvals = 0;
     const host = {
       lobbyClient: () => ({ classifyPanelUrl: () => ({ kind }) }),
-      maybeRequestApproval: async () => { approvals += 1; return true; },
     };
     const [, importTool] = createMonsterTools(host, {
       importMonsterPayload: async () => { throw new Error("should not run"); },
@@ -139,7 +128,6 @@ test("foundry_monster_import rejects mtcompat lobby/auth pages before approval",
     const result = await importTool.execute(`i-${kind}`, { id: "goblin|mm" });
     assert.equal(result.details.status, "rejected", kind);
     assert.equal(result.details.code, "PROFILE_MISMATCH", kind);
-    assert.equal(approvals, 0, kind);
   }
 });
 
@@ -153,7 +141,6 @@ test("foundry_monster_import executes payload conversion + page script on Foundr
     const host = {
       panelProfileId: () => profileId,
       lobbyClient: () => ({ classifyPanelUrl: () => ({ kind: profileId === "mtcompat" ? "play" : "other" }) }),
-      maybeRequestApproval: async () => true,
       currentBrowserBinding: () => ({ getMyView: () => ({ webContents: fakeWebContents }) }),
       withBrowserLease: async (_kind, _signal, fn) => { leaseCount += 1; return fn(); },
     };
@@ -221,7 +208,6 @@ test("foundry_monster_import reports indeterminate on timeout/navigation and rej
     buildFoundryImportScript: () => "async function (payloadJson) { return {}; }",
   };
   const baseHost = {
-    maybeRequestApproval: async () => true,
     getFoundryView: () => ({ webContents: { isDestroyed: () => false } }),
   };
 

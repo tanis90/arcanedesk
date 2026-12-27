@@ -170,7 +170,7 @@ export const COMMAND_SCHEMA_HELP: Record<string, string[]> = {
     "    arcanedesk-cli content-5e-fetch --json-file payload.json"
   ],
   "dsl-compile": [
-    "Offline batch Automation DSL validator & compiler (1..30 items, no CDP connection required):",
+    "Offline batch Automation DSL validator & compiler (no CDP connection required):",
     "  arcanedesk-cli dsl-compile --identifier \"second-wind\" --kind feat --dsl-file second-wind.yaml [--include-reference]",
     "  --json / --json-file shape: { \"items\": [ { \"identifier\": \"second-wind\", \"kind\": \"feat\", \"dslSource\": \"...\" } ], \"includeReference\": false }",
     "  PowerShell-safe payload file:",

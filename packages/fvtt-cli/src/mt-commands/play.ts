@@ -175,7 +175,7 @@ export function registerPlayCommands(
 
   const executeTurnCommand = subcommand(program, "execute-turn");
   ensureJsonFileOption(executeTurnCommand);
-  addOption(executeTurnCommand, "--yes", "Confirm the write after user approval");
+  addOption(executeTurnCommand, "--yes", "Confirm write execution");
   addOption(subcommand(program, "battle-context"), "--out <path>", "Write the complete battle context JSON to this path");
   addOption(subcommand(program, "turn-context"), "--out <path>", "Write the complete turn context JSON to this path");
 
@@ -196,7 +196,7 @@ export function registerPlayCommands(
   registerShared(program, "actor-create", handlers, actorCreateHandler, command => {
     ensureJsonFileOption(command);
     addOption(command, "--request-id <id>", "Idempotent request identity");
-    addOption(command, "--yes", "Confirm the write after user approval");
+    addOption(command, "--yes", "Confirm write execution");
     addOption(command, "--no-gm", "Not allowed on mtcompat writes");
     addOption(command, "--out <path>", "Write the complete write receipt JSON to this path");
     addAllowRoot(command);
@@ -215,7 +215,7 @@ export function registerPlayCommands(
       addOption(command, "--read-state <file>", "readState file written by actor-read --state-out");
       addOption(command, "--read-ref <ref>", "In-page readRef returned by actor-read / scene-read (no --state-out file needed)");
       addOption(command, "--request-id <id>", "Idempotent request identity");
-      addOption(command, "--yes", "Confirm the write after user approval");
+      addOption(command, "--yes", "Confirm write execution");
       addOption(command, "--no-gm", "Not allowed on mtcompat writes");
       addOption(command, "--out <path>", "Write the complete write receipt JSON to this path");
       if (name === "actor-edit") addAllowRoot(command);
@@ -275,7 +275,7 @@ export function registerPlayCommands(
       command.option("--read-state <file>", "readState file written by scene-read --state-out");
       command.option("--read-ref <ref>", "In-page readRef returned by actor-read / scene-read (no --state-out file needed)");
       command.option("--request-id <id>", "Idempotent request identity");
-      command.option("--yes", "Confirm the write after user approval");
+      command.option("--yes", "Confirm write execution");
       command.option("--no-gm", "Not allowed on mtcompat writes");
       command.option("--out <path>", "Write the complete write receipt JSON to this path");
       addAllowRoot(command);
@@ -292,7 +292,7 @@ export function registerPlayCommands(
     command => {
       command.option("--mode <mode>", "prep or combat (defaults to prep on standard Foundry)");
       ensureJsonFileOption(command);
-      command.option("--yes", "Confirm the write after user approval");
+      command.option("--yes", "Confirm write execution");
       command.option("--no-gm", "Not allowed on mtcompat writes");
       command.option("--out <path>", "Write the complete write receipt JSON to this path");
     }
@@ -353,7 +353,7 @@ export function registerPlayCommands(
       ensureJsonFileOption(command);
       command.option("--resolution <mode>", "auto or narrative", "auto");
       command.option("--advance", "Advance the turn after the action completes");
-      command.option("--yes", "Confirm the write after user approval");
+      command.option("--yes", "Confirm write execution");
       command.option("--no-gm", "Not allowed on mtcompat writes");
       command.option("--out <path>", "Write the complete write receipt JSON to this path");
     }
@@ -369,7 +369,7 @@ export function registerPlayCommands(
     command => {
       command.option("--script <input>", "@file.js or @- (stdin)");
       command.option("--script-file <path>", "JS script file path (PowerShell-safe alias for --script @file.js)");
-      command.option("--yes", "Confirm the execution after user approval");
+      command.option("--yes", "Confirm write execution");
       command.option("--no-gm", "Not allowed on mtcompat writes");
       command.option("--out <path>", "Write the complete page-eval receipt JSON to this path");
     }
@@ -384,7 +384,7 @@ export function registerPlayCommands(
     navigateHandler,
     command => {
       command.requiredOption("--url <url>", "Trusted mtcompat URL");
-      command.option("--yes", "Confirm the navigation after user approval");
+      command.option("--yes", "Confirm write execution");
       command.option("--timeout <seconds>", "Total navigation timeout in seconds", "30");
     },
     false
@@ -400,7 +400,7 @@ export function registerPlayCommands(
     command => {
       ensureJsonFileOption(command);
       command.option("--request-id <id>", "Idempotent request identity");
-      command.option("--yes", "Confirm the write after user approval");
+      command.option("--yes", "Confirm write execution");
       command.option("--no-gm", "Not allowed on mtcompat writes");
       command.option("--out <path>", "Write the complete write receipt JSON to this path");
       addAllowRoot(command);
@@ -421,7 +421,7 @@ export function registerPlayCommands(
       command.option("--read-state <file>", "readState file written by scene-read --state-out");
       command.option("--read-ref <ref>", "In-page readRef returned by actor-read / scene-read (no --state-out file needed)");
       command.option("--request-id <id>", "Idempotent request identity");
-      command.option("--yes", "Confirm the write after user approval");
+      command.option("--yes", "Confirm write execution");
       command.option("--no-gm", "Not allowed on mtcompat writes");
       command.option("--out <path>", "Write the complete write receipt JSON to this path");
       addAllowRoot(command);
@@ -441,7 +441,7 @@ export function registerPlayCommands(
       command.option("--pack <pack>", "Optional collectionId, moduleId, or display title for the target homebrew Item pack");
       ensureJsonFileOption(command);
       command.option("--dry-run", "Preview the planned pack and items without writing");
-      command.option("--yes", "Confirm the write after user approval");
+      command.option("--yes", "Confirm write execution");
       command.option("--no-gm", "Not allowed on mtcompat writes");
       command.option("--out <path>", "Write the complete attach receipt JSON to this path");
     },
@@ -462,7 +462,7 @@ export function registerPlayCommands(
       command.option("--source <book>", "5e.tools source book code (e.g. MM, XMM, MPMM)");
       command.option("--target-folder <folder>", "Target Foundry Actor folder name");
       ensureJsonFileOption(command);
-      command.option("--yes", "Confirm the write after user approval");
+      command.option("--yes", "Confirm write execution");
       command.option("--no-gm", "Not allowed on writes");
       command.option("--out <path>", "Write the complete import receipt JSON to this path");
     },

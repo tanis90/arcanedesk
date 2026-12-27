@@ -35,10 +35,10 @@ test("content-pack tools expose strict object root schemas and sequential execut
   assert.equal(Value.Check(dslSchema, { items: [] }), false, "minItems 1");
   assert.equal(
     Value.Check(dslSchema, {
-      items: Array.from({ length: 31 }, (_, i) => ({ identifier: `f-${i}`, kind: "feat", dslSource: "x: 1" })),
+      items: Array.from({ length: 45 }, (_, i) => ({ identifier: `f-${i}`, kind: "feat", dslSource: "x: 1" })),
     }),
-    false,
-    "maxItems 30",
+    true,
+    "supports >30 items without artificial batch cap",
   );
   assert.equal(
     Value.Check(dslSchema, {
@@ -46,6 +46,29 @@ test("content-pack tools expose strict object root schemas and sequential execut
     }),
     false,
     "kind restricted to spell|feat",
+  );
+
+  const packSchema = tools.get("foundry_pack_build").parameters;
+  assert.equal(
+    Value.Check(packSchema, {
+      moduleId: "arcane-all-classes",
+      title: "全职业合集",
+      classes: Array.from({ length: 15 }, (_, i) => ({
+        className: `Class-${i}`,
+        subclassNames: Array.from({ length: 12 }, (__, j) => `Sub-${j}`),
+      })),
+      spells: Array.from({ length: 250 }, (_, i) => ({
+        name: `Spell-${i}`,
+        spellClasses: Array.from({ length: 25 }, (__, j) => `cls-${j}`),
+      })),
+      dslOverrides: Array.from({ length: 120 }, (_, i) => ({
+        identifier: `feat-${i}`,
+        dslSource: "x: 1",
+        spellClasses: Array.from({ length: 25 }, (__, j) => `cls-${j}`),
+      })),
+    }),
+    true,
+    "pack_build imposes no artificial upper count caps on classes, spells, dslOverrides, subclassNames, and spellClasses",
   );
 });
 
@@ -78,14 +101,9 @@ test("content-pack tools are wired into foundry-tools, AgentHost, telemetry, and
   assert.equal(classifyTask({ shape: [{ family: toolFamily("foundry_pack_build"), count: 1 }] }), "prep.publish_content");
 });
 
-test("foundry_5etools_fetch runs search, spell, and class blueprint modes without approval or open browser", async () => {
-  let approvals = 0;
+test("foundry_5etools_fetch runs search, spell, and class blueprint modes without an open browser", async () => {
   const calls = [];
   const host = {
-    maybeRequestApproval: async () => {
-      approvals += 1;
-      return true;
-    },
     getFoundryView: () => null,
   };
   const longText = "剑术大师说明。".repeat(120); // > 600 chars
@@ -201,7 +219,6 @@ test("foundry_5etools_fetch runs search, spell, and class blueprint modes withou
     ruleset: "2024",
     maxLevel: 5,
   });
-  assert.equal(approvals, 0);
   assert.deepEqual(calls[2], {
     fn: "fetch5eClassBundle",
     params: {
@@ -288,6 +305,19 @@ test("foundry_dsl_compile batch-compiles items offline and returns actionable di
   assert.equal(batch.details.results[1].diagnostics[0].didYouMean, "healing");
   assert.equal(batch.details.results[1].diagnostics[0].fixHint, "Replace 'bad_key' with 'healing'.");
   assert.deepEqual(batch.details.reference.activityTypes, ["attack", "save", "heal", "utility"]);
+
+  // Batch with >30 items compiles cleanly in one call
+  const largeItems = Array.from({ length: 35 }, (_, i) => ({
+    identifier: `feat-${i}`,
+    kind: "feat",
+    name: `特性 ${i}`,
+    dslSource: "activities: [{ type: heal }]",
+  }));
+  const largeBatch = await dslTool.execute("dsl-large", { items: largeItems });
+  assert.equal(largeBatch.details.ok, true);
+  assert.equal(largeBatch.details.passedCount, 35);
+  assert.equal(largeBatch.details.failedCount, 0);
+  assert.equal(largeBatch.details.results.length, 35);
 });
 
 test("foundry_pack_build (module_zip) builds a valid prep-fenced ZIP accepted by prepareLobbySourceFile and rejects path traversal or failed DSL", async (t) => {
@@ -484,7 +514,7 @@ test("foundry_pack_build (module_zip) builds a valid prep-fenced ZIP accepted by
   assert.equal(preparedFile.size, okRes.details.byteLength);
 });
 
-test("foundry_pack_build (world_items) enforces lobby rejection, DM approval, GM readiness, and creates/updates world Items", async () => {
+test("foundry_pack_build (world_items) enforces lobby rejection, input validation, GM readiness, and creates/updates world Items", async () => {
   const baseDeps = {
     compileAutomationDsl: async ({ contentItem }) => ({
       ok: true,
@@ -505,16 +535,11 @@ test("foundry_pack_build (world_items) enforces lobby rejection, DM approval, GM
     }),
   };
 
-  // 1) Reject lobby/auth pages before approval
+  // 1) Reject lobby/auth pages
   for (const kind of ["lobby", "auth"]) {
-    let approvals = 0;
     const [, , tool] = createContentPackTools(
       {
         lobbyClient: () => ({ classifyPanelUrl: () => ({ kind }) }),
-        maybeRequestApproval: async () => {
-          approvals += 1;
-          return true;
-        },
       },
       baseDeps,
     );
@@ -524,22 +549,29 @@ test("foundry_pack_build (world_items) enforces lobby rejection, DM approval, GM
     });
     assert.equal(res.details.status, "rejected");
     assert.equal(res.details.code, "PROFILE_MISMATCH");
-    assert.equal(approvals, 0);
   }
 
-  // 2) Approval denial returns DECLINED
-  const [, , declinedTool] = createContentPackTools(
+  // 2) Reject missing input and non-ready / non-GM page
+  const [, , notReadyTool] = createContentPackTools(
     {
-      maybeRequestApproval: async () => false,
+      panelProfileId: () => "foundry",
+      getFoundryView: () => ({ webContents: { isDestroyed: () => false } }),
     },
-    baseDeps,
+    {
+      ...baseDeps,
+      inspectPage: async () => ({ ok: true, state: { ready: true, gm: false } }),
+    },
   );
-  const declined = await declinedTool.execute("wi-decline", {
+  const emptyInput = await notReadyTool.execute("wi-empty", { targetMode: "world_items" });
+  assert.equal(emptyInput.details.status, "rejected");
+  assert.equal(emptyInput.details.code, "INPUT_INVALID");
+
+  const notGm = await notReadyTool.execute("wi-not-gm", {
     targetMode: "world_items",
     dslOverrides: [{ identifier: "star-slash", kind: "feat", name: "星界斩", dslSource: "x: 1" }],
   });
-  assert.equal(declined.details.status, "rejected");
-  assert.equal(declined.details.code, "DECLINED");
+  assert.equal(notGm.details.status, "rejected");
+  assert.equal(notGm.details.code, "PAGE_NOT_READY");
 
   // 3) Execute real generated world_items upsert script against simulated Foundry world (create + update!)
   const worldItems = [];
@@ -589,7 +621,6 @@ test("foundry_pack_build (world_items) enforces lobby rejection, DM approval, GM
   const [, , liveTool] = createContentPackTools(
     {
       panelProfileId: () => "foundry",
-      maybeRequestApproval: async () => true,
       getFoundryView: () => ({ webContents: { isDestroyed: () => false } }),
     },
     {

@@ -384,8 +384,42 @@ describe("dsl-compile", () => {
     expect(resp.data.reference.primitives).toContain("heal");
   });
 
-  it("rejects >30 items or missing items with INPUT_INVALID", async () => {
+  it("rejects missing or empty items with INPUT_INVALID", async () => {
     await expect(parseDslCompileInput({})).rejects.toMatchObject({ code: "INPUT_INVALID" });
+    await expect(parseDslCompileInput({ json: JSON.stringify({ items: [] }) })).rejects.toMatchObject({
+      code: "INPUT_INVALID",
+    });
+  });
+
+  it("accepts batches larger than 30 items without arbitrary upper count limit", async () => {
+    const largeBatch = Array.from({ length: 45 }, (_, idx) => ({
+      identifier: `feat-${idx + 1}`,
+      kind: "feat" as const,
+      dslSource: "activities: []",
+    }));
+    const parsed = await parseDslCompileInput({
+      json: JSON.stringify({ items: largeBatch }),
+    });
+    expect(parsed.items).toHaveLength(45);
+
+    const deps = createMockDeps();
+    const out = captureStdout();
+    const program = new Command();
+    registerContentPackCommands(program, deps);
+
+    await program.parseAsync([
+      "node",
+      "cli",
+      "dsl-compile",
+      "--json",
+      JSON.stringify({ items: largeBatch }),
+    ]);
+    const resp = out.lastJson();
+    expect(resp.ok).toBe(true);
+    expect(resp.data.ok).toBe(true);
+    expect(resp.data.passedCount).toBe(45);
+    expect(resp.data.failedCount).toBe(0);
+    expect(resp.data.results).toHaveLength(45);
   });
 });
 

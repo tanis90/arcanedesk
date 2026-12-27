@@ -768,10 +768,10 @@ export async function parseDslCompileInput(
     }
   }
 
-  if (!Array.isArray(rawItems) || rawItems.length < 1 || rawItems.length > 30) {
+  if (!Array.isArray(rawItems) || rawItems.length < 1) {
     throw new CliError(
       "INPUT_INVALID",
-      "dsl-compile requires 1..30 items (via --json / --json-file { items: [...] } or --identifier/--kind/--dsl[-file])"
+      "dsl-compile requires at least 1 item (via --json / --json-file { items: [...] } or --identifier/--kind/--dsl[-file])"
     );
   }
 
@@ -1945,7 +1945,7 @@ export function registerContentPackCommands(
   const dslCmd = program
     .command("dsl-compile")
     .description(
-      "Validate and compile 1..30 Foundry v13 dnd5e 5.x + Midi-QOL Automation DSL definitions offline in one batch"
+      "Validate and compile Foundry v13 dnd5e 5.x + Midi-QOL Automation DSL definitions offline in one batch"
     )
     .option("--identifier <id>", "Single-item identifier shorthand")
     .option("--kind <kind>", "Single-item kind shorthand: spell | feat")
