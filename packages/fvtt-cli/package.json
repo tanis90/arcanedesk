@@ -33,6 +33,7 @@
   },
   "devDependencies": {
     "@arcanedesk/foundry-sdk": "0.1.0",
+    "@arcanedesk/monster-5etools": "0.1.0",
     "@types/node": "24.13.3",
     "@types/ws": "^8.18.2",
     "esbuild": "0.28.1",

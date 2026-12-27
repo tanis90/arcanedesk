@@ -27,6 +27,7 @@ import {
 } from "../mt-play/commands/prep.js";
 import { sceneImportHandler } from "../mt-play/commands/assets.js";
 import { builderSourceAttachHandler } from "./builder-source.js";
+import { monsterImportHandler } from "./monster.js";
 import {
   advancementPlanHandler,
   compendiumBrowseHandler,
@@ -436,6 +437,7 @@ export function registerPlayCommands(
     handlers,
     builderSourceAttachHandler,
     command => {
+      command.option("--pack <pack>", "Optional collectionId, moduleId, or display title for the target homebrew Item pack");
       ensureJsonFileOption(command);
       command.option("--dry-run", "Preview the planned pack and items without writing");
       command.option("--yes", "Confirm the write after user approval");
@@ -444,5 +446,26 @@ export function registerPlayCommands(
     },
     true,
     "120000"
+  );
+
+  registerRouted(
+    program,
+    "monster-import",
+    "Fetch a 5e.tools monster (auto-fallback Chinese -> English), convert to dnd5e 5.x Actor + Activities, and import into Foundry or mtcompat",
+    route,
+    handlers,
+    monsterImportHandler,
+    command => {
+      command.option("--id <id>", "Exact 5e.tools monster index ID (e.g. intellect-devourer:mm)");
+      command.option("--name <name>", "Monster name in Chinese or English");
+      command.option("--source <book>", "5e.tools source book code (e.g. MM, XMM, MPMM)");
+      command.option("--target-folder <folder>", "Target Foundry Actor folder name");
+      ensureJsonFileOption(command);
+      command.option("--yes", "Confirm the write after user approval");
+      command.option("--no-gm", "Not allowed on writes");
+      command.option("--out <path>", "Write the complete import receipt JSON to this path");
+    },
+    true,
+    "60000"
   );
 }

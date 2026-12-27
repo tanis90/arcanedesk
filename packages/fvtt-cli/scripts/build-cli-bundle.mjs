@@ -4,13 +4,15 @@
 // step replaces only the executable entry so the published tarball has no
 // runtime dependency on @arcanedesk/foundry-sdk.
 
-import { chmodSync, rmSync } from "node:fs";
+import { chmodSync, readFileSync, rmSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
 
 const packageDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const outfile = path.join(packageDir, "dist", "cli.js");
+const monsterIndexPath = path.resolve(packageDir, "..", "monster-5etools", "data", "monster-index.json");
+const monsterIndexJson = readFileSync(monsterIndexPath, "utf8");
 
 await build({
   absWorkingDir: packageDir,
@@ -21,6 +23,9 @@ await build({
   format: "esm",
   target: "node24",
   external: ["commander"],
+  define: {
+    __ARCANEDESK_MONSTER_INDEX__: monsterIndexJson,
+  },
   logLevel: "info",
 });
 

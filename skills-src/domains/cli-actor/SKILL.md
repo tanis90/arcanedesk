@@ -2,12 +2,20 @@
 
 所有写命令在 PowerShell 下用 `--json-file`（或 `--script-file`），加 `--yes` 直接执行用户已明确的请求；刚 `actor-read` 后可直接省略 `--read-state`/`--read-ref`（自动复用页内最近一次读取）。`--include "items,prototypeToken"` 等逗号列表在 PowerShell 中加引号。**页面已就绪时直接跑下方业务命令，无需前置 `doctor`/`wait-ready`（仅连接报错时排障使用）。**
 
-### 内容发现
+### 内容发现与官方怪物导入
 
 ```bash
 arcanedesk-cli content-search --json-file search.json [--out result.json] [--target-url <page-url>]
 arcanedesk-cli compendium-browse --json-file browse.json [--out result.json] [--target-url <page-url>]
 arcanedesk-cli advancement-plan --json-file plan-input.json [--out plan.json] [--target-url <page-url>]
+arcanedesk-cli monster-search --query "<中英文怪物名>" [--source <书目>] [--limit 10]
+arcanedesk-cli monster-import --json-file monster.json --yes [--out receipt.json] [--target-url <page-url>]
+```
+
+`monster.json`（官方/非 SRD 怪物导入：先 `monster-search` 查本地双语索引拿 `id`/`name`/`source`，再 `monster-import` 确定性建 dnd5e 5.x Actor + `Activities` + `actorLink: false`，双端通用；仅原创/未收录时才手搓空白 NPC）：
+
+```json
+{ "name": "眼魔", "source": "MM", "targetFolder": "怪物库", "overrides": { "name": "深渊眼魔" } }
 ```
 
 `search.json`（`content-search` 兜底身份解析；`scope: "world" | "compendium" | "all"`，找合集怪物推荐显式 `"scope": "compendium"`，`"all"` 会自动合并世界+合集结果）：

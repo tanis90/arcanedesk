@@ -2,6 +2,7 @@ import { Type } from "typebox";
 import { Value } from "typebox/value";
 import { defineTool as definePiTool } from "@earendil-works/pi-coding-agent";
 import { jsonSafe } from "./json-safe.js";
+import { createMonsterTools } from "./monster-tools.js";
 
 /** @template {import("typebox").TProperties} P @param {P} properties */
 const exact = properties => Type.Object(properties, { additionalProperties: false });
@@ -244,5 +245,6 @@ export function createFoundryTools(host) {
         return textResult(await host.foundryServices().setConditions(params, binding, id, signal));
       },
     }),
+    ...createMonsterTools(host),
   ];
 }

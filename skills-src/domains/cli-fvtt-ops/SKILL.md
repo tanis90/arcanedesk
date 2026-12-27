@@ -57,7 +57,24 @@ $json | ConvertTo-Json -Depth 20 | Set-Content -LiteralPath $opts -Encoding utf8
 
 只改 `port`/`dataPath`，不要重写其它字段（如 `license`、`adminPassword`）；不要把整份配置打印到对话。
 
-## 2. `Data/modules/` 修复：`invalidLocal` 双层嵌套与内置包保留
+## 2. `Data/modules/` 审计、双层嵌套修复与安装（优先 `arcanedesk-cli`）
+
+当 `arcanedesk-cli` 可用时，优先直接用 `mods-list` / `mods-install` 完成本机模块审计、内置 `arcane-*` 识别、双层嵌套包装目录修复以及镜像/ZIP 安装：
+
+```powershell
+# 1) 审计本机 Data/modules/：列出有效模块、识别内置 arcane-* 模块、标出双层嵌套/损坏目录
+arcanedesk-cli mods-list --data-path $DataDir --json
+
+# 2) 一键修复双层嵌套 invalidLocal 目录（将内层有效模块提至 Data/modules/<id>/，外层空壳移入 .arcane-mod-backups/modules/，保留内置 arcane-*）
+arcanedesk-cli mods-install --data-path $DataDir --repair-nested --yes
+
+# 3) 按模块 ID（镜像）、manifest URL 或本地 .zip 安装/升级模块
+arcanedesk-cli mods-install --data-path $DataDir --module-id <module-id> --yes
+arcanedesk-cli mods-install --data-path $DataDir --manifest-url "<manifest-url>" --yes
+arcanedesk-cli mods-install --data-path $DataDir --zip "<path-to-module.zip>" --yes
+```
+
+手工文件系统排查/修复口径（无 `arcanedesk-cli` 或需核对细节时）：
 
 - **保留内置包**：`arcane-dnd5e-2014-automation`（以及任何内置/受管模块）不得因清理而删除；只修被判定为损坏的条目。
 - **双层嵌套残骸**（例如 `Data/modules/dice-so-nice-master/dice-so-nice/module.json`）：有效模块在下一层，外层是带 `-master` 的空壳。

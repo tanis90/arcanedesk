@@ -43,6 +43,16 @@ description: 在 Foundry（/game）或奥法地图（mtcompat play）中新建�
 - 自建或补全非 SRD 怪物的攻击/豁免/反应等 `system.activities` 结构见 `arcane-item-update/references/dnd5e-activity-eval.md`（一次 `createEmbeddedDocuments("Item", [...])` 成型，不要花十几步 `browser_evaluate`/`page-eval` 翻合集怪物逆向）。
 - `SetField`（`traits.dr/di/ci/languages.value` 写数组、读 `Array.from`）、`ac.calc: "flat"`、`skills.<key>.ability` 等见 [references/dnd5e-data-pitfalls.md](references/dnd5e-data-pitfalls.md)。
 
+### 官方/非 SRD 怪物导入（`foundry_monster_search` → `foundry_monster_import`）
+
+当 DM 点名已有的官方 D&D 5e 怪物（尤其是世界 `dnd5e.monsters` 合集里没有的非 SRD 怪物，如“眼魔 / Beholder”、“枭熊 / Owlbear”变体等）时，**先检索导入，不要手搓**：
+
+1. **查索引**：调用 `foundry_monster_search({ query })`（本地双语索引秒级命中，中英文名均可），从结果中确认 `id` / `name` 与 `source`（如 `MM`、`MPMM`）。
+2. **一键导入**：调用 `foundry_monster_import({ id | name, source?, targetFolder?, overrides? })`：
+   - 工具自动拉取数据（支持中文优先、英文自动回退），在 Foundry 与 mtcompat 双端确定性构建 dnd5e 5.x 原生 `Actor` + 完整 `system.activities` 动作项，并默认 `prototypeToken.actorLink: false`（不链接原型，适合多次拖放遭遇）。
+   - 需要微调名字、HP、AC 或归类文件夹时，直接通过 `targetFolder` 与 `overrides` 传入，无需二次裸 JS 重建。
+3. **何时才手搓**：仅当怪物为**原创/自制（homebrew）**，或 `foundry_monster_search` 确认官方源未收录时，才新建空白 NPC 并按 `arcane-item-update/references/dnd5e-activity-eval.md` 手工构建。
+
 ## 最小建档示例
 
 空白 NPC：

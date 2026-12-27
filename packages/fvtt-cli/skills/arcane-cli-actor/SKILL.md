@@ -8,12 +8,20 @@ requires-cli: ">=0.3.1"
 
 所有写命令在 PowerShell 下用 `--json-file`（或 `--script-file`），加 `--yes` 直接执行用户已明确的请求；刚 `actor-read` 后可直接省略 `--read-state`/`--read-ref`（自动复用页内最近一次读取）。`--include "items,prototypeToken"` 等逗号列表在 PowerShell 中加引号。**页面已就绪时直接跑下方业务命令，无需前置 `doctor`/`wait-ready`（仅连接报错时排障使用）。**
 
-### 内容发现
+### 内容发现与官方怪物导入
 
 ```bash
 arcanedesk-cli content-search --json-file search.json [--out result.json] [--target-url <page-url>]
 arcanedesk-cli compendium-browse --json-file browse.json [--out result.json] [--target-url <page-url>]
 arcanedesk-cli advancement-plan --json-file plan-input.json [--out plan.json] [--target-url <page-url>]
+arcanedesk-cli monster-search --query "<中英文怪物名>" [--source <书目>] [--limit 10]
+arcanedesk-cli monster-import --json-file monster.json --yes [--out receipt.json] [--target-url <page-url>]
+```
+
+`monster.json`（官方/非 SRD 怪物导入：先 `monster-search` 查本地双语索引拿 `id`/`name`/`source`，再 `monster-import` 确定性建 dnd5e 5.x Actor + `Activities` + `actorLink: false`，双端通用；仅原创/未收录时才手搓空白 NPC）：
+
+```json
+{ "name": "眼魔", "source": "MM", "targetFolder": "怪物库", "overrides": { "name": "深渊眼魔" } }
 ```
 
 `search.json`（`content-search` 兜底身份解析；`scope: "world" | "compendium" | "all"`，找合集怪物推荐显式 `"scope": "compendium"`，`"all"` 会自动合并世界+合集结果）：
@@ -203,6 +211,16 @@ arcanedesk-cli image-apply --json-file image.json --yes [--allow-root <dir>] [--
 - 故事/模组 NPC：与 DM 日志互链时，同步往 `system.details.biography.value` 写入简明 HTML 身份、外观与动机摘要（不留空传记栏）。
 - 自建或补全非 SRD 怪物的攻击/豁免/反应等 `system.activities` 结构见 `arcane-item-update/references/dnd5e-activity-eval.md`（一次 `createEmbeddedDocuments("Item", [...])` 成型，不要花十几步 `browser_evaluate`/`page-eval` 翻合集怪物逆向）。
 - `SetField`（`traits.dr/di/ci/languages.value` 写数组、读 `Array.from`）、`ac.calc: "flat"`、`skills.<key>.ability` 等见 [references/dnd5e-data-pitfalls.md](references/dnd5e-data-pitfalls.md)。
+
+### 官方/非 SRD 怪物导入（`foundry_monster_search` → `foundry_monster_import`）
+
+当 DM 点名已有的官方 D&D 5e 怪物（尤其是世界 `dnd5e.monsters` 合集里没有的非 SRD 怪物，如“眼魔 / Beholder”、“枭熊 / Owlbear”变体等）时，**先检索导入，不要手搓**：
+
+1. **查索引**：调用 `foundry_monster_search({ query })`（本地双语索引秒级命中，中英文名均可），从结果中确认 `id` / `name` 与 `source`（如 `MM`、`MPMM`）。
+2. **一键导入**：调用 `foundry_monster_import({ id | name, source?, targetFolder?, overrides? })`：
+   - 工具自动拉取数据（支持中文优先、英文自动回退），在 Foundry 与 mtcompat 双端确定性构建 dnd5e 5.x 原生 `Actor` + 完整 `system.activities` 动作项，并默认 `prototypeToken.actorLink: false`（不链接原型，适合多次拖放遭遇）。
+   - 需要微调名字、HP、AC 或归类文件夹时，直接通过 `targetFolder` 与 `overrides` 传入，无需二次裸 JS 重建。
+3. **何时才手搓**：仅当怪物为**原创/自制（homebrew）**，或 `foundry_monster_search` 确认官方源未收录时，才新建空白 NPC 并按 `arcane-item-update/references/dnd5e-activity-eval.md` 手工构建。
 
 ## 最小建档示例
 

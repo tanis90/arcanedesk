@@ -51,6 +51,7 @@ import { projectContext } from "../mt-play/context.js";
 import { redactLocalPaths, writeArtifact } from "../output.js";
 import type { SupportedDirectAction } from "./foundry-supported.js";
 import { builderSourceAttachFoundryHandler } from "./builder-source.js";
+import { monsterImportFoundryHandler } from "./monster.js";
 
 export interface FoundryRouteContext {
   target: PageTarget;
@@ -1182,4 +1183,5 @@ export const FOUNDRY_PLAY_HANDLERS: Record<string, FoundryCommandHandler> = {
   "execute-action": executeActionFoundryHandler,
   "page-eval": pageEvalFoundryHandler,
   "builder-source-attach": builderSourceAttachFoundryHandler,
+  "monster-import": monsterImportFoundryHandler,
 };

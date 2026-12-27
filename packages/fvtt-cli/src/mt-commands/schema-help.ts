@@ -142,5 +142,34 @@ export const COMMAND_SCHEMA_HELP: Record<string, string[]> = {
     "  PowerShell-safe payload file:",
     "    Set-Content payload.json -Encoding utf8 '{ \"sourceUuids\": [\"Item.abc\"], \"title\": \"铸星武士\", \"moduleId\": \"homebrew-starforged\" }'",
     "    arcanedesk-cli <command> --json-file payload.json [--yes]"
+  ],
+  "monster-search": [
+    "Offline 5e.tools monster index search (no CDP connection required):",
+    "  arcanedesk-cli monster-search --query \"噬脑怪\" [--source MM] [--limit 10] [--out results.json]",
+    "  --json / --json-file shape: { \"query\": \"噬脑怪\", \"source\": \"MM\", \"limit\": 10 }",
+    "  PowerShell-safe payload file:",
+    "    Set-Content payload.json -Encoding utf8 '{ \"query\": \"噬脑怪\", \"source\": \"MM\", \"limit\": 5 }'",
+    "    arcanedesk-cli monster-search --json-file payload.json"
+  ],
+  "monster-import": [
+    "Fetch from 5e.tools (auto-fallback Chinese -> English), convert to dnd5e 5.x Actor + Activities, and import (requires --yes; rejects --no-gm):",
+    "  arcanedesk-cli monster-import --id \"intellect-devourer:mm\" --yes [--target-folder \"怪物\"]",
+    "  arcanedesk-cli monster-import --name \"噬脑怪\" --source MM --yes",
+    "  --json / --json-file shape: { \"id\": \"intellect-devourer:mm\", \"name\": \"噬脑怪\", \"source\": \"MM\", \"targetFolder\": \"怪物\", \"overrides\": { \"hp\": 30 } }",
+    "  PowerShell-safe payload file:",
+    "    Set-Content payload.json -Encoding utf8 '{ \"id\": \"intellect-devourer:mm\", \"targetFolder\": \"怪物\" }'",
+    "    arcanedesk-cli monster-import --json-file payload.json --yes"
+  ],
+  "mods-list": [
+    "Inspect Foundry Data/systems and Data/modules (offline filesystem scan; no CDP required):",
+    "  arcanedesk-cli mods-list --data-path \"C:\\Users\\you\\AppData\\Local\\FoundryVTT\"",
+    "  accepts a Foundry root directory (with Config/options.json or Data/) or a direct Data/ directory"
+  ],
+  "mods-install": [
+    "Repair nested module directories or install a Foundry module (requires --yes; choose exactly one mode):",
+    "  arcanedesk-cli mods-install --data-path \"<foundry-root-or-Data>\" --repair-nested [dirName] --yes",
+    "  arcanedesk-cli mods-install --data-path \"<foundry-root-or-Data>\" --zip \"./mod.zip\" --yes",
+    "  arcanedesk-cli mods-install --data-path \"<foundry-root-or-Data>\" --manifest-url \"https://.../module.json\" --yes",
+    "  arcanedesk-cli mods-install --data-path \"<foundry-root-or-Data>\" --module-id \"dnd5e-animations\" --yes"
   ]
 };
