@@ -1,6 +1,6 @@
 ---
 name: arcane-item-update
-description: 在 Foundry（/game）或奥法地图（mtcompat play）中从 5e.tools 拉取职业/子职（1–20 级）/法术、用机制 DSL 编译自动化并构建 LevelDB 合集包或直写世界（foundry_5etools_fetch → foundry_dsl_compile → foundry_pack_build），复制合集物品、创建自定义世界 Item（装备/武器/法术/特性/职业/子职业），给已有物品换图，或需要区分“创建世界 Item”和“把物品授予 Actor”时使用。来源查找配合 arcane-actor；人物授予配合 arcane-actor；世界内手建自定义职业/种族/专长要接入车卡器时，创作完世界 Item 后接 arcane-builder-source-attach。
+description: 在 Foundry（/game）或奥法地图（mtcompat play）中从 5e.tools 拉取职业/子职（1–20 级）/法术、用机制 DSL 编译自动化并构建 LevelDB 合集包或直写世界（content_5e_fetch → dsl_compile → pack_build），复制合集物品、创建自定义世界 Item（装备/武器/法术/特性/职业/子职业），给已有物品换图，或需要区分“创建世界 Item”和“把物品授予 Actor”时使用。来源查找配合 arcane-actor；人物授予配合 arcane-actor；世界内手建自定义职业/种族/专长要接入车卡器时，创作完世界 Item 后接 arcane-builder-source-attach。
 ---
 
 # 物品（Item）创建与更新
@@ -17,9 +17,9 @@ description: 在 Foundry（/game）或奥法地图（mtcompat play）中从 5e.t
 
 当用户要求从 5e.tools 拉取职业+子职业（1–20 级）或法术、补齐核心机制自动化并生成合集包导入战役（或直写当前世界）时，**直接走下面四步确定性流水线**（不要用 `browser_evaluate` / `map_page_eval` 手搓 20 级 `Advancement` 或逐条建特性）：
 
-1. **对齐战役 `ruleset` 并拉取清单（`foundry_5etools_fetch`）**：先通过 `world_status` 或大厅战役信息确认当前战役 `ruleset`（`"2014"` 或 `"2024"`——**拉取、编译、打包必须与战役规则一致**，否则车卡器按 `source.rules` 过滤不显示！）。英文名不确定先 `foundry_5etools_fetch({ action: "search", kind: "class"|"subclass"|"spell", query, className?, ruleset })`；再调 `foundry_5etools_fetch({ action: "class", className, subclassNames: [...], ruleset, maxLevel: 20 })` 拿 1–20 级 `features[]`（确切 `identifier`、`level`、`consumes` 与规则 `plainText`），或 `action: "spell"` 拿法术 `identifier`、`level`、`school`、`spellClasses` 与原文。
-2. **编写核心机制 DSL 并一次批量校验（`foundry_dsl_compile`）**：从清单挑选核心主动/增益/附伤/豁免/常驻抗性特性（通常 **4–10 个标志性特性**即可，纯叙事特性保留原文不必强写 DSL）或目标法术，严格对照 [references/dsl-authoring-cheatsheet.md](references/dsl-authoring-cheatsheet.md) 编写 `cleanRoomFeature` / `cleanRoomSpell`（`id` 必须严格等于 `identifier`）。**一次性把本次要定制的全部特性/法术放进同一个 `items: [...]` 数组批量调用 `foundry_dsl_compile({ items: [{ identifier, kind: "feat"|"spell", dslSource, ruleset }] })`**（1..30 条 <5ms；不要拆成单条逐个调，也**严禁用 `powershell`/`grep` 翻找本地包或编译器源码**）；若有 `diagnostics`，按 `didYouMean` / `allowedValues` / `fixHint` 一轮全部修绿。
-3. **一步构建 LevelDB 合集包或直写世界（`foundry_pack_build`）**：调用 **`foundry_pack_build({ targetMode: "module_zip", moduleId, title, ruleset, classes: [{ className, subclassNames, maxLevel: 20, includeSpells: true }], spells?: [...], dslOverrides: [{ identifier, dslSource }] })`** 自动生成完整 1–20 级 `Advancement` 树（`HitPoints`/`Trait`/`Subclass`/`ItemGrant`/`ASI`/`ScaleValue`）、伴随职业法术包（带 `spellClasses`）并合并 DSL 自动化，输出 Foundry v13 LevelDB `.zip`（`sourcePath`）与 `packIdsForCampaign`（`["user-<moduleId>.classes", ...]`）。仅需把编译好的法术/特性直接写入当前已就绪的 `/game` 或 `play.html` 世界时，传 `targetMode: "world_items"` 一步落盘。
+1. **对齐战役 `ruleset` 并拉取清单（`content_5e_fetch`）**：先通过 `world_status` 或大厅战役信息确认当前战役 `ruleset`（`"2014"` 或 `"2024"`——**拉取、编译、打包必须与战役规则一致**，否则车卡器按 `source.rules` 过滤不显示！）。英文名不确定先 `content_5e_fetch({ action: "search", kind: "monster"|"class"|"subclass"|"spell", query, className?, ruleset })`；再调 `content_5e_fetch({ action: "class", className, subclassNames: [...], ruleset, maxLevel: 20 })` 拿 1–20 级 `features[]`（确切 `identifier`、`level`、`consumes` 与规则 `plainText`），或 `action: "spell"` 拿法术 `identifier`、`level`、`school`、`spellClasses` 与原文。
+2. **编写核心机制 DSL 并一次批量校验（`dsl_compile`）**：从清单挑选核心主动/增益/附伤/豁免/常驻抗性特性（通常 **4–10 个标志性特性**即可，纯叙事特性保留原文不必强写 DSL）或目标法术，严格对照 [references/dsl-authoring-cheatsheet.md](references/dsl-authoring-cheatsheet.md) 编写 `cleanRoomFeature` / `cleanRoomSpell`（`id` 必须严格等于 `identifier`）。**一次性把本次要定制的全部特性/法术放进同一个 `items: [...]` 数组批量调用 `dsl_compile({ items: [{ identifier, kind: "feat"|"spell", dslSource, ruleset }] })`**（1..30 条 <5ms；不要拆成单条逐个调，也**严禁用 `powershell`/`grep` 翻找本地包或编译器源码**）；若有 `diagnostics`，按 `didYouMean` / `allowedValues` / `fixHint` 一轮全部修绿。
+3. **一步构建 LevelDB 合集包或直写世界（`pack_build`）**：调用 **`pack_build({ targetMode: "module_zip", moduleId, title, ruleset, classes: [{ className, subclassNames, maxLevel: 20, includeSpells: true }], spells?: [...], dslOverrides: [{ identifier, dslSource }] })`** 自动生成完整 1–20 级 `Advancement` 树（`HitPoints`/`Trait`/`Subclass`/`ItemGrant`/`ASI`/`ScaleValue`）、伴随职业法术包（带 `spellClasses`）并合并 DSL 自动化，输出 Foundry v13 LevelDB `.zip`（`sourcePath`）与 `packIdsForCampaign`（`["user-<moduleId>.classes", ...]`）。仅需把编译好的法术/特性直接写入当前已就绪的 `/game` 或 `play.html` 世界时，传 `targetMode: "world_items"` 一步落盘。
 4. **奥法地图（`mtcompat`）导入当前战役并启用（4 步闭环）**：
    - 在奥法地图 `play.html` 上，`world_status` 返回的 `world.id`（以及 `map_lobby_return({})` 返回的 `from.campaignId`）**就是当前 `campaignId`**，直接用于选包接口，**无需额外跑 `map_page_eval` 或 `lobbyCampaignsList` 查战役 ID**；调 `map_lobby_return({})` 回大厅并留存 `returnPlayUrl` 与 `from.campaignId`；
    - 调 `map_lobby_import_start({ sourcePath, expectedKind: "collection" })` → 轮询 `map_lobby_import_job({ jobId, action: "status", waitMs: 25000 })` 直至 `succeeded`；
@@ -103,7 +103,7 @@ foundry_image({
 
 ## 桌面端（ArcaneDesk）工具对齐
 
-- 5e.tools 职业/子职（1–20 级）与法术自动化打包：`foundry_5etools_fetch` → `foundry_dsl_compile`（DSL 模板见 `references/dsl-authoring-cheatsheet.md`）→ `foundry_pack_build`（`targetMode: "module_zip"` 接大厅导入勾选，或 `"world_items"` 直写当前世界）。
+- 5e.tools 职业/子职（1–20 级）与法术自动化打包：`content_5e_fetch` → `dsl_compile`（DSL 模板见 `references/dsl-authoring-cheatsheet.md`）→ `pack_build`（`targetMode: "module_zip"` 接大厅导入勾选，或 `"world_items"` 直写当前世界）。
 - 发现来源：`foundry_compendium_browse`（合集）/ `foundry_content_search`（名称兜底）。
 - 授予 Actor：`foundry_actor_grant_items`（先 `foundry_actor_get(include:["items"])` 拿 `readRef`）。
 - 世界 Item 创建/编辑：`browser_evaluate`（Foundry）或 `map_api_search({ prefix: "game.items" })` + `map_page_eval`（mtcompat）。

@@ -8,11 +8,11 @@
 arcanedesk-cli content-search --json-file search.json [--out result.json] [--target-url <page-url>]
 arcanedesk-cli compendium-browse --json-file browse.json [--out result.json] [--target-url <page-url>]
 arcanedesk-cli advancement-plan --json-file plan-input.json [--out plan.json] [--target-url <page-url>]
-arcanedesk-cli monster-search --query "<中英文怪物名>" [--source <书目>] [--limit 10]
+arcanedesk-cli content-5e-fetch --action search --kind monster --query "<中英文怪物名>" [--source <书目>] [--limit 10]
 arcanedesk-cli monster-import --json-file monster.json --yes [--out receipt.json] [--target-url <page-url>]
 ```
 
-`monster.json`（官方/非 SRD 怪物导入：先 `monster-search` 查本地双语索引拿 `id`/`name`/`source`，再 `monster-import` 确定性建 dnd5e 5.x Actor + `Activities` + `actorLink: false`，双端通用；仅原创/未收录时才手搓空白 NPC）：
+`monster.json`（官方/非 SRD 怪物导入：先 `content-5e-fetch --action search --kind monster`（或 `--json-file`）查本地双语索引拿 `id`/`name`/`source`，再 `monster-import` 确定性建 dnd5e 5.x Actor + `Activities` + `actorLink: false`，双端通用；仅原创/未收录时才手搓空白 NPC）：
 
 ```json
 { "name": "眼魔", "source": "MM", "targetFolder": "怪物库", "overrides": { "name": "深渊眼魔" } }

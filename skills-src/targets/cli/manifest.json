@@ -15,7 +15,7 @@
         "cli-actor",
         "actor"
       ],
-      "description": "用 arcanedesk-cli 在标准 Foundry 游戏页（/game，profile=foundry）或奥法地图受信 play.html（profile=mtcompat）上做内容发现与人物操作：content-search、compendium-browse、advancement-plan、actor-create/read/edit/grant-items/advance、image-apply，browse→plan→advance 车卡链、spellBudget/fullList/autoGrantedSpells/subclassUuid、NPC 与 PC 路由、equipped: true 与头像快速回退。当用户要“找规则内容/物品/法术”“建角色卡”“给角色升级/加物品/改角色卡”“换头像”时使用。先读 arcane-cli-shared。",
+      "description": "用 arcanedesk-cli 在标准 Foundry 游戏页（/game，profile=foundry）或奥法地图受信 play.html（profile=mtcompat）上做内容发现与人物操作：content-search、compendium-browse、advancement-plan、content-5e-fetch（--action search --kind monster）、monster-import、actor-create/read/edit/grant-items/advance、image-apply，browse→plan→advance 车卡链、spellBudget/fullList/autoGrantedSpells/subclassUuid、NPC 与 PC 路由、equipped: true 与头像快速回退。当用户要“找规则内容/物品/法术”“导入官方/非 SRD 怪物”“建角色卡”“给角色升级/加物品/改角色卡”“换头像”时使用。先读 arcane-cli-shared。",
       "requires-cli": ">=0.3.1"
     },
     {

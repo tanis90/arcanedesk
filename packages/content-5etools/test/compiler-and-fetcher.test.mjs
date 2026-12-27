@@ -67,6 +67,7 @@ describe("search5eContent, fetch5eSpell & compile5eSpellToItem", () => {
 
     const opts = { baseUrls: ["https://cn.example"], cacheDir, fetchImpl };
 
+    const callsBeforeSearch = calls.length;
     const classHits = await search5eContent({ kind: "class", query: "牧师", ruleset: "2024" }, opts);
     assert.equal(classHits.total, 1);
     assert.equal(classHits.results[0].identifier, "cleric");
@@ -83,7 +84,9 @@ describe("search5eContent, fetch5eSpell & compile5eSpellToItem", () => {
       { kind: "spell", className: "牧师", ruleset: "2024" },
       opts,
     );
-    assert.equal(spellSearchHits.total, 4);
+    assert.ok(spellSearchHits.total >= 50, "Local 2024 Cleric spell index should contain full official Cleric list");
+    assert.ok(spellSearchHits.results.every((s) => s.spellClasses.includes("cleric")));
+    assert.equal(calls.length, callsBeforeSearch, "search5eContent must run 100% offline with zero network calls");
 
     const fireball = await fetch5eSpell({ name: "火球术", ruleset: "2024" }, opts);
     assert.equal(fireball.identifier, "fireball");

@@ -1,9 +1,7 @@
-// monster-tools.js — 5etools 怪物搜索与一键导入工具（M4）。
+// monster-tools.js — 5etools 怪物一键导入工具（M4；搜索已合入 content_5e_fetch({ action: "search", kind: "monster", query })）。
 //
-// 两个 prep 模式工具：
-// - foundry_monster_search: 只读，调用 @arcanedesk/monster-5etools 的 searchMonsters，
-//   支持中英文搜索与来源书过滤，无需 Foundry 页面就绪。
-// - foundry_monster_import: 写入（sequential），调用 importMonsterPayload
+// prep 模式工具（foundry 与 mtcompat 双档位激活）：
+// - monster_import: 写入（sequential），调用 importMonsterPayload
 //   拉取并 Clean-Room 转换为 dnd5e 5.x Actor + Activities，再将 buildFoundryImportScript()
 //   派发到当前活跃的 Foundry /game 或 mt-compat play.html 页面执行。
 import { Type } from "typebox";
@@ -12,7 +10,7 @@ import { defineTool } from "@earendil-works/pi-coding-agent";
 import { evaluateNavigationSafe, readFoundryPageState } from "./foundry-web.js";
 import { jsonSafe } from "./json-safe.js";
 
-const MONSTER_PACKAGE_NAME = "@arcanedesk/monster-5etools";
+const MONSTER_PACKAGE_NAME = /** @type {string} */ ("@arcanedesk/monster-5etools");
 const PAGE_INSPECT_TIMEOUT_MS = 3_000;
 const PAGE_IMPORT_TIMEOUT_MS = 60_000;
 
@@ -26,24 +24,6 @@ const textResult = (data) => {
   return { content: [{ type: /** @type {const} */ ("text"), text: JSON.stringify(safe) }], details: safe };
 };
 
-const searchParamsSchema = exact({
-  query: Type.String({
-    minLength: 1,
-    maxLength: 200,
-    description: "Chinese or English monster name, alias, or search keyword (e.g. '成年红龙', 'Adult Red Dragon', 'goblin').",
-  }),
-  source: Type.Optional(Type.String({
-    minLength: 1,
-    maxLength: 64,
-    description: "Optional 5etools source book code filter (e.g. 'MM', 'XMM', 'MPMM', 'VGM', 'MTF').",
-  })),
-  limit: Type.Optional(Type.Integer({
-    minimum: 1,
-    maximum: 30,
-    description: "Maximum number of matching monsters to return (1..30).",
-  })),
-});
-
 const monsterOverridesSchema = exact({
   name: Type.Optional(Type.String({ minLength: 1, maxLength: 256, description: "Override the imported NPC Actor name." })),
   hp: Type.Optional(Type.Number({ minimum: 1, description: "Override max/current HP." })),
@@ -55,7 +35,7 @@ const importParamsSchema = exact({
   id: Type.Optional(Type.String({
     minLength: 1,
     maxLength: 256,
-    description: "Monster id returned by foundry_monster_search. Supply id or name (at least one is required).",
+    description: "Monster id returned by content_5e_fetch({ action: 'search', kind: 'monster', query }). Supply id or name (at least one is required).",
   })),
   name: Type.Optional(Type.String({
     minLength: 1,
@@ -120,7 +100,6 @@ async function runWithBrowserLease(host, signal, operation) {
  * Definitions are mode-independent; activation belongs to the host's explicit allowlist.
  * @param {any} host
  * @param {{
- *   searchMonsters?: (params: any) => any,
  *   importMonsterPayload?: (params: any, options?: any) => Promise<any>,
  *   buildFoundryImportScript?: () => string,
  *   evaluate?: typeof evaluateNavigationSafe,
@@ -131,56 +110,13 @@ export function createMonsterTools(host, deps = {}) {
   const evaluate = deps.evaluate ?? evaluateNavigationSafe;
   const inspectPage = deps.inspectPage ?? readFoundryPageState;
 
-  const monsterSearch = defineTool({
-    name: "foundry_monster_search",
-    label: "Search 5etools Monsters",
-    description:
-      "Search the local 5etools D&D 5e monster index by Chinese or English name, alias, or keyword, with optional source book filter and result limit (1..30). " +
-      "Read-only and requires no open Foundry page; works before or during prep. " +
-      "Returns { query, total, results: [{ id, en, zh, source, cr, type, size }] }. Use the returned id or name+source with foundry_monster_import.",
-    parameters: searchParamsSchema,
-    execute: async (_toolCallId, params) => {
-      if (!Value.Check(searchParamsSchema, params)) {
-        return textResult({
-          status: "rejected",
-          code: "INPUT_INVALID",
-          message: "Invalid monster search parameters; supply a non-empty query string, optional source, and optional limit (1..30).",
-        });
-      }
-      const query = nonEmptyTrimmed(params.query);
-      if (!query) {
-        return textResult({
-          status: "rejected",
-          code: "INPUT_INVALID",
-          message: "query must not be blank.",
-        });
-      }
-      try {
-        const searchMonsters = await resolveMonsterExport(deps, "searchMonsters");
-        const source = nonEmptyTrimmed(params.source);
-        const result = await searchMonsters({
-          query,
-          ...(source ? { source } : {}),
-          ...(params.limit !== undefined ? { limit: params.limit } : {}),
-        });
-        return textResult(result);
-      } catch (error) {
-        return textResult({
-          status: "rejected",
-          code: errorCodeOf(error, "MONSTER_SEARCH_FAILED"),
-          message: String(error?.message ?? error),
-        });
-      }
-    },
-  });
-
   const monsterImport = defineTool({
-    name: "foundry_monster_import",
+    name: "monster_import",
     label: "Import 5etools Monster",
     description:
       "Fetch a D&D 5e monster from 5etools (auto-fallback Chinese -> English), convert it to a Clean-Room dnd5e 5.x NPC Actor with native Activities, " +
       "and create it in the active Foundry VTT (/game) or ArcaneMap mt-compat (play.html) world. " +
-      "Supply at least id (from foundry_monster_search) or name, plus optional source, targetFolder, and stat overrides ({ name, hp, ac, cr }). " +
+      "Supply at least id (from content_5e_fetch({ action: \"search\", kind: \"monster\", query })) or name, plus optional source, targetFolder, and stat overrides ({ name, hp, ac, cr }). " +
       "Requires a ready GM world page. Returns a structured receipt with actorUuid, name, source, origin, itemCount, activitiesCount, and fellBackToEnglish. " +
       "Never replay indeterminate results without inspecting world Actors first. Prep-only.",
     parameters: importParamsSchema,
@@ -217,7 +153,7 @@ export function createMonsterTools(host, deps = {}) {
         return textResult({
           status: "rejected",
           code: "PROFILE_MISMATCH",
-          message: "foundry_monster_import requires an active Foundry /game or mt-compat play.html page; lobby and login pages are not supported.",
+          message: "monster_import requires an active Foundry /game or mt-compat play.html page; lobby and login pages are not supported.",
         });
       }
 
@@ -366,5 +302,5 @@ export function createMonsterTools(host, deps = {}) {
     },
   });
 
-  return [monsterSearch, monsterImport];
+  return [monsterImport];
 }

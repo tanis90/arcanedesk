@@ -18,7 +18,7 @@ import { classifyUrl } from "../page-profile.js";
 import type { PageTarget } from "../page-target.js";
 import { createFakePage } from "../testing/fake-page.js";
 import { fakePlayPage } from "../testing/fixtures/fake-play-page.js";
-import { withFakeCdp } from "../testing/run-cli.js";
+import { runCli, withFakeCdp } from "../testing/run-cli.js";
 
 function toPageTarget(target: {
   id: string;
@@ -335,10 +335,156 @@ describe("content-5e-fetch", () => {
     expect(classResp.data.features[0].plainText.endsWith("…")).toBe(true);
   });
 
-  it("rejects invalid action with INPUT_INVALID", async () => {
+  it("searches offline bilingual monster index via --action search --kind monster", async () => {
+    const out = captureStdout();
+    const program = new Command();
+    registerContentPackCommands(program);
+
+    await program.parseAsync([
+      "node",
+      "cli",
+      "content-5e-fetch",
+      "--action",
+      "search",
+      "--kind",
+      "monster",
+      "--query",
+      "噬脑怪",
+    ]);
+    const zhResp = out.lastJson();
+    expect(zhResp.ok).toBe(true);
+    expect(zhResp.meta).toMatchObject({
+      action: "content-5e-fetch",
+      mode: "search",
+      offline: true,
+    });
+    expect(zhResp.data.total).toBeGreaterThan(0);
+    expect(
+      zhResp.data.results.some((hit: any) => hit.en === "Intellect Devourer")
+    ).toBe(true);
+
+    out.lines.length = 0;
+    await program.parseAsync([
+      "node",
+      "cli",
+      "content-5e-fetch",
+      "--action",
+      "search",
+      "--kind",
+      "monster",
+      "--query",
+      "Goblin",
+      "--source",
+      "MM",
+      "--limit",
+      "3",
+    ]);
+    const enResp = out.lastJson();
+    expect(enResp.ok).toBe(true);
+    expect(enResp.data.results.length).toBeLessThanOrEqual(3);
+    expect(enResp.data.results.length).toBeGreaterThan(0);
+    expect(enResp.data.results.every((hit: any) => hit.source === "MM")).toBe(true);
+  });
+
+  it("supports --json-file, --out, and injectable deps.searchMonsters for --kind monster", async () => {
+    const tmp = await mkdtemp(path.join(os.tmpdir(), "arcanedesk-monster-search-"));
+    tempDirs.push(tmp);
+    const payloadFile = path.join(tmp, "query.json");
+    const outFile = path.join(tmp, "results.json");
+    await writeFile(
+      payloadFile,
+      JSON.stringify({
+        action: "search",
+        kind: "monster",
+        query: "Mind Flayer",
+        source: "MM",
+        limit: 2,
+      }),
+      "utf8"
+    );
+
+    const out = captureStdout();
+    const program = new Command();
+    registerContentPackCommands(program);
+
+    await program.parseAsync([
+      "node",
+      "cli",
+      "content-5e-fetch",
+      "--json-file",
+      payloadFile,
+      "--out",
+      outFile,
+    ]);
+    const resp = out.lastJson();
+    expect(resp.ok).toBe(true);
+    expect(resp.data.results.some((hit: any) => hit.en === "Mind Flayer")).toBe(true);
+    expect(resp.data.artifact).toBeDefined();
+
+    const written = JSON.parse(await readFile(outFile, "utf8"));
+    expect(written.query).toBe("Mind Flayer");
+    expect(written.results.length).toBeLessThanOrEqual(2);
+
+    // Injectable deps.searchMonsters override
+    const spySearchMonsters = vi.fn(async input => ({
+      query: input.query,
+      total: 1,
+      results: [{ id: "custom-monster_mm", en: "Custom Monster", source: input.source ?? "MM" }],
+    }));
+    const injectedProgram = new Command();
+    registerContentPackCommands(injectedProgram, { searchMonsters: spySearchMonsters });
+    out.lines.length = 0;
+    await injectedProgram.parseAsync([
+      "node",
+      "cli",
+      "content-5e-fetch",
+      "--action",
+      "search",
+      "--kind",
+      "monster",
+      "--query",
+      "噬脑怪",
+      "--source",
+      "MM",
+      "--limit",
+      "5",
+    ]);
+    expect(spySearchMonsters).toHaveBeenCalledWith({
+      query: "噬脑怪",
+      source: "MM",
+      limit: 5,
+    });
+    expect(out.lastJson().data.results[0].id).toBe("custom-monster_mm");
+  });
+
+  it("rejects invalid action or missing monster query with INPUT_INVALID", async () => {
     await expect(parseContent5eFetchInput({ action: "bogus" })).rejects.toMatchObject({
       code: "INPUT_INVALID",
     });
+    await expect(
+      parseContent5eFetchInput({ action: "search", kind: "monster" })
+    ).rejects.toMatchObject({
+      code: "INPUT_INVALID",
+    });
+    await expect(
+      parseContent5eFetchInput({ action: "search", kind: "monster", query: "   " })
+    ).rejects.toMatchObject({
+      code: "INPUT_INVALID",
+    });
+  });
+
+  it("executes bundled dist/cli.js offline for --kind monster and rejects removed monster-search", async () => {
+    const unified = await runCli(
+      ["content-5e-fetch", "--action", "search", "--kind", "monster", "--query", "噬脑怪"],
+      { port: 9 }
+    );
+    expect(unified.code, unified.stdout + unified.stderr).toBe(0);
+    expect(unified.json.ok).toBe(true);
+    expect(unified.json.data.results.some((hit: any) => hit.en === "Intellect Devourer")).toBe(true);
+
+    const removed = await runCli(["monster-search", "--query", "噬脑怪"], { port: 9 });
+    expect(removed.code).toBe(2);
+    expect(removed.stderr).toContain("unknown command 'monster-search'");
   });
 });
 

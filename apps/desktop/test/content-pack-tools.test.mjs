@@ -16,15 +16,20 @@ import { classifyTask, sideEffectClass, toolFamily } from "../src/main/telemetry
 
 test("content-pack tools expose strict object root schemas and sequential execution mode on pack_build", () => {
   const tools = new Map(createContentPackTools({}).map((tool) => [tool.name, tool]));
-  for (const name of ["foundry_5etools_fetch", "foundry_dsl_compile", "foundry_pack_build"]) {
+  for (const name of ["content_5e_fetch", "dsl_compile", "pack_build"]) {
     assert.equal(tools.has(name), true, name);
     const schema = tools.get(name).parameters;
     assert.equal(schema.type, "object", `${name} root type`);
     assert.equal(schema.anyOf, undefined, `${name} must not expose root anyOf`);
   }
-  assert.equal(tools.get("foundry_pack_build").executionMode, "sequential");
+  assert.equal(tools.get("pack_build").executionMode, "sequential");
 
-  const dslSchema = tools.get("foundry_dsl_compile").parameters;
+  const fetchSchema = tools.get("content_5e_fetch").parameters;
+  assert.equal(Value.Check(fetchSchema, { action: "search", kind: "monster", query: "成年红龙", source: "MM", limit: 10 }), true);
+  assert.equal(Value.Check(fetchSchema, { action: "search", kind: "spell", query: "火球", source: "XPHB", ruleset: "2024", limit: 15 }), true);
+  assert.equal(Value.Check(fetchSchema, { action: "search", kind: "monster", query: "dragon", limit: 31 }), false);
+
+  const dslSchema = tools.get("dsl_compile").parameters;
   assert.equal(
     Value.Check(dslSchema, {
       items: [{ identifier: "second-wind", kind: "feat", dslSource: "kind: feat\nactivities: []" }],
@@ -48,7 +53,7 @@ test("content-pack tools expose strict object root schemas and sequential execut
     "kind restricted to spell|feat",
   );
 
-  const packSchema = tools.get("foundry_pack_build").parameters;
+  const packSchema = tools.get("pack_build").parameters;
   assert.equal(
     Value.Check(packSchema, {
       moduleId: "arcane-all-classes",
@@ -73,7 +78,7 @@ test("content-pack tools expose strict object root schemas and sequential execut
 });
 
 test("content-pack tools are wired into foundry-tools, AgentHost, telemetry, and both foundry/mtcompat prep allowlists", () => {
-  const names = ["foundry_5etools_fetch", "foundry_dsl_compile", "foundry_pack_build"];
+  const names = ["content_5e_fetch", "dsl_compile", "pack_build"];
   const foundryToolNames = new Set(createFoundryTools({}).map((tool) => tool.name));
   const host = new AgentHost({ log() {} });
   const hostToolNames = new Set(host.buildTools().map((tool) => tool.name));
@@ -91,23 +96,36 @@ test("content-pack tools are wired into foundry-tools, AgentHost, telemetry, and
     assert.equal(combatFoundry.includes(name), false, `foundry combat excludes ${name}`);
     assert.equal(combatMtcompat.includes(name), false, `mtcompat combat excludes ${name}`);
   }
+  for (const retired of ["foundry_5etools_fetch", "foundry_dsl_compile", "foundry_pack_build"]) {
+    assert.equal(foundryToolNames.has(retired), false, `foundry-tools excludes ${retired}`);
+    assert.equal(prepFoundry.includes(retired), false, `foundry prep excludes ${retired}`);
+    assert.equal(prepMtcompat.includes(retired), false, `mtcompat prep excludes ${retired}`);
+  }
 
-  assert.equal(toolFamily("foundry_5etools_fetch"), "world.inspect");
-  assert.equal(toolFamily("foundry_dsl_compile"), "world.inspect");
-  assert.equal(toolFamily("foundry_pack_build"), "prep.content_publish");
-  assert.equal(sideEffectClass("foundry_5etools_fetch"), "read");
-  assert.equal(sideEffectClass("foundry_dsl_compile"), "read");
-  assert.equal(sideEffectClass("foundry_pack_build"), "world_write");
-  assert.equal(classifyTask({ shape: [{ family: toolFamily("foundry_pack_build"), count: 1 }] }), "prep.publish_content");
+  assert.equal(toolFamily("content_5e_fetch"), "world.inspect");
+  assert.equal(toolFamily("dsl_compile"), "world.inspect");
+  assert.equal(toolFamily("pack_build"), "prep.content_publish");
+  assert.equal(sideEffectClass("content_5e_fetch"), "read");
+  assert.equal(sideEffectClass("dsl_compile"), "read");
+  assert.equal(sideEffectClass("pack_build"), "world_write");
+  assert.equal(classifyTask({ shape: [{ family: toolFamily("pack_build"), count: 1 }] }), "prep.publish_content");
 });
 
-test("foundry_5etools_fetch runs search, spell, and class blueprint modes without an open browser", async () => {
+test("content_5e_fetch runs search (monster + class/subclass/spell with source filter), spell, and class blueprint modes without an open browser", async () => {
   const calls = [];
   const host = {
     getFoundryView: () => null,
   };
   const longText = "剑术大师说明。".repeat(120); // > 600 chars
   const [fetchTool] = createContentPackTools(host, {
+    searchMonsters: async (params) => {
+      calls.push({ fn: "searchMonsters", params });
+      return {
+        query: params.query,
+        total: 1,
+        results: [{ id: "adult-red-dragon|mm", en: "Adult Red Dragon", zh: "成年红龙", source: "MM", cr: "17", type: "dragon", size: "H" }],
+      };
+    },
     search5eContent: async (params) => {
       calls.push({ fn: "search5eContent", params });
       return { total: 1, results: [{ identifier: "fighter", name: "战士", enName: "Fighter", ruleset: "2024" }] };
@@ -185,18 +203,46 @@ test("foundry_5etools_fetch runs search, spell, and class blueprint modes withou
   assert.equal(invalidBranch.details.code, "INPUT_INVALID");
   assert.equal(calls.length, 0);
 
-  // 1) search
+  // Monster search requires non-empty query
+  const missingMonsterQuery = await fetchTool.execute("f-m-empty-1", { action: "search", kind: "monster" });
+  assert.equal(missingMonsterQuery.details.status, "rejected");
+  assert.equal(missingMonsterQuery.details.code, "INPUT_INVALID");
+  assert.equal(calls.length, 0);
+
+  const blankMonsterQuery = await fetchTool.execute("f-m-empty-2", { action: "search", kind: "monster", query: "   " });
+  assert.equal(blankMonsterQuery.details.status, "rejected");
+  assert.equal(blankMonsterQuery.details.code, "INPUT_INVALID");
+  assert.equal(calls.length, 0);
+
+  // 1a) search (monster)
+  const monsterRes = await fetchTool.execute("f-m-1", {
+    action: "search",
+    kind: "monster",
+    query: "  成年红龙 ",
+    source: " MM ",
+    limit: 5,
+  });
+  assert.equal(monsterRes.details.total, 1);
+  assert.equal(monsterRes.details.results[0].id, "adult-red-dragon|mm");
+  assert.equal(JSON.parse(monsterRes.content[0].text).results[0].zh, "成年红龙");
+  assert.deepEqual(calls[0], {
+    fn: "searchMonsters",
+    params: { query: "成年红龙", source: "MM", limit: 5 },
+  });
+
+  // 1b) search (class/spell with optional source)
   const searchRes = await fetchTool.execute("f-1", {
     action: "search",
     kind: "class",
     query: " 战士 ",
+    source: " XPHB ",
     ruleset: "2024",
     limit: 5,
   });
   assert.equal(searchRes.details.total, 1);
-  assert.deepEqual(calls[0], {
+  assert.deepEqual(calls[1], {
     fn: "search5eContent",
-    params: { kind: "class", query: "战士", ruleset: "2024", limit: 5 },
+    params: { kind: "class", query: "战士", source: "XPHB", ruleset: "2024", limit: 5 },
   });
 
   // 2) spell
@@ -219,7 +265,7 @@ test("foundry_5etools_fetch runs search, spell, and class blueprint modes withou
     ruleset: "2024",
     maxLevel: 5,
   });
-  assert.deepEqual(calls[2], {
+  assert.deepEqual(calls[3], {
     fn: "fetch5eClassBundle",
     params: {
       className: "Fighter",
@@ -240,7 +286,7 @@ test("foundry_5etools_fetch runs search, spell, and class blueprint modes withou
   assert.ok(classRes.details.features[1].plainText.endsWith("…"));
 });
 
-test("foundry_dsl_compile batch-compiles items offline and returns actionable diagnostics + optional reference", async () => {
+test("dsl_compile batch-compiles items offline and returns actionable diagnostics + optional reference", async () => {
   const [, dslTool] = createContentPackTools(
     {},
     {
@@ -320,7 +366,7 @@ test("foundry_dsl_compile batch-compiles items offline and returns actionable di
   assert.equal(largeBatch.details.results.length, 35);
 });
 
-test("foundry_pack_build (module_zip) builds a valid prep-fenced ZIP accepted by prepareLobbySourceFile and rejects path traversal or failed DSL", async (t) => {
+test("pack_build (module_zip) builds a valid prep-fenced ZIP accepted by prepareLobbySourceFile and rejects path traversal or failed DSL", async (t) => {
   const prepDir = mkdtempSync(path.join(os.tmpdir(), "arcane-pack-build-"));
   t.after(() => rmSync(prepDir, { recursive: true, force: true }));
 
@@ -514,7 +560,7 @@ test("foundry_pack_build (module_zip) builds a valid prep-fenced ZIP accepted by
   assert.equal(preparedFile.size, okRes.details.byteLength);
 });
 
-test("foundry_pack_build (world_items) enforces lobby rejection, input validation, GM readiness, and creates/updates world Items", async () => {
+test("pack_build (world_items) enforces lobby rejection, input validation, GM readiness, and creates/updates world Items", async () => {
   const baseDeps = {
     compileAutomationDsl: async ({ contentItem }) => ({
       ok: true,

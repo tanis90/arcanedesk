@@ -5,28 +5,22 @@ import { createMonsterTools } from "../src/main/monster-tools.js";
 import { createFoundryTools } from "../src/main/foundry-tools.js";
 import { AgentHost } from "../src/main/agent-host.js";
 import { activeToolNames, activeToolNamesForProfile } from "../src/main/foundry-tool-policy.js";
-import { sideEffectClass } from "../src/main/telemetry/task-taxonomy.js";
+import { sideEffectClass, toolFamily } from "../src/main/telemetry/task-taxonomy.js";
 
-test("monster tools schemas enforce strict object roots and parameter bounds", () => {
+test("monster_import schema enforces strict object root and parameter bounds (foundry_monster_search removed)", () => {
   const tools = new Map(createMonsterTools({}).map((tool) => [tool.name, tool]));
-  assert.equal(tools.has("foundry_monster_search"), true);
-  assert.equal(tools.has("foundry_monster_import"), true);
+  assert.equal(tools.size, 1);
+  assert.equal(tools.has("monster_import"), true);
+  assert.equal(tools.has("foundry_monster_search"), false);
+  assert.equal(tools.has("foundry_monster_import"), false);
 
-  const searchSchema = tools.get("foundry_monster_search").parameters;
-  const importSchema = tools.get("foundry_monster_import").parameters;
-  assert.equal(searchSchema.type, "object");
-  assert.equal(searchSchema.anyOf, undefined);
+  const importTool = tools.get("monster_import");
+  const importSchema = importTool.parameters;
   assert.equal(importSchema.type, "object");
   assert.equal(importSchema.anyOf, undefined);
-  assert.equal(tools.get("foundry_monster_import").executionMode, "sequential");
-
-  // Search schema checks
-  assert.equal(Value.Check(searchSchema, { query: "成年红龙" }), true);
-  assert.equal(Value.Check(searchSchema, { query: "Adult Red Dragon", source: "MM", limit: 10 }), true);
-  assert.equal(Value.Check(searchSchema, { query: "" }), false);
-  assert.equal(Value.Check(searchSchema, { query: "dragon", limit: 0 }), false);
-  assert.equal(Value.Check(searchSchema, { query: "dragon", limit: 31 }), false);
-  assert.equal(Value.Check(searchSchema, { query: "dragon", extra: true }), false);
+  assert.equal(importTool.executionMode, "sequential");
+  assert.match(importTool.description, /content_5e_fetch/);
+  assert.doesNotMatch(importTool.description, /foundry_monster_search/);
 
   // Import schema checks
   assert.equal(Value.Check(importSchema, { id: "adult-red-dragon|mm" }), true);
@@ -37,66 +31,42 @@ test("monster tools schemas enforce strict object roots and parameter bounds", (
   assert.equal(Value.Check(importSchema, { id: "goblin|mm", unknown: 1 }), false);
 });
 
-test("monster tools are wired into foundry-tools, AgentHost, telemetry, and both foundry/mtcompat prep allowlists", () => {
+test("monster_import is wired into foundry-tools, AgentHost, telemetry, and both foundry/mtcompat prep allowlists", () => {
   const foundryToolNames = new Set(createFoundryTools({}).map((tool) => tool.name));
-  assert.equal(foundryToolNames.has("foundry_monster_search"), true);
-  assert.equal(foundryToolNames.has("foundry_monster_import"), true);
+  assert.equal(foundryToolNames.has("monster_import"), true);
+  assert.equal(foundryToolNames.has("foundry_monster_search"), false);
+  assert.equal(foundryToolNames.has("foundry_monster_import"), false);
 
   const host = new AgentHost({ log() {} });
   const hostToolNames = new Set(host.buildTools().map((tool) => tool.name));
-  assert.equal(hostToolNames.has("foundry_monster_search"), true);
-  assert.equal(hostToolNames.has("foundry_monster_import"), true);
+  assert.equal(hostToolNames.has("monster_import"), true);
+  assert.equal(hostToolNames.has("foundry_monster_search"), false);
+  assert.equal(hostToolNames.has("foundry_monster_import"), false);
 
   // Allowlisted in prep for BOTH foundry and mtcompat, and excluded from combat.
   const prepFoundry = activeToolNamesForProfile("prep", "foundry");
   const prepMtcompat = activeToolNamesForProfile("prep", "mtcompat");
   const combatFoundry = activeToolNames("combat");
   const combatMtcompat = activeToolNamesForProfile("combat", "mtcompat");
-  for (const name of ["foundry_monster_search", "foundry_monster_import"]) {
-    assert.equal(prepFoundry.includes(name), true, `foundry prep includes ${name}`);
-    assert.equal(prepMtcompat.includes(name), true, `mtcompat prep includes ${name}`);
-    assert.equal(combatFoundry.includes(name), false, `foundry combat excludes ${name}`);
-    assert.equal(combatMtcompat.includes(name), false, `mtcompat combat excludes ${name}`);
+  assert.equal(prepFoundry.includes("monster_import"), true, "foundry prep includes monster_import");
+  assert.equal(prepMtcompat.includes("monster_import"), true, "mtcompat prep includes monster_import");
+  assert.equal(combatFoundry.includes("monster_import"), false, "foundry combat excludes monster_import");
+  assert.equal(combatMtcompat.includes("monster_import"), false, "mtcompat combat excludes monster_import");
+  for (const retired of ["foundry_monster_search", "foundry_monster_import"]) {
+    assert.equal(prepFoundry.includes(retired), false, `foundry prep excludes ${retired}`);
+    assert.equal(prepMtcompat.includes(retired), false, `mtcompat prep excludes ${retired}`);
   }
 
-  assert.equal(sideEffectClass("foundry_monster_search"), "read");
-  assert.equal(sideEffectClass("foundry_monster_import"), "world_write");
+  assert.equal(toolFamily("monster_import"), "combat.execute");
+  assert.equal(sideEffectClass("monster_import"), "world_write");
 });
 
-test("foundry_monster_search executes without an open Foundry page and validates blank query", async () => {
-  const searchCalls = [];
-  const host = {
-    getFoundryView: () => null,
-  };
-  const [searchTool] = createMonsterTools(host, {
-    searchMonsters: (params) => {
-      searchCalls.push(params);
-      return {
-        query: params.query,
-        total: 1,
-        results: [{ id: "adult-red-dragon|mm", en: "Adult Red Dragon", zh: "成年红龙", source: "MM", cr: "17", type: "dragon", size: "H" }],
-      };
-    },
-  });
-
-  const blank = await searchTool.execute("s0", { query: "   " });
-  assert.equal(blank.details.status, "rejected");
-  assert.equal(blank.details.code, "INPUT_INVALID");
-  assert.equal(searchCalls.length, 0);
-
-  const result = await searchTool.execute("s1", { query: "  成年红龙 ", source: " MM ", limit: 5 });
-  assert.deepEqual(searchCalls, [{ query: "成年红龙", source: "MM", limit: 5 }]);
-  assert.equal(result.details.total, 1);
-  assert.equal(result.details.results[0].id, "adult-red-dragon|mm");
-  assert.equal(JSON.parse(result.content[0].text).results[0].zh, "成年红龙");
-});
-
-test("foundry_monster_import validates id/name and open panel readiness before importing", async () => {
+test("monster_import validates id/name and open panel readiness before importing", async () => {
   let payloadCalls = 0;
   const host = {
     getFoundryView: () => null,
   };
-  const [, importTool] = createMonsterTools(host, {
+  const [importTool] = createMonsterTools(host, {
     importMonsterPayload: async () => { payloadCalls += 1; return {}; },
     buildFoundryImportScript: () => "async function (payloadJson) { return {}; }",
   });
@@ -116,12 +86,12 @@ test("foundry_monster_import validates id/name and open panel readiness before i
   assert.equal(noPanel.details.code, "CAPABILITY_UNAVAILABLE");
 });
 
-test("foundry_monster_import rejects mtcompat lobby/auth pages before payload fetch", async () => {
+test("monster_import rejects mtcompat lobby/auth pages before payload fetch", async () => {
   for (const kind of ["lobby", "auth"]) {
     const host = {
       lobbyClient: () => ({ classifyPanelUrl: () => ({ kind }) }),
     };
-    const [, importTool] = createMonsterTools(host, {
+    const [importTool] = createMonsterTools(host, {
       importMonsterPayload: async () => { throw new Error("should not run"); },
       buildFoundryImportScript: () => "async function () {}",
     });
@@ -131,7 +101,7 @@ test("foundry_monster_import rejects mtcompat lobby/auth pages before payload fe
   }
 });
 
-test("foundry_monster_import executes payload conversion + page script on Foundry /game and mtcompat play.html", async () => {
+test("monster_import executes payload conversion + page script on Foundry /game and mtcompat play.html", async () => {
   for (const profileId of ["foundry", "mtcompat"]) {
     const inspectedCalls = [];
     const evaluatedExpressions = [];
@@ -144,7 +114,7 @@ test("foundry_monster_import executes payload conversion + page script on Foundr
       currentBrowserBinding: () => ({ getMyView: () => ({ webContents: fakeWebContents }) }),
       withBrowserLease: async (_kind, _signal, fn) => { leaseCount += 1; return fn(); },
     };
-    const [, importTool] = createMonsterTools(host, {
+    const [importTool] = createMonsterTools(host, {
       importMonsterPayload: async (params) => {
         payloadCalls.push(params);
         return {
@@ -197,7 +167,7 @@ test("foundry_monster_import executes payload conversion + page script on Foundr
   }
 });
 
-test("foundry_monster_import reports indeterminate on timeout/navigation and rejects when page not ready", async () => {
+test("monster_import reports indeterminate on timeout/navigation and rejects when page not ready", async () => {
   const baseDeps = {
     importMonsterPayload: async () => ({
       actorData: { name: "Goblin", type: "npc" },
@@ -212,7 +182,7 @@ test("foundry_monster_import reports indeterminate on timeout/navigation and rej
   };
 
   // Not ready / non-GM
-  const [, notReadyTool] = createMonsterTools(baseHost, {
+  const [notReadyTool] = createMonsterTools(baseHost, {
     ...baseDeps,
     inspectPage: async () => ({ ok: true, state: { ready: true, gm: false } }),
   });
@@ -221,7 +191,7 @@ test("foundry_monster_import reports indeterminate on timeout/navigation and rej
   assert.equal(notReady.details.code, "PAGE_NOT_READY");
 
   // Timeout -> indeterminate
-  const [, timeoutTool] = createMonsterTools(baseHost, {
+  const [timeoutTool] = createMonsterTools(baseHost, {
     ...baseDeps,
     inspectPage: async () => ({ ok: true, state: { ready: true, gm: true } }),
     evaluate: async () => ({ status: "timeout", timeoutMs: 60_000 }),
@@ -231,7 +201,7 @@ test("foundry_monster_import reports indeterminate on timeout/navigation and rej
   assert.equal(timedOut.details.code, "TIMEOUT");
 
   // Navigated -> indeterminate
-  const [, navTool] = createMonsterTools(baseHost, {
+  const [navTool] = createMonsterTools(baseHost, {
     ...baseDeps,
     inspectPage: async () => ({ ok: true, state: { ready: true, gm: true } }),
     evaluate: async () => ({ status: "navigated", url: "http://localhost:30000/join" }),

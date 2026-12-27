@@ -1,6 +1,6 @@
 ---
 name: arcane-cli-actor
-description: "用 arcanedesk-cli 在标准 Foundry 游戏页（/game，profile=foundry）或奥法地图受信 play.html（profile=mtcompat）上做内容发现与人物操作：content-search、compendium-browse、advancement-plan、actor-create/read/edit/grant-items/advance、image-apply，browse→plan→advance 车卡链、spellBudget/fullList/autoGrantedSpells/subclassUuid、NPC 与 PC 路由、equipped: true 与头像快速回退。当用户要“找规则内容/物品/法术”“建角色卡”“给角色升级/加物品/改角色卡”“换头像”时使用。先读 arcane-cli-shared。"
+description: "用 arcanedesk-cli 在标准 Foundry 游戏页（/game，profile=foundry）或奥法地图受信 play.html（profile=mtcompat）上做内容发现与人物操作：content-search、compendium-browse、advancement-plan、content-5e-fetch（--action search --kind monster）、monster-import、actor-create/read/edit/grant-items/advance、image-apply，browse→plan→advance 车卡链、spellBudget/fullList/autoGrantedSpells/subclassUuid、NPC 与 PC 路由、equipped: true 与头像快速回退。当用户要“找规则内容/物品/法术”“导入官方/非 SRD 怪物”“建角色卡”“给角色升级/加物品/改角色卡”“换头像”时使用。先读 arcane-cli-shared。"
 requires-cli: ">=0.3.1"
 ---
 
@@ -14,11 +14,11 @@ requires-cli: ">=0.3.1"
 arcanedesk-cli content-search --json-file search.json [--out result.json] [--target-url <page-url>]
 arcanedesk-cli compendium-browse --json-file browse.json [--out result.json] [--target-url <page-url>]
 arcanedesk-cli advancement-plan --json-file plan-input.json [--out plan.json] [--target-url <page-url>]
-arcanedesk-cli monster-search --query "<中英文怪物名>" [--source <书目>] [--limit 10]
+arcanedesk-cli content-5e-fetch --action search --kind monster --query "<中英文怪物名>" [--source <书目>] [--limit 10]
 arcanedesk-cli monster-import --json-file monster.json --yes [--out receipt.json] [--target-url <page-url>]
 ```
 
-`monster.json`（官方/非 SRD 怪物导入：先 `monster-search` 查本地双语索引拿 `id`/`name`/`source`，再 `monster-import` 确定性建 dnd5e 5.x Actor + `Activities` + `actorLink: false`，双端通用；仅原创/未收录时才手搓空白 NPC）：
+`monster.json`（官方/非 SRD 怪物导入：先 `content-5e-fetch --action search --kind monster`（或 `--json-file`）查本地双语索引拿 `id`/`name`/`source`，再 `monster-import` 确定性建 dnd5e 5.x Actor + `Activities` + `actorLink: false`，双端通用；仅原创/未收录时才手搓空白 NPC）：
 
 ```json
 { "name": "眼魔", "source": "MM", "targetFolder": "怪物库", "overrides": { "name": "深渊眼魔" } }
@@ -212,15 +212,15 @@ arcanedesk-cli image-apply --json-file image.json --yes [--allow-root <dir>] [--
 - 自建或补全非 SRD 怪物的攻击/豁免/反应等 `system.activities` 结构见 `arcane-item-update/references/dnd5e-activity-eval.md`（一次 `createEmbeddedDocuments("Item", [...])` 成型，不要花十几步 `browser_evaluate`/`page-eval` 翻合集怪物逆向）。
 - `SetField`（`traits.dr/di/ci/languages.value` 写数组、读 `Array.from`）、`ac.calc: "flat"`、`skills.<key>.ability` 等见 [references/dnd5e-data-pitfalls.md](references/dnd5e-data-pitfalls.md)。
 
-### 官方/非 SRD 怪物导入（`foundry_monster_search` → `foundry_monster_import`）
+### 官方/非 SRD 怪物导入（`content_5e_fetch` → `monster_import`）
 
 当 DM 点名已有的官方 D&D 5e 怪物（尤其是世界 `dnd5e.monsters` 合集里没有的非 SRD 怪物，如“眼魔 / Beholder”、“枭熊 / Owlbear”变体等）时，**先检索导入，不要手搓**：
 
-1. **查索引**：调用 `foundry_monster_search({ query })`（本地双语索引秒级命中，中英文名均可），从结果中确认 `id` / `name` 与 `source`（如 `MM`、`MPMM`）。
-2. **一键导入**：调用 `foundry_monster_import({ id | name, source?, targetFolder?, overrides? })`：
+1. **查索引**：调用 `content_5e_fetch({ action: "search", kind: "monster", query, source?, limit? })`（本地双语索引秒级命中，中英文名均可），从结果中确认 `id` / `name` 与 `source`（如 `MM`、`MPMM`）。
+2. **一键导入**：调用 `monster_import({ id | name, source?, targetFolder?, overrides? })`：
    - 工具自动拉取数据（支持中文优先、英文自动回退），在 Foundry 与 mtcompat 双端确定性构建 dnd5e 5.x 原生 `Actor` + 完整 `system.activities` 动作项，并默认 `prototypeToken.actorLink: false`（不链接原型，适合多次拖放遭遇）。
    - 需要微调名字、HP、AC 或归类文件夹时，直接通过 `targetFolder` 与 `overrides` 传入，无需二次裸 JS 重建。
-3. **何时才手搓**：仅当怪物为**原创/自制（homebrew）**，或 `foundry_monster_search` 确认官方源未收录时，才新建空白 NPC 并按 `arcane-item-update/references/dnd5e-activity-eval.md` 手工构建。
+3. **何时才手搓**：仅当怪物为**原创/自制（homebrew）**，或 `content_5e_fetch`（`action: "search", kind: "monster"`）确认官方源未收录时，才新建空白 NPC 并按 `arcane-item-update/references/dnd5e-activity-eval.md` 手工构建。
 
 ## 最小建档示例
 
@@ -377,6 +377,6 @@ Actor 应用会同时更新 `actor.img` 与原型 Token，启用 ring 时同步 
 
 ## 领域速查
 
-- 命令：`content-search`、`compendium-browse`、`advancement-plan`、`actor-create`、`actor-read`、`actor-edit`、`actor-grant-items`、`actor-advance`、`image-apply`（Foundry 与奥法地图双端通用）。
+- 命令：`content-search`、`compendium-browse`、`advancement-plan`、`content-5e-fetch`（`--action search --kind monster`）、`monster-import`、`actor-create`、`actor-read`、`actor-edit`、`actor-grant-items`、`actor-advance`、`image-apply`（Foundry 与奥法地图双端通用）。
 - 车卡顺序：`compendium-browse class` → `compendium-browse race` → `advancement-plan`（带 `raceUuid`）→ `actor-advance`（`choices.bySlot`）；子职业两次调用。
 - NPC 要 `equipped: true` 时用 `page-eval --script-file` 授予并 `updateEmbeddedDocuments("Item", ...)`；头像无画库时直接回退 `icons/svg/mystery-man.svg` 等内置图标，**不去 GitHub 找 `arcane-assets`**。

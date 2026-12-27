@@ -94,7 +94,7 @@ export const CANONICAL_CLASSES: readonly CanonicalClassMeta[] = [
   {
     identifier: "warlock",
     enName: "Warlock",
-    zhNames: ["邪术师", "契术师"],
+    zhNames: ["邪术师", "契术师", "魔契师"],
     fileName: "class-warlock.json",
     defaultPrimaryAbility: { value: ["cha"], all: true },
     icon: "icons/svg/eye.svg",
@@ -588,7 +588,11 @@ export const DAMAGE_TYPE_MAP: Readonly<Record<string, string>> = {
   雷鸣: "thunder",
 };
 
-const RULESET_2024_SOURCES = new Set(["XPHB", "XDMG", "XMM", "EFA", "FRHOF"]);
+const RULESET_2024_SOURCES = new Set(["XPHB", "XDMG", "XMM", "EFA", "FRHOF", "FRAIF", "RHW", "AU"]);
+
+export function is2024Source(source: string | undefined): boolean {
+  return RULESET_2024_SOURCES.has(String(source ?? "").trim().toUpperCase());
+}
 
 export function inferRulesetFromRecord(record: { source?: string; edition?: string; srd52?: boolean; basicRules2024?: boolean }): Ruleset {
   const edition = String(record?.edition ?? "").trim().toLowerCase();

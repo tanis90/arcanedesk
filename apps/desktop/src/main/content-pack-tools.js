@@ -1,9 +1,9 @@
-// content-pack-tools.js — 5etools 职业/法术拉取、自动化 DSL 离线批量编译、以及 Foundry v13 合集包 / 世界物品构建工具。
+// content-pack-tools.js — 5etools 怪物/职业/法术拉取、自动化 DSL 离线批量编译、以及 Foundry v13 合集包 / 世界物品构建工具。
 //
 // 三个 prep 模式工具（foundry 与 mtcompat 双档位激活）：
-// - foundry_5etools_fetch: 只读（search / spell / class 三态），返回高信噪比蓝图，无需页面就绪。
-// - foundry_dsl_compile: 只读离线批量编译器，返回 1-turn 自纠错 diagnostics 或精简通过摘要。
-// - foundry_pack_build: sequential 构建工具，支持 module_zip（在 prep 目录生成 LevelDB Module .zip，
+// - content_5e_fetch: 只读（search [monster/class/subclass/spell] / spell / class 三态），返回高信噪比检索或蓝图，无需页面就绪。
+// - dsl_compile: 只读离线批量编译器，返回 1-turn 自纠错 diagnostics 或精简通过摘要。
+// - pack_build: sequential 构建工具，支持 module_zip（在 prep 目录生成 LevelDB Module .zip，
 //   可直接交给 map_lobby_import_start({ sourcePath, expectedKind: "collection" })）与 world_items
 //   （经 GM 就绪校验后在当前活跃的 Foundry /game 或 mtcompat play.html 创建/更新自动化物品）。
 import { createHash } from "node:crypto";
@@ -17,6 +17,7 @@ import { jsonSafe } from "./json-safe.js";
 
 const AUTOMATION_COMPILER_PACKAGE = /** @type {string} */ ("@arcanedesk/automation-compiler");
 const CONTENT_5ETOOLS_PACKAGE = /** @type {string} */ ("@arcanedesk/content-5etools");
+const MONSTER_5ETOOLS_PACKAGE = /** @type {string} */ ("@arcanedesk/monster-5etools");
 
 const MODULE_ID_RE = /^[a-z0-9][a-z0-9_-]*$/;
 const FOUNDRY_ID_RE = /^[A-Za-z0-9]{16}$/;
@@ -29,6 +30,8 @@ const PAGE_IMPORT_TIMEOUT_MS = 60_000;
 let cachedCompilerModulePromise = null;
 /** @type {Promise<any> | null} */
 let cachedContentModulePromise = null;
+/** @type {Promise<any> | null} */
+let cachedMonsterModulePromise = null;
 
 /** @template {import("typebox").TProperties} P @param {P} properties */
 const exact = (properties) => Type.Object(properties, { additionalProperties: false });
@@ -82,13 +85,29 @@ function defineTool(definition) {
 
 // ---- Schemas ----
 
+const sourceBookSchema = Type.String({
+  minLength: 1,
+  maxLength: 64,
+  description: "Optional 5etools source book code (e.g. 'MM', 'XMM', 'XPHB', 'PHB', 'XGE', 'TCE').",
+});
+
 const fetchParamsContract = Type.Union([
   exact({
     action: Type.Literal("search"),
-    kind: Type.Union([Type.Literal("class"), Type.Literal("subclass"), Type.Literal("spell")], {
-      description: "5etools content category to search ('class', 'subclass', or 'spell').",
-    }),
-    query: Type.Optional(Type.String({ minLength: 1, maxLength: 200, description: "Optional Chinese or English keyword filter." })),
+    kind: Type.Union(
+      [Type.Literal("monster"), Type.Literal("class"), Type.Literal("subclass"), Type.Literal("spell")],
+      {
+        description: "5etools content category to search ('monster', 'class', 'subclass', or 'spell').",
+      },
+    ),
+    query: Type.Optional(
+      Type.String({
+        minLength: 1,
+        maxLength: 200,
+        description: "Chinese or English keyword filter (required when kind='monster').",
+      }),
+    ),
+    source: Type.Optional(sourceBookSchema),
     className: Type.Optional(Type.String({ minLength: 1, maxLength: 120, description: "Optional parent class filter (for subclass or class spell search)." })),
     ruleset: Type.Optional(rulesetSchema),
     limit: Type.Optional(Type.Integer({ minimum: 1, maximum: 30, description: "Maximum results to return (1..30)." })),
@@ -96,7 +115,7 @@ const fetchParamsContract = Type.Union([
   exact({
     action: Type.Literal("spell"),
     name: Type.String({ minLength: 1, maxLength: 200, description: "Chinese or English spell name (e.g. '火球术', 'Fireball')." }),
-    source: Type.Optional(Type.String({ minLength: 1, maxLength: 64, description: "Optional 5etools source code (e.g. 'XPHB', 'PHB', 'XGE', 'TCE')." })),
+    source: Type.Optional(sourceBookSchema),
     ruleset: Type.Optional(rulesetSchema),
   }),
   exact({
@@ -156,7 +175,7 @@ const packDslOverrideSchema = exact({
   identifier: Type.String({
     minLength: 1,
     maxLength: 128,
-    description: "Exact feature or spell identifier from foundry_5etools_fetch, or a custom identifier when standalone { kind, name } are provided.",
+    description: "Exact feature or spell identifier from content_5e_fetch, or a custom identifier when standalone { kind, name } are provided.",
   }),
   dslSource: Type.String({
     minLength: 1,
@@ -237,6 +256,21 @@ async function resolveContentExport(deps, key) {
   const mod = await cachedContentModulePromise;
   if (typeof mod?.[key] !== "function") {
     throw new Error(`CAPABILITY_UNAVAILABLE: ${CONTENT_5ETOOLS_PACKAGE} does not export ${key}`);
+  }
+  return mod[key];
+}
+
+async function resolveMonsterExport(deps, key) {
+  if (typeof deps?.[key] === "function") return deps[key];
+  if (!cachedMonsterModulePromise) {
+    cachedMonsterModulePromise = import(MONSTER_5ETOOLS_PACKAGE).catch((error) => {
+      cachedMonsterModulePromise = null;
+      throw error;
+    });
+  }
+  const mod = await cachedMonsterModulePromise;
+  if (typeof mod?.[key] !== "function") {
+    throw new Error(`CAPABILITY_UNAVAILABLE: ${MONSTER_5ETOOLS_PACKAGE} does not export ${key}`);
   }
   return mod[key];
 }
@@ -328,7 +362,7 @@ function flatten5eEntries(entries) {
   return "";
 }
 
-// ---- Blueprint Projections for foundry_5etools_fetch ----
+// ---- Blueprint Projections for content_5e_fetch ----
 
 export function projectSpellBlueprint(raw, fallback = {}) {
   const record = raw && typeof raw === "object" ? raw : {};
@@ -971,7 +1005,7 @@ function identifierOfDoc(doc) {
 }
 
 /**
- * Core compilation pipeline shared by Desktop `foundry_pack_build` and CLI `pack-build`
+ * Core compilation pipeline shared by Desktop `pack_build` and CLI `pack-build`
  * across both `module_zip` and `world_items` modes.
  */
 export async function preparePackBuildArtifacts(params, deps = {}, options = {}) {
@@ -1201,7 +1235,7 @@ export async function preparePackBuildArtifacts(params, deps = {}, options = {})
               message: `dslOverrides identifier "${rawId}" does not match any fetched class feature or spell, and standalone { kind, name } metadata was not supplied.`,
               allowedValues: [...baselineByIdentifier.keys()],
               fixHint:
-                "Pass an exact identifier from foundry_5etools_fetch, add the missing class/spell to classes/spells, or provide standalone { kind: 'feat'|'spell', name: '...' } on the dslOverrides entry.",
+                "Pass an exact identifier from content_5e_fetch, add the missing class/spell to classes/spells, or provide standalone { kind: 'feat'|'spell', name: '...' } on the dslOverrides entry.",
             },
           ],
         });
@@ -1509,6 +1543,7 @@ async function runWithBrowserLease(host, signal, operation) {
  * Definitions are mode-independent; activation belongs to `foundry-tool-policy.js`.
  * @param {any} host
  * @param {{
+ *   searchMonsters?: (params: any) => Promise<any> | any,
  *   search5eContent?: (params: any, options?: any) => Promise<any> | any,
  *   fetch5eSpell?: (params: any, options?: any) => Promise<any>,
  *   fetch5eClassBundle?: (params: any, options?: any) => Promise<any>,
@@ -1528,26 +1563,45 @@ export function createContentPackTools(host, deps = {}) {
   const getWorldItemsScript = deps.buildWorldItemsScript ?? buildWorldItemsUpsertScript;
 
   const fiveEToolsFetch = defineTool({
-    name: "foundry_5etools_fetch",
-    label: "Fetch 5etools Class/Spell Blueprint",
+    name: "content_5e_fetch",
+    label: "Fetch 5etools Content & Blueprints",
     description:
-      "Read-only 5etools D&D 5e (2014/2024, Chinese + English) lookup requiring no open Foundry page. " +
+      "Read-only 5etools D&D 5e (2014/2024, Chinese + English) lookup requiring no open VTT page. " +
       "Three modes via `action`: " +
-      "(1) 'search': { action:'search', kind:'class'|'subclass'|'spell', query?, className?, ruleset?:'2014'|'2024', limit?:1..30 } -> fast catalog discovery; " +
+      "(1) 'search': { action:'search', kind:'monster'|'class'|'subclass'|'spell', query?, source?, className?, ruleset?:'2014'|'2024', limit?:1..30 } -> fast monster & catalog discovery (when kind='monster', query is required and returns { query, total, results: [{ id, en, zh, source, cr, type, size }] } for monster_import); " +
       "(2) 'spell': { action:'spell', name, source?, ruleset? } -> full spell blueprint ({ identifier, name, enName, zhName, source, ruleset, level, school, time, range, duration, components, spellClasses, plainText }); " +
       "(3) 'class': { action:'class', className, subclassNames?, ruleset?, maxLevel?:1..20 } -> token-efficient class + subclass blueprint ({ identifier, hd, saves, spellcasting, ruleset, features[] } with each feature's identifier, level, consumes, and plainText truncated to 600 chars). " +
-      "Use the returned exact `identifier` values in `foundry_dsl_compile` and `foundry_pack_build`.",
+      "Use the returned exact `identifier` values in `dsl_compile` and `pack_build`, or monster `id` in `monster_import`.",
     parameters: fetchParamsContract,
     execute: async (_toolCallId, params, signal) => {
       try {
         if (params.action === "search") {
-          const search5eContent = await resolveContentExport(deps, "search5eContent");
           const query = nonEmptyTrimmed(params.query);
+          const source = nonEmptyTrimmed(params.source);
+          if (params.kind === "monster") {
+            if (!query) {
+              return textResult({
+                status: "rejected",
+                code: "INPUT_INVALID",
+                message: "query is required and must not be blank when kind is 'monster'.",
+              });
+            }
+            const searchMonsters = await resolveMonsterExport(deps, "searchMonsters");
+            const result = await searchMonsters({
+              query: query || "",
+              ...(source ? { source } : {}),
+              ...(params.limit !== undefined ? { limit: params.limit } : {}),
+            });
+            return textResult(result);
+          }
+
+          const search5eContent = await resolveContentExport(deps, "search5eContent");
           const className = nonEmptyTrimmed(params.className);
           const result = await search5eContent(
             {
               kind: params.kind,
               ...(query ? { query } : {}),
+              ...(source ? { source } : {}),
               ...(className ? { className } : {}),
               ...(params.ruleset ? { ruleset: params.ruleset } : {}),
               ...(params.limit !== undefined ? { limit: params.limit } : {}),
@@ -1628,7 +1682,7 @@ export function createContentPackTools(host, deps = {}) {
   });
 
   const dslCompile = defineTool({
-    name: "foundry_dsl_compile",
+    name: "dsl_compile",
     label: "Compile & Validate Automation DSL Batch",
     description:
       "Read-only offline batch compiler and validator for Foundry v13 dnd5e 5.x + Midi-QOL Automation DSL. " +
@@ -1642,7 +1696,7 @@ export function createContentPackTools(host, deps = {}) {
         return textResult({
           status: "rejected",
           code: "INPUT_INVALID",
-          message: "Invalid foundry_dsl_compile arguments; supply a non-empty items array (entries with identifier, kind, and dslSource).",
+          message: "Invalid dsl_compile arguments; supply a non-empty items array (entries with identifier, kind, and dslSource).",
         });
       }
       for (const entry of params.items) {
@@ -1650,7 +1704,7 @@ export function createContentPackTools(host, deps = {}) {
           return textResult({
             status: "rejected",
             code: "INPUT_INVALID",
-            message: "Every item in foundry_dsl_compile must have non-empty identifier and dslSource.",
+            message: "Every item in dsl_compile must have non-empty identifier and dslSource.",
           });
         }
       }
@@ -1668,8 +1722,8 @@ export function createContentPackTools(host, deps = {}) {
   });
 
   const packBuild = defineTool({
-    name: "foundry_pack_build",
-    label: "Build Foundry Automation Pack or World Items",
+    name: "pack_build",
+    label: "Build Automation Pack or World Items",
     description:
       "Fetch 5etools classes/subclasses/spells, apply compiled Automation DSL overrides (`dslOverrides`), and output either: " +
       "(1) `targetMode: 'module_zip'` (default): builds a Foundry v13 LevelDB Module `.zip` inside the prep directory and returns `sourcePath` ready for `map_lobby_import_start({ sourcePath, expectedKind: 'collection' })` plus `packIdsForCampaign` (`user-<moduleId>.<pack>`); " +
@@ -1682,7 +1736,7 @@ export function createContentPackTools(host, deps = {}) {
         return textResult({
           status: "rejected",
           code: "INPUT_INVALID",
-          message: "Invalid foundry_pack_build parameters; check field types, limits, and allowed keys.",
+          message: "Invalid pack_build parameters; check field types, limits, and allowed keys.",
         });
       }
       if (signal?.aborted) {
@@ -1815,7 +1869,7 @@ export function createContentPackTools(host, deps = {}) {
           status: "rejected",
           code: "PROFILE_MISMATCH",
           message:
-            "foundry_pack_build with targetMode='world_items' requires an active Foundry /game or mt-compat play.html page; lobby and login pages are not supported. Use targetMode='module_zip' to build a lobby collection ZIP.",
+            "pack_build with targetMode='world_items' requires an active Foundry /game or mt-compat play.html page; lobby and login pages are not supported. Use targetMode='module_zip' to build a lobby collection ZIP.",
         });
       }
 

@@ -1,12 +1,12 @@
 # 机制 DSL 速查表（`cleanRoomFeature` / `cleanRoomSpell` 一页通）
 
-> **严禁用 `grep`/`powershell`/`read` 翻找编译器源码（用户环境无源码目录）**；本速查表已涵盖全部常用原语，不确定时直接调一次 `foundry_dsl_compile` 看结构化 `diagnostics.fixHint` / `allowedValues` 即可 1 轮修正。
+> **严禁用 `grep`/`powershell`/`read` 翻找编译器源码（用户环境无源码目录）**；本速查表已涵盖全部常用原语，不确定时直接调一次 `dsl_compile`（CLI：`arcanedesk-cli dsl-compile`）看结构化 `diagnostics.fixHint` / `allowedValues` 即可 1 轮修正。
 
-传给 `foundry_dsl_compile`（`items[].dslSource`）与 `foundry_pack_build`（`dslOverrides[].dslSource`）的每一项都是**自包含 ESM 模块源码**：从 `"@arcanedesk/spell-compiler/dsl"` 按需 `import` 原语，并用 `export default cleanRoomFeature({...})` 或 `export default cleanRoomSpell({...})` 导出定义。
+传给 `dsl_compile`（CLI：`dsl-compile`，`items[].dslSource`）与 `pack_build`（CLI：`pack-build`，`dslOverrides[].dslSource`）的每一项都是**自包含 ESM 模块源码**：从 `"@arcanedesk/spell-compiler/dsl"` 按需 `import` 原语，并用 `export default cleanRoomFeature({...})` 或 `export default cleanRoomSpell({...})` 导出定义。
 
 ## 5 条黄金铁律（防 99% 编译报错）
 
-1. **`id` 必须与目标条目 `identifier` 逐字一致**：必须原样照抄 `foundry_5etools_fetch` 返回的 `identifier`（如 `"second-wind"`、`"action-surge"`、`"thunderwave"`），否则 `dslOverrides` 无法匹配合并。
+1. **`id` 必须与目标条目 `identifier` 逐字一致**：必须原样照抄 `content_5e_fetch`（CLI：`content-5e-fetch`）返回的 `identifier`（如 `"second-wind"`、`"action-surge"`、`"thunderwave"`），否则 `dslOverrides` 无法匹配合并。
 2. **纯数据 DSL，严禁出现 Foundry / Midi-QOL / DAE 裸字符串**：禁止写 `"@mod"`、`"@item"`、`"system.attributes.ac.value"`、`"flags.midi-qol..."`、`"mwak"`/`"rwak"`/`"msak"`/`"rsak"` 或原生 ActiveEffect 的 `key`/`mode`！属性、熟练、等级与特质骰一律用值表达式：`spellcastingModifier()`、`abilityModifier("wis")`、`proficiencyBonus()`、`classLevel("fighter")`、`scaleValue("fighter", "combat-superiority-dice")`；固定数值在公式与修饰器中一律包 `constant(n)`（如 `grantArmorClassBonus(constant(2))`）。
 3. **`support` 契约严守 `full` / `simplified` 配对**：机制 100% 覆盖写 `{ level: "full", omissions: [] }`；凡有叙事或边缘条件交由 DM 裁定，写 `{ level: "simplified", omissions: ["简述交由 DM 裁定的条款"] }`（**`"simplified"` 的 `omissions` 必须非空！** `"full"` 的 `omissions` 必须为空数组 `[]`）。
 4. **`whileSpellActive()` 与 `contract.lifetime` 必须匹配**：只有 `contract.lifetime` 非瞬时（如 `spellLifetime(duration(1, "minutes"))`、`concentration(duration(1, "minutes"))`、`featureLifetime(duration(1, "minutes"))`）时，Effect 才能用 `lifecycle: whileSpellActive()`。若契约是 `instant()`，Effect 必须显式指定 `lifecycle: duration(1, "rounds")` 或 `untilTrigger(trigger("turn-end", { subject: "effect-target" }))`。

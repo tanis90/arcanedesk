@@ -26,6 +26,14 @@ export {
 } from "./mappings.js";
 
 export {
+  getContentIndex,
+  resolveClassIndexEntry,
+  resolveSpellIndexEntry,
+  resolveSubclassIndexEntry,
+  searchLocalContentIndex,
+} from "./content-index.js";
+
+export {
   DEFAULT_BASE_URLS,
   fetch5eClassBundle,
   fetch5eSpell,
@@ -52,6 +60,10 @@ export type {
   Compile5eSpellOptions,
   CompiledClassBundleResult,
   CompiledClassBundleSummary,
+  ContentIndexClassEntry,
+  ContentIndexEntry,
+  ContentIndexSpellEntry,
+  ContentIndexSubclassEntry,
   ContentKind,
   Fetch5eClassBundleInput,
   Fetch5eSpellInput,

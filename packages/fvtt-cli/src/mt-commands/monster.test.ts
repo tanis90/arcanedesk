@@ -8,8 +8,6 @@ import {
   createMonsterImportFoundryHandler,
   createMonsterImportMtHandler,
   parseMonsterImportInput,
-  parseMonsterSearchInput,
-  registerMonsterSearchCommand,
 } from "./monster.js";
 import { classifyUrl } from "../page-profile.js";
 import type { PageTarget } from "../page-target.js";
@@ -160,82 +158,6 @@ afterEach(async () => {
     const dir = tempDirs.pop()!;
     await rm(dir, { recursive: true, force: true }).catch(() => {});
   }
-});
-
-describe("monster-search", () => {
-  it("finds monsters by Chinese alias and English query offline", async () => {
-    const out = captureStdout();
-    const program = new Command();
-    registerMonsterSearchCommand(program);
-
-    await program.parseAsync(["node", "cli", "monster-search", "--query", "噬脑怪"]);
-    const zhResp = out.lastJson();
-    expect(zhResp.ok).toBe(true);
-    expect(zhResp.meta?.action).toBe("monster-search");
-    expect(zhResp.meta?.offline).toBe(true);
-    expect(zhResp.data.total).toBeGreaterThan(0);
-    expect(
-      zhResp.data.results.some((hit: any) => hit.en === "Intellect Devourer")
-    ).toBe(true);
-
-    out.lines.length = 0;
-    await program.parseAsync([
-      "node",
-      "cli",
-      "monster-search",
-      "--query",
-      "Goblin",
-      "--source",
-      "MM",
-      "--limit",
-      "3",
-    ]);
-    const enResp = out.lastJson();
-    expect(enResp.ok).toBe(true);
-    expect(enResp.data.results.length).toBeLessThanOrEqual(3);
-    expect(enResp.data.results.length).toBeGreaterThan(0);
-    expect(enResp.data.results.every((hit: any) => hit.source === "MM")).toBe(true);
-  });
-
-  it("supports --json-file and --out artifact output", async () => {
-    const tmp = await mkdtemp(path.join(os.tmpdir(), "arcanedesk-monster-search-"));
-    tempDirs.push(tmp);
-    const payloadFile = path.join(tmp, "query.json");
-    const outFile = path.join(tmp, "results.json");
-    await writeFile(
-      payloadFile,
-      JSON.stringify({ query: "Mind Flayer", source: "MM", limit: 2 }),
-      "utf8"
-    );
-
-    const out = captureStdout();
-    const program = new Command();
-    registerMonsterSearchCommand(program);
-
-    await program.parseAsync([
-      "node",
-      "cli",
-      "monster-search",
-      "--json-file",
-      payloadFile,
-      "--out",
-      outFile,
-    ]);
-    const resp = out.lastJson();
-    expect(resp.ok).toBe(true);
-    expect(resp.data.results.some((hit: any) => hit.en === "Mind Flayer")).toBe(true);
-    expect(resp.data.artifact).toBeDefined();
-
-    const written = JSON.parse(await readFile(outFile, "utf8"));
-    expect(written.query).toBe("Mind Flayer");
-    expect(written.results.length).toBeLessThanOrEqual(2);
-  });
-
-  it("rejects missing query with INPUT_INVALID", async () => {
-    await expect(parseMonsterSearchInput({})).rejects.toMatchObject({
-      code: "INPUT_INVALID",
-    });
-  });
 });
 
 describe("monster-import guards and input parsing", () => {

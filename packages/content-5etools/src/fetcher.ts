@@ -2,12 +2,18 @@ import { createHash } from "node:crypto";
 import { mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import {
+  resolveClassIndexEntry,
+  resolveSpellIndexEntry,
+  resolveSubclassIndexEntry,
+  searchLocalContentIndex,
+} from "./content-index.js";
 import { toSlugIdentifier } from "./ids.js";
 import {
   inferRulesetFromRecord,
+  is2024Source,
   lookupCanonicalClass,
   mapCasterProgression,
-  matchesRuleset,
   maxSpellSlotLevelForProgression,
   resolveClassIdentifier,
 } from "./mappings.js";
@@ -21,6 +27,7 @@ import {
   renderEntriesToHtml,
 } from "./tags.js";
 import type {
+  ContentIndexSubclassEntry,
   Fetch5eClassBundleInput,
   Fetch5eSpellInput,
   Fetched5eClassBundle,
@@ -29,7 +36,6 @@ import type {
   ResolvedFeatureSummary,
   ResolvedSubclassBundle,
   Ruleset,
-  Search5eContentHit,
   Search5eContentInput,
   Search5eContentResult,
   SubclassAdditionalSpellGroup,
@@ -240,23 +246,6 @@ function resolveSpellClassesForRecord(
   return [...classes].sort();
 }
 
-function scoreQueryMatch(query: string, candidates: Array<string | undefined>): number {
-  const q = query.trim().toLowerCase();
-  if (!q) return 1;
-  const qSlug = toSlugIdentifier(q);
-  let best = 0;
-  for (const raw of candidates) {
-    if (!raw) continue;
-    const c = raw.trim().toLowerCase();
-    if (!c) continue;
-    if (c === q) best = Math.max(best, 100);
-    else if (toSlugIdentifier(c) === qSlug) best = Math.max(best, 95);
-    else if (c.startsWith(q)) best = Math.max(best, 80);
-    else if (c.includes(q)) best = Math.max(best, 60);
-  }
-  return best;
-}
-
 function selectSpellBookSources(
   spellIndex: Record<string, string>,
   ruleset: Ruleset | undefined,
@@ -270,7 +259,7 @@ function selectSpellBookSources(
   }
 
   if (ruleset === "2024") {
-    const preferred = ["XPHB", "EFA", "FRHoF"];
+    const preferred = ["XPHB", "EFA", "FRHoF", "AU"];
     const hits = preferred.filter((p) => indexKeys.some((k) => k.toLowerCase() === p.toLowerCase()));
     if (hits.length > 0) {
       return hits.map((h) => indexKeys.find((k) => k.toLowerCase() === h.toLowerCase())!);
@@ -279,12 +268,12 @@ function selectSpellBookSources(
   }
 
   if (ruleset === "2014") {
-    const preferred = ["PHB", "TCE", "XGE", "FTD", "SCAG", "EGW", "AI", "AAG", "SCC", "IDRotF"];
+    const preferred = ["PHB", "TCE", "XGE", "FTD", "SCAG", "EGW", "AI", "AAG", "SCC", "IDRotF", "BMT"];
     const hits = preferred
       .map((p) => indexKeys.find((k) => k.toLowerCase() === p.toLowerCase()))
       .filter((k): k is string => Boolean(k));
     const remaining = indexKeys.filter(
-      (k) => !hits.includes(k) && k.toUpperCase() !== "XPHB" && k.toUpperCase() !== "EFA" && k.toUpperCase() !== "FRHOF",
+      (k) => !hits.includes(k) && !is2024Source(k),
     );
     return hits.length > 0 ? [...hits, ...remaining] : indexKeys;
   }
@@ -547,203 +536,9 @@ function collectEmbeddedFeatureRefs(
 
 export async function search5eContent(
   input: Search5eContentInput,
-  options?: FetchOptions,
+  _options?: FetchOptions,
 ): Promise<Search5eContentResult> {
-  const kind = input.kind;
-  const query = String(input.query ?? "").trim();
-  const limit = Math.max(1, Math.min(200, input.limit ?? 25));
-  const baseUrls = getBaseUrls(options);
-  const errors: string[] = [];
-
-  for (const origin of baseUrls) {
-    const memCache = new Map<string, Promise<unknown>>();
-    try {
-      if (kind === "class" || kind === "subclass") {
-        const classIndex = await fetchJsonCached<Record<string, string>>(origin, "data/class/index.json", options, memCache);
-        let entriesToLoad = Object.entries(classIndex);
-
-        if (input.className) {
-          const targetClassId = resolveClassIdentifier(input.className);
-          const filtered = entriesToLoad.filter(([key]) => resolveClassIdentifier(key) === targetClassId);
-          if (filtered.length > 0) entriesToLoad = filtered;
-        }
-
-        const loadedFiles = await Promise.allSettled(
-          entriesToLoad.map(async ([key, file]) => ({
-            key,
-            data: await fetchJsonCached<RawClassFile>(origin, `data/class/${file}`, options, memCache),
-          })),
-        );
-
-        const scoredHits: Array<{ score: number; hit: Search5eContentHit }> = [];
-
-        if (kind === "class") {
-          for (const res of loadedFiles) {
-            if (res.status !== "fulfilled") continue;
-            for (const cls of res.value.data.class ?? []) {
-              const src = String(cls.source ?? "PHB").trim();
-              if (HOMEBREW_OVERLAY_SOURCES.has(src.toUpperCase())) continue;
-              const recRuleset = inferRulesetFromRecord(cls);
-              if (input.ruleset && recRuleset !== input.ruleset) continue;
-              const enName = String(cls.ENG_name ?? cls.name ?? "").trim();
-              const rawName = String(cls.name ?? enName).trim();
-              const zhName = hasCjk(rawName) ? rawName : undefined;
-              const identifier = resolveClassIdentifier(cls);
-              const score = scoreQueryMatch(query, [rawName, enName, identifier]);
-              if (score <= 0) continue;
-              const hit: Search5eContentHit = {
-                kind: "class",
-                identifier,
-                name: rawName,
-                enName,
-                source: src,
-                ruleset: recRuleset,
-              };
-              if (zhName) hit.zhName = zhName;
-              scoredHits.push({ score, hit });
-            }
-          }
-        } else {
-          // subclass
-          for (const res of loadedFiles) {
-            if (res.status !== "fulfilled") continue;
-            const rawSubs = res.value.data.subclass ?? [];
-            // Deduplicate backwards-compat PHB-on-XPHB copies if native exists
-            const seenSubKeys = new Set<string>();
-            for (const rawSub of rawSubs) {
-              const sub = resolveSubclassCopy(rawSub, rawSubs);
-              const src = String(sub.source ?? "PHB").trim();
-              if (HOMEBREW_OVERLAY_SOURCES.has(src.toUpperCase())) continue;
-              const classSrc = String(sub.classSource ?? "PHB").trim();
-              // Backwards-compat bridge entry: source="PHB", classSource="XPHB" without edition="one"
-              const isBridge = classSrc.toUpperCase() === "XPHB" && src.toUpperCase() !== "XPHB" && sub.edition !== "one";
-              if (isBridge && rawSubs.some((other) => other.ENG_name === sub.ENG_name && String(other.source).toUpperCase() === "XPHB")) {
-                continue;
-              }
-              const recRuleset: Ruleset = classSrc.toUpperCase() === "XPHB" || inferRulesetFromRecord(sub) === "2024" ? "2024" : "2014";
-              if (input.ruleset && recRuleset !== input.ruleset) continue;
-
-              const classIdentifier = resolveClassIdentifier(String(sub.className ?? res.value.key));
-              if (input.className && classIdentifier !== resolveClassIdentifier(input.className)) continue;
-
-              const enName = String(sub.ENG_name ?? sub.ENG_shortName ?? sub.name ?? "").trim();
-              const rawName = String(sub.name ?? enName).trim();
-              const shortName = String(sub.shortName ?? rawName).trim();
-              const zhName = hasCjk(rawName) ? rawName : undefined;
-              const identifier = toSlugIdentifier(enName || shortName || rawName);
-              const dedupeKey = `${classIdentifier}:${identifier}:${recRuleset}:${src}`;
-              if (seenSubKeys.has(dedupeKey)) continue;
-              seenSubKeys.add(dedupeKey);
-
-              const score = scoreQueryMatch(query, [
-                rawName,
-                shortName,
-                enName,
-                String(sub.ENG_shortName ?? ""),
-                identifier,
-              ]);
-              if (score <= 0) continue;
-
-              const hit: Search5eContentHit = {
-                kind: "subclass",
-                identifier,
-                name: rawName,
-                shortName,
-                enName,
-                source: src,
-                ruleset: recRuleset,
-                className: String(sub.className ?? ""),
-                classIdentifier,
-              };
-              if (zhName) hit.zhName = zhName;
-              scoredHits.push({ score, hit });
-            }
-          }
-        }
-
-        scoredHits.sort((a, b) => b.score - a.score || a.hit.identifier.localeCompare(b.hit.identifier));
-        return {
-          kind,
-          total: scoredHits.length,
-          results: scoredHits.slice(0, limit).map((s) => s.hit),
-        };
-      }
-
-      if (kind === "spell") {
-        const spellIndex = await fetchJsonCached<Record<string, string>>(origin, "data/spells/index.json", options, memCache);
-        const sourcesJson = await fetchJsonCached<RawSpellSourcesJson>(
-          origin,
-          "data/spells/sources.json",
-          options,
-          memCache,
-        ).catch(() => null);
-
-        const targetBooks = selectSpellBookSources(
-          spellIndex,
-          input.ruleset,
-          undefined,
-        ).slice(0, input.ruleset ? 6 : 4);
-
-        const books = await Promise.allSettled(
-          targetBooks.map(async (srcKey) => ({
-            srcKey,
-            data: await fetchJsonCached<RawSpellBookFile>(origin, `data/spells/${spellIndex[srcKey]!}`, options, memCache),
-          })),
-        );
-
-        const targetClassId = input.className ? resolveClassIdentifier(input.className) : null;
-        const scoredHits: Array<{ score: number; hit: Search5eContentHit & { spellClasses: string[] } }> = [];
-
-        for (const res of books) {
-          if (res.status !== "fulfilled") continue;
-          for (const sp of res.value.data.spell ?? []) {
-            if (!matchesRuleset(sp, input.ruleset)) continue;
-            const spellClasses = resolveSpellClassesForRecord(sp, sourcesJson);
-            if (targetClassId && !spellClasses.includes(targetClassId)) continue;
-
-            const enName = String(sp.ENG_name ?? sp.name ?? "").trim();
-            const rawName = String(sp.name ?? enName).trim();
-            const zhName = hasCjk(rawName) ? rawName : undefined;
-            const identifier = toSlugIdentifier(enName || rawName);
-            const score = scoreQueryMatch(query, [rawName, enName, identifier]);
-            if (score <= 0) continue;
-
-            const hit: Search5eContentHit & { spellClasses: string[] } = {
-              kind: "spell",
-              identifier,
-              name: rawName,
-              enName,
-              source: String(sp.source ?? res.value.srcKey),
-              ruleset: inferRulesetFromRecord(sp),
-              level: Number(sp.level ?? 0),
-              school: String(sp.school ?? "V"),
-              spellClasses,
-            };
-            if (zhName) hit.zhName = zhName;
-            scoredHits.push({ score, hit });
-          }
-        }
-
-        scoredHits.sort(
-          (a, b) =>
-            b.score - a.score ||
-            (a.hit.level ?? 0) - (b.hit.level ?? 0) ||
-            a.hit.identifier.localeCompare(b.hit.identifier),
-        );
-        return {
-          kind,
-          total: scoredHits.length,
-          results: scoredHits.slice(0, limit).map((s) => s.hit),
-        };
-      }
-
-      throw new Error(`Unsupported search kind "${String(kind)}"`);
-    } catch (err) {
-      errors.push(`${origin}: ${err instanceof Error ? err.message : String(err)}`);
-    }
-  }
-
-  throw new Error(`Failed to search 5e.tools (${kind}) across all mirrors:\n- ${errors.join("\n- ")}`);
+  return searchLocalContentIndex(input);
 }
 
 async function fetchSpellFromOrigin(
@@ -759,6 +554,10 @@ async function fetchSpellFromOrigin(
   const targetName = namePart || rawInputName;
   const explicitSource = input.source?.trim() || inlineSource || undefined;
 
+  // Look up target spell in compact bilingual local index first (0ms offline)
+  const indexHit = resolveSpellIndexEntry(targetName, explicitSource, input.ruleset);
+  const preferredSource = explicitSource ?? indexHit?.s;
+
   const spellIndex = await fetchJsonCached<Record<string, string>>(origin, "data/spells/index.json", options, memCache);
   const sourcesJson = await fetchJsonCached<RawSpellSourcesJson>(
     origin,
@@ -767,9 +566,12 @@ async function fetchSpellFromOrigin(
     memCache,
   ).catch(() => null);
 
-  const bookSources = selectSpellBookSources(spellIndex, input.ruleset, explicitSource);
+  const bookSources = selectSpellBookSources(spellIndex, input.ruleset, preferredSource);
   const lowerTarget = targetName.toLowerCase();
-  const slugTarget = toSlugIdentifier(targetName);
+  const slugTarget = /[a-z0-9]/i.test(targetName) ? toSlugIdentifier(targetName) : "";
+  const resolvedEnLower = indexHit?.en.toLowerCase() ?? "";
+  const resolvedZh = indexHit?.zh ?? "";
+  const resolvedSlug = indexHit?.identifier ?? "";
 
   for (const srcKey of bookSources) {
     const file = spellIndex[srcKey];
@@ -782,25 +584,34 @@ async function fetchSpellFromOrigin(
     }
     const spells = Array.isArray(book?.spell) ? book.spell : [];
     const found = spells.find((sp) => {
-      if (explicitSource && String(sp.source ?? "").toLowerCase() !== explicitSource.toLowerCase() && srcKey.toLowerCase() === explicitSource.toLowerCase()) {
-        // allow matching inside explicit book
-      }
       const rawName = String(sp.name ?? "").trim();
-      const enName = String(sp.ENG_name ?? "").trim();
-      if (rawName.toLowerCase() === lowerTarget) return true;
-      if (enName && enName.toLowerCase() === lowerTarget) return true;
-      if (toSlugIdentifier(enName || rawName) === slugTarget && /[a-z]/i.test(targetName)) return true;
+      const rawLower = rawName.toLowerCase();
+      const enField = String(sp.ENG_name ?? "").trim();
+      const enLower = enField.toLowerCase();
+
+      if (rawLower === lowerTarget) return true;
+      if (enLower && enLower === lowerTarget) return true;
+      if (resolvedEnLower && (rawLower === resolvedEnLower || (enLower && enLower === resolvedEnLower))) {
+        return true;
+      }
+      if (resolvedZh && rawName === resolvedZh) return true;
+
+      const recordSlug = toSlugIdentifier(enField || rawName);
+      if (resolvedSlug && recordSlug === resolvedSlug) return true;
+      if (slugTarget && recordSlug === slugTarget) return true;
       return false;
     });
     if (!found) continue;
 
-    const enName = String(found.ENG_name ?? found.name ?? targetName).trim();
+    const enName = String(found.ENG_name ?? indexHit?.en ?? found.name ?? targetName).trim();
     const rawName = String(found.name ?? enName).trim();
-    const zhName = hasCjk(rawName) ? rawName : undefined;
+    const zhName = hasCjk(rawName) ? rawName : indexHit?.zh || undefined;
     const actualSource = String(found.source ?? srcKey).trim();
     const ruleset = inferRulesetFromRecord(found);
-    const identifier = toSlugIdentifier(enName || rawName);
-    const spellClasses = resolveSpellClassesForRecord(found, sourcesJson);
+    const identifier = indexHit?.identifier ?? toSlugIdentifier(enName || rawName);
+    const fromSources = resolveSpellClassesForRecord(found, sourcesJson);
+    const spellClasses =
+      fromSources.length > 0 ? fromSources : indexHit?.cls ? [...indexHit.cls] : [];
 
     const result: Fetched5eSpell = {
       rawSpell: deepClone(found),
@@ -907,15 +718,15 @@ function scoreSubclassRulesetAffinity(sub: Record<string, any>, ruleset: Ruleset
   const targetClassSrc = classSource.toUpperCase();
 
   if (ruleset === "2024") {
-    if (src === "XPHB" && cSrc === "XPHB") return 100;
-    if (sub.edition === "one") return 95;
+    if (is2024Source(src) && cSrc === targetClassSrc) return 100;
+    if (sub.edition === "one" || is2024Source(src)) return 95;
     if (cSrc === targetClassSrc) return 80;
     return 40;
   }
 
   // 2014
-  if (src === "XPHB" || sub.edition === "one") return -1;
-  if (cSrc === "XPHB") return -1;
+  if (is2024Source(src) || sub.edition === "one") return -1;
+  if (is2024Source(cSrc)) return -1;
   if (cSrc === targetClassSrc && src === "PHB") return 100;
   if (cSrc === targetClassSrc) return 90;
   return 50;
@@ -1067,7 +878,10 @@ export async function fetch5eClassBundle(
   const maxLevel = Math.max(1, Math.min(20, Math.floor(input.maxLevel ?? 20)));
   const includeSpells = input.includeSpells !== false;
   const includeVariants = Boolean(input.includeVariants);
-  const canonicalMeta = lookupCanonicalClass(classQuery);
+  const initialClassIndexHit = resolveClassIndexEntry(classQuery, input.ruleset);
+  const canonicalMeta =
+    lookupCanonicalClass(classQuery) ??
+    (initialClassIndexHit ? lookupCanonicalClass(initialClassIndexHit.identifier) : null);
 
   const baseUrls = getBaseUrls(options);
   const errors: string[] = [];
@@ -1084,6 +898,8 @@ export async function fetch5eClassBundle(
       let classFile: string | undefined;
       if (canonicalMeta) {
         classFile = lookupCaseInsensitive(classIndex, canonicalMeta.identifier) ?? canonicalMeta.fileName;
+      } else if (initialClassIndexHit) {
+        classFile = lookupCaseInsensitive(classIndex, initialClassIndexHit.identifier);
       } else {
         const slug = toSlugIdentifier(classQuery);
         classFile = lookupCaseInsensitive(classIndex, slug) ?? lookupCaseInsensitive(classIndex, classQuery);
@@ -1091,6 +907,7 @@ export async function fetch5eClassBundle(
 
       if (!classFile) {
         // Scan class files in index to match Chinese / English name inside
+        const targetLower = (initialClassIndexHit?.en ?? classQuery).toLowerCase();
         for (const [, candidateFile] of Object.entries(classIndex)) {
           try {
             const candidateData = await fetchJsonCached<RawClassFile>(
@@ -1102,7 +919,9 @@ export async function fetch5eClassBundle(
             const hit = (candidateData.class ?? []).some(
               (c) =>
                 String(c.name ?? "").trim().toLowerCase() === classQuery.toLowerCase() ||
-                String(c.ENG_name ?? "").trim().toLowerCase() === classQuery.toLowerCase(),
+                String(c.name ?? "").trim().toLowerCase() === targetLower ||
+                String(c.ENG_name ?? "").trim().toLowerCase() === classQuery.toLowerCase() ||
+                String(c.ENG_name ?? "").trim().toLowerCase() === targetLower,
             );
             if (hit) {
               classFile = candidateFile;
@@ -1123,9 +942,14 @@ export async function fetch5eClassBundle(
       const { rawClass, ruleset } = selectClassRecordForRuleset(rawClassFile.class ?? [], input.ruleset);
 
       const classIdentifier = resolveClassIdentifier(rawClass);
-      const enName = String(rawClass.ENG_name ?? canonicalMeta?.enName ?? rawClass.name ?? classIdentifier).trim();
+      const exactClassIndexHit = resolveClassIndexEntry(classIdentifier, ruleset) ?? initialClassIndexHit;
+      const enName = String(
+        rawClass.ENG_name ?? exactClassIndexHit?.en ?? canonicalMeta?.enName ?? rawClass.name ?? classIdentifier,
+      ).trim();
       const rawName = String(rawClass.name ?? enName).trim();
-      const zhName = hasCjk(rawName) ? rawName : undefined;
+      const zhName = hasCjk(rawName)
+        ? rawName
+        : exactClassIndexHit?.zh || canonicalMeta?.zhNames[0] || undefined;
       const classSource = String(rawClass.source ?? (ruleset === "2024" ? "XPHB" : "PHB")).trim();
 
       const allRawClassFeatures = rawClassFile.classFeature ?? [];
@@ -1193,23 +1017,46 @@ export async function fetch5eClassBundle(
         (f) => !f.isAsi && !f.gainSubclassFeature,
       );
 
-      // Resolve requested subclasses
+      // Resolve requested subclasses (using local bilingual content-index first so Chinese queries resolve on pure-English mirrors)
       const selectedRawSubclasses: Record<string, any>[] = [];
+      const matchedSubIndexMap = new Map<Record<string, any>, ContentIndexSubclassEntry>();
+
       if (input.subclassNames && input.subclassNames.length > 0) {
         for (const subQuery of input.subclassNames) {
+          const subIndexHit = resolveSubclassIndexEntry(subQuery, classIdentifier, ruleset);
+          const matchesRequestedSub = (s: Record<string, any>): boolean => {
+            if (subclassMatchesQuery(s, subQuery)) return true;
+            if (subIndexHit) {
+              if (subclassMatchesQuery(s, subIndexHit.en)) return true;
+              if (subIndexHit.enShort && subclassMatchesQuery(s, subIndexHit.enShort)) return true;
+              if (subIndexHit.zh && subclassMatchesQuery(s, subIndexHit.zh)) return true;
+              if (subIndexHit.zhShort && subclassMatchesQuery(s, subIndexHit.zhShort)) return true;
+            }
+            return false;
+          };
+
           const candidates = allRawSubclasses
             .filter((s) => !HOMEBREW_OVERLAY_SOURCES.has(String(s.source ?? "").toUpperCase()))
-            .filter((s) => subclassMatchesQuery(s, subQuery))
-            .map((s) => ({ s, score: scoreSubclassRulesetAffinity(s, ruleset, classSource) }))
+            .filter(matchesRequestedSub)
+            .map((s) => ({
+              s,
+              score:
+                scoreSubclassRulesetAffinity(s, ruleset, classSource) +
+                (subIndexHit && String(s.source ?? "").toUpperCase() === subIndexHit.s.toUpperCase() ? 5 : 0),
+            }))
             .filter((x) => x.score >= 0)
             .sort((a, b) => b.score - a.score);
 
           if (candidates[0]) {
             selectedRawSubclasses.push(candidates[0].s);
+            if (subIndexHit) matchedSubIndexMap.set(candidates[0].s, subIndexHit);
           } else {
             // Fallback without strict 2014/2024 negative filter if user explicitly named an off-edition subclass
-            const anyMatch = allRawSubclasses.find((s) => subclassMatchesQuery(s, subQuery));
-            if (anyMatch) selectedRawSubclasses.push(anyMatch);
+            const anyMatch = allRawSubclasses.find(matchesRequestedSub);
+            if (anyMatch) {
+              selectedRawSubclasses.push(anyMatch);
+              if (subIndexHit) matchedSubIndexMap.set(anyMatch, subIndexHit);
+            }
           }
         }
       } else if (input.includeAllSubclasses) {
@@ -1239,11 +1086,25 @@ export async function fetch5eClassBundle(
       }
 
       for (const rawSub of selectedRawSubclasses) {
-        const subEnName = String(rawSub.ENG_name ?? rawSub.ENG_shortName ?? rawSub.name ?? "Subclass").trim();
+        const preMatchedHit = matchedSubIndexMap.get(rawSub);
+        const subEnCandidate = String(
+          rawSub.ENG_name ?? rawSub.ENG_shortName ?? preMatchedHit?.en ?? rawSub.name ?? "Subclass",
+        ).trim();
+        const subIndexHit =
+          preMatchedHit ??
+          resolveSubclassIndexEntry(
+            subEnCandidate,
+            classIdentifier,
+            ruleset,
+            String(rawSub.source ?? ""),
+          );
+        const subEnName = String(
+          rawSub.ENG_name ?? rawSub.ENG_shortName ?? subIndexHit?.en ?? rawSub.name ?? "Subclass",
+        ).trim();
         const subName = String(rawSub.name ?? subEnName).trim();
-        const subShortName = String(rawSub.shortName ?? subName).trim();
-        const subZhName = hasCjk(subName) ? subName : undefined;
-        const subIdentifier = toSlugIdentifier(subEnName || subShortName || subName);
+        const subShortName = String(rawSub.shortName ?? subIndexHit?.enShort ?? subName).trim();
+        const subZhName = hasCjk(subName) ? subName : subIndexHit?.zh || undefined;
+        const subIdentifier = subIndexHit?.identifier ?? toSlugIdentifier(subEnName || subShortName || subName);
         const subFeatures: ResolvedFeatureSummary[] = [];
         const visitedSubFeatKeys = new Set<string>();
 
@@ -1369,7 +1230,16 @@ export async function fetch5eClassBundle(
           for (const res of loadedBooks) {
             if (res.status !== "fulfilled") continue;
             for (const sp of res.value.data.spell ?? []) {
-              const spellClasses = resolveSpellClassesForRecord(sp, sourcesJson);
+              const fromSources = resolveSpellClassesForRecord(sp, sourcesJson);
+              let spellClasses = fromSources;
+              if (spellClasses.length === 0) {
+                const spHit = resolveSpellIndexEntry(
+                  String(sp.ENG_name ?? sp.name ?? ""),
+                  String(sp.source ?? res.value.srcKey),
+                  ruleset,
+                );
+                if (spHit?.cls) spellClasses = [...spHit.cls];
+              }
               allEditionSpells.push({ raw: sp, srcKey: res.value.srcKey, spellClasses });
             }
           }
@@ -1380,10 +1250,15 @@ export async function fetch5eClassBundle(
             spellClasses: string[],
             extraClassTag?: string,
           ): Fetched5eSpell => {
-            const spEn = String(sp.ENG_name ?? sp.name ?? "Spell").trim();
-            const spRawName = String(sp.name ?? spEn).trim();
-            const spZh = hasCjk(spRawName) ? spRawName : undefined;
-            const spId = toSlugIdentifier(spEn || spRawName);
+            const spRawName = String(sp.name ?? "Spell").trim();
+            const spIndexHit = resolveSpellIndexEntry(
+              String(sp.ENG_name ?? spRawName),
+              String(sp.source ?? srcKey),
+              ruleset,
+            );
+            const spEn = String(sp.ENG_name ?? spIndexHit?.en ?? spRawName).trim();
+            const spZh = hasCjk(spRawName) ? spRawName : spIndexHit?.zh || undefined;
+            const spId = spIndexHit?.identifier ?? toSlugIdentifier(spEn || spRawName);
             const existing = bundledSpellsMap.get(spId);
             const mergedClasses = new Set<string>([...(existing?.spellClasses ?? []), ...spellClasses]);
             if (extraClassTag) mergedClasses.add(extraClassTag);
@@ -1427,22 +1302,31 @@ export async function fetch5eClassBundle(
           const resolveSpellRefIdentifier = async (ref: string): Promise<string | null> => {
             const [refNameRaw, refSrcRaw] = ref.split("|").map((s) => s.trim());
             const refName = refNameRaw || ref;
+            const refIndexHit = resolveSpellIndexEntry(refName, refSrcRaw || undefined, ruleset);
             const refLower = refName.toLowerCase();
-            const refSlug = toSlugIdentifier(refName);
+            const refEnLower = refIndexHit?.en.toLowerCase() ?? "";
+            const refZh = refIndexHit?.zh ?? "";
+            const refSlug = refIndexHit?.identifier ?? (/[a-z0-9]/i.test(refName) ? toSlugIdentifier(refName) : "");
 
-            // Fast lookup in already-loaded edition books
-            const inLoaded = allEditionSpells.find(({ raw }) => {
-              if (refSrcRaw && String(raw.source ?? "").toLowerCase() !== refSrcRaw.toLowerCase()) {
+            const matchesLoadedSpell = (raw: Record<string, any>, checkSrc: boolean): boolean => {
+              if (checkSrc && refSrcRaw && String(raw.source ?? "").toLowerCase() !== refSrcRaw.toLowerCase()) {
                 return false;
               }
-              const rName = String(raw.name ?? "").trim().toLowerCase();
-              const eName = String(raw.ENG_name ?? "").trim().toLowerCase();
-              return rName === refLower || (eName && eName === refLower) || (/[a-z]/i.test(refName) && toSlugIdentifier(eName || rName) === refSlug);
-            }) ?? allEditionSpells.find(({ raw }) => {
-              const rName = String(raw.name ?? "").trim().toLowerCase();
-              const eName = String(raw.ENG_name ?? "").trim().toLowerCase();
-              return rName === refLower || (eName && eName === refLower) || (/[a-z]/i.test(refName) && toSlugIdentifier(eName || rName) === refSlug);
-            });
+              const rName = String(raw.name ?? "").trim();
+              const rLower = rName.toLowerCase();
+              const eName = String(raw.ENG_name ?? "").trim();
+              const eLower = eName.toLowerCase();
+              if (rLower === refLower || (eLower && eLower === refLower)) return true;
+              if (refEnLower && (rLower === refEnLower || (eLower && eLower === refEnLower))) return true;
+              if (refZh && rName === refZh) return true;
+              if (refSlug && toSlugIdentifier(eName || rName) === refSlug) return true;
+              return false;
+            };
+
+            // Fast lookup in already-loaded edition books
+            const inLoaded =
+              allEditionSpells.find(({ raw }) => matchesLoadedSpell(raw, true)) ??
+              allEditionSpells.find(({ raw }) => matchesLoadedSpell(raw, false));
 
             if (inLoaded) {
               const added = addRawSpellToMap(inLoaded.raw, inLoaded.srcKey, inLoaded.spellClasses);

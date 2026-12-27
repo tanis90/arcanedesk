@@ -2,20 +2,17 @@ import type { Command } from "commander";
 import {
   buildFoundryImportScript,
   importMonsterPayload,
-  searchMonsters,
   type ImportMonsterPayloadInput,
   type ImportMonsterPayloadResult,
   type MonsterOverrides,
-  type MonsterSearchInput,
 } from "@arcanedesk/monster-5etools";
 import { CliError } from "../errors.js";
 import { FoundryRuntimeClient, withRuntimeConnection } from "../foundry-runtime.js";
-import { emitSuccess, redactLocalPaths, writeArtifact } from "../output.js";
+import { redactLocalPaths, writeArtifact } from "../output.js";
 import {
   emitFoundry,
   emitMt,
   options,
-  parseIntegerOption,
   readObjectJson,
   rejectNoGmOnWrite,
   requireYes,
@@ -25,7 +22,6 @@ import {
 } from "../mt-play/shared.js";
 import type { MtHandler } from "../mt-play/types.js";
 import type { FoundryCommandHandler } from "./foundry.js";
-import { COMMAND_SCHEMA_HELP } from "./schema-help.js";
 
 export interface MonsterImportDeps {
   importMonsterPayload?: (
@@ -85,33 +81,6 @@ async function readOptionalJsonPayload(opts: Record<string, any>): Promise<Recor
   const rawJson = resolveJsonArg(opts);
   if (rawJson === undefined) return {};
   return readObjectJson(rawJson);
-}
-
-/** Parse and validate options for `monster-search` (CLI flags take precedence over JSON payload). */
-export async function parseMonsterSearchInput(
-  opts: Record<string, any>
-): Promise<MonsterSearchInput> {
-  const jsonArgs = await readOptionalJsonPayload(opts);
-  const query =
-    optionalNonEmptyString(opts.query, "--query") ??
-    optionalNonEmptyString(jsonArgs.query, "query");
-  if (!query) {
-    throw new CliError(
-      "INPUT_INVALID",
-      "monster-search requires --query <text> (or query in --json / --json-file)"
-    );
-  }
-  const source =
-    optionalNonEmptyString(opts.source, "--source") ??
-    optionalNonEmptyString(jsonArgs.source, "source");
-  const limitRaw = opts.limit !== undefined ? opts.limit : jsonArgs.limit;
-  const limit = parseIntegerOption(limitRaw, "--limit", 10, 1, 30);
-
-  return {
-    query,
-    limit,
-    ...(source !== undefined ? { source } : {}),
-  };
 }
 
 /** Parse and validate options for `monster-import` (CLI flags take precedence over JSON payload). */
@@ -227,38 +196,6 @@ function normalizeFoundryRuntimeError(error: unknown): never {
     }
   }
   throw error;
-}
-
-/**
- * Register the pure local/offline `monster-search` command on the root CLI program.
- */
-export function registerMonsterSearchCommand(program: Command): void {
-  const cmd = program
-    .command("monster-search")
-    .description(
-      "Search the bundled offline 5e.tools monster index by Chinese or English name, alias, or source book"
-    )
-    .option("--query <text>", "Monster search query (Chinese, English, alias, or index id)")
-    .option("--source <book>", "Filter by 5e.tools source book code (e.g. MM, XMM, MPMM)")
-    .option("--limit <n>", "Maximum number of results (1..30)", "10")
-    .option("--out <path>", "Write the complete search result JSON to this path")
-    .option("--json [json]", "JSON object args or @file path (or boolean flag for JSON output)")
-    .option("--json-file <path>", "JSON object args file (quoting-safe alias for --json @path)")
-    .action(async function (this: Command) {
-      const opts = options(this);
-      const input = await parseMonsterSearchInput(opts);
-      const result = searchMonsters(input);
-      const data: Record<string, unknown> = { ...result };
-      if (typeof opts.out === "string" && opts.out) {
-        data.artifact = await writeArtifact(opts.out, result);
-      }
-      emitSuccess({ data, meta: { action: "monster-search", offline: true } });
-    });
-
-  const helpLines = COMMAND_SCHEMA_HELP["monster-search"];
-  if (helpLines) {
-    cmd.addHelpText("after", `\n${helpLines.join("\n")}\n`);
-  }
 }
 
 /**

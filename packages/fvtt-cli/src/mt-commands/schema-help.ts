@@ -143,16 +143,9 @@ export const COMMAND_SCHEMA_HELP: Record<string, string[]> = {
     "    Set-Content payload.json -Encoding utf8 '{ \"sourceUuids\": [\"Item.abc\"], \"title\": \"铸星武士\", \"moduleId\": \"homebrew-starforged\" }'",
     "    arcanedesk-cli <command> --json-file payload.json [--yes]"
   ],
-  "monster-search": [
-    "Offline 5e.tools monster index search (no CDP connection required):",
-    "  arcanedesk-cli monster-search --query \"噬脑怪\" [--source MM] [--limit 10] [--out results.json]",
-    "  --json / --json-file shape: { \"query\": \"噬脑怪\", \"source\": \"MM\", \"limit\": 10 }",
-    "  PowerShell-safe payload file:",
-    "    Set-Content payload.json -Encoding utf8 '{ \"query\": \"噬脑怪\", \"source\": \"MM\", \"limit\": 5 }'",
-    "    arcanedesk-cli monster-search --json-file payload.json"
-  ],
   "monster-import": [
     "Fetch from 5e.tools (auto-fallback Chinese -> English), convert to dnd5e 5.x Actor + Activities, and import (requires --yes; rejects --no-gm):",
+    "  (Discover monster id/source offline via: arcanedesk-cli content-5e-fetch --action search --kind monster --query \"噬脑怪\")",
     "  arcanedesk-cli monster-import --id \"intellect-devourer:mm\" --yes [--target-folder \"怪物\"]",
     "  arcanedesk-cli monster-import --name \"噬脑怪\" --source MM --yes",
     "  --json / --json-file shape: { \"id\": \"intellect-devourer:mm\", \"name\": \"噬脑怪\", \"source\": \"MM\", \"targetFolder\": \"怪物\", \"overrides\": { \"hp\": 30 } }",
@@ -162,6 +155,7 @@ export const COMMAND_SCHEMA_HELP: Record<string, string[]> = {
   ],
   "content-5e-fetch": [
     "Offline/direct 5e.tools search & blueprint fetch (no CDP connection required):",
+    "  arcanedesk-cli content-5e-fetch --action search --kind monster --query \"噬脑怪\" [--source MM] [--limit 10]",
     "  arcanedesk-cli content-5e-fetch --action search --kind class --query \"战士\" --ruleset 2024",
     "  arcanedesk-cli content-5e-fetch --action spell --name \"火球术\" --ruleset 2024",
     "  arcanedesk-cli content-5e-fetch --action class --class-name \"Fighter\" --subclass \"Battle Master\" --max-level 20",

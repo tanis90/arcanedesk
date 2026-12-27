@@ -7,7 +7,6 @@ import type { MtHandler } from "../mt-play/types.js";
 import { registerLobbyCommands } from "./lobby.js";
 import { registerModsCommands } from "./mods.js";
 import { registerContentPackCommands } from "./content-pack.js";
-import { registerMonsterSearchCommand } from "./monster.js";
 import { registerPlayCommands } from "./play.js";
 import { registerSkillCommands } from "./skills.js";
 import { registerUpdateCommands } from "./update.js";
@@ -163,7 +162,6 @@ export function registerMtCommands(program: Command, ctx: MtCommandContext): voi
   activeContext = ctx;
   registerLobbyCommands(program, ctx);
   registerModsCommands(program);
-  registerMonsterSearchCommand(program);
   registerContentPackCommands(program);
   registerSkillCommands(program, ctx);
   registerUpdateCommands(program, ctx);

@@ -11,11 +11,54 @@ export interface FetchOptions {
 
 export type ContentKind = "class" | "subclass" | "spell";
 
+export interface ContentIndexClassEntry {
+  id: string;
+  kind: "class";
+  identifier: string;
+  en: string;
+  zh: string;
+  s: string;
+  r: Ruleset;
+}
+
+export interface ContentIndexSubclassEntry {
+  id: string;
+  kind: "subclass";
+  identifier: string;
+  cls: string;
+  en: string;
+  enShort?: string;
+  zh: string;
+  zhShort?: string;
+  s: string;
+  cs: string;
+  r: Ruleset;
+}
+
+export interface ContentIndexSpellEntry {
+  id: string;
+  kind: "spell";
+  identifier: string;
+  en: string;
+  zh: string;
+  s: string;
+  r: Ruleset;
+  lv: number;
+  sch: string;
+  cls?: string[];
+}
+
+export type ContentIndexEntry =
+  | ContentIndexClassEntry
+  | ContentIndexSubclassEntry
+  | ContentIndexSpellEntry;
+
 export interface Search5eContentInput {
   kind: ContentKind;
   query?: string;
   className?: string;
   ruleset?: Ruleset;
+  source?: string;
   limit?: number;
 }
 
@@ -32,6 +75,8 @@ export interface Search5eContentHit {
   level?: number;
   school?: string;
   shortName?: string;
+  enShortName?: string;
+  spellClasses?: string[];
 }
 
 export interface Search5eContentResult {

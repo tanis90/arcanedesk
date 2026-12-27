@@ -2,6 +2,10 @@ import { createHash } from "node:crypto";
 import { mkdir, readFile, realpath, stat } from "node:fs/promises";
 import path from "node:path";
 import type { Command } from "commander";
+import {
+  searchMonsters,
+  type MonsterSearchInput,
+} from "@arcanedesk/monster-5etools";
 import { cdpEndpointForCommand } from "../cli-runtime-context.js";
 import { CliError } from "../errors.js";
 import {
@@ -40,6 +44,7 @@ let cachedContentPromise: Promise<Record<string, any>> | null = null;
 export type RulesetEdition = "2014" | "2024";
 
 export interface ContentPackDeps {
+  searchMonsters?: (params: MonsterSearchInput) => Promise<any> | any;
   search5eContent?: (params: Record<string, any>, options?: Record<string, any>) => Promise<any> | any;
   fetch5eSpell?: (params: Record<string, any>, options?: Record<string, any>) => Promise<any>;
   fetch5eClassBundle?: (params: Record<string, any>, options?: Record<string, any>) => Promise<any>;
@@ -54,8 +59,9 @@ export interface ContentPackDeps {
 export type Content5eFetchInput =
   | {
       action: "search";
-      kind: "class" | "subclass" | "spell";
+      kind: "monster" | "class" | "subclass" | "spell";
       query?: string;
+      source?: string;
       className?: string;
       ruleset?: RulesetEdition;
       limit?: number;
@@ -131,7 +137,9 @@ async function resolveCompilerFn<K extends keyof ContentPackDeps>(
   const injected = deps?.[key];
   if (typeof injected === "function") return injected as (...args: any[]) => any;
   if (!cachedCompilerPromise) {
-    cachedCompilerPromise = (import(AUTOMATION_COMPILER_PACKAGE) as Promise<Record<string, any>>).catch(err => {
+    cachedCompilerPromise = (
+      import("@arcanedesk/automation-compiler") as Promise<Record<string, any>>
+    ).catch(err => {
       cachedCompilerPromise = null;
       throw err;
     });
@@ -153,7 +161,9 @@ async function resolveContentFn<K extends keyof ContentPackDeps>(
   const injected = deps?.[key];
   if (typeof injected === "function") return injected as (...args: any[]) => any;
   if (!cachedContentPromise) {
-    cachedContentPromise = (import(CONTENT_5ETOOLS_PACKAGE) as Promise<Record<string, any>>).catch(err => {
+    cachedContentPromise = (
+      import("@arcanedesk/content-5etools") as Promise<Record<string, any>>
+    ).catch(err => {
       cachedContentPromise = null;
       throw err;
     });
@@ -263,15 +273,24 @@ export async function parseContent5eFetchInput(
     const kind =
       optionalNonEmptyString(opts.kind, "--kind") ??
       optionalNonEmptyString(jsonArgs.kind, "kind");
-    if (kind !== "class" && kind !== "subclass" && kind !== "spell") {
+    if (kind !== "monster" && kind !== "class" && kind !== "subclass" && kind !== "spell") {
       throw new CliError(
         "INPUT_INVALID",
-        'content-5e-fetch --action search requires --kind <class|subclass|spell>'
+        'content-5e-fetch --action search requires --kind <monster|class|subclass|spell>'
       );
     }
     const query =
       optionalNonEmptyString(opts.query, "--query") ??
       optionalNonEmptyString(jsonArgs.query, "query");
+    if (kind === "monster" && !query) {
+      throw new CliError(
+        "INPUT_INVALID",
+        "content-5e-fetch --action search --kind monster requires --query <text> (or query in --json / --json-file)"
+      );
+    }
+    const source =
+      optionalNonEmptyString(opts.source, "--source") ??
+      optionalNonEmptyString(jsonArgs.source, "source");
     const className =
       optionalNonEmptyString(opts.className, "--class-name") ??
       optionalNonEmptyString(jsonArgs.className, "className");
@@ -282,6 +301,7 @@ export async function parseContent5eFetchInput(
       action: "search",
       kind,
       ...(query !== undefined ? { query } : {}),
+      ...(source !== undefined ? { source } : {}),
       ...(className !== undefined ? { className } : {}),
       ...(ruleset !== undefined ? { ruleset } : {}),
       ...(limit !== undefined ? { limit } : {}),
@@ -588,10 +608,26 @@ export async function executeContent5eFetch(
   deps?: ContentPackDeps
 ): Promise<Record<string, any>> {
   if (input.action === "search") {
+    if (input.kind === "monster") {
+      const query = typeof input.query === "string" ? input.query.trim() : "";
+      if (!query) {
+        throw new CliError(
+          "INPUT_INVALID",
+          "content-5e-fetch --action search --kind monster requires --query <text> (or query in --json / --json-file)"
+        );
+      }
+      const searchMonstersFn = deps?.searchMonsters ?? searchMonsters;
+      return await searchMonstersFn({
+        query,
+        ...(input.source ? { source: input.source } : {}),
+        ...(input.limit !== undefined ? { limit: input.limit } : {}),
+      });
+    }
     const search5eContent = await resolveContentFn(deps, "search5eContent");
     return await search5eContent({
       kind: input.kind,
       ...(input.query !== undefined ? { query: input.query } : {}),
+      ...(input.source !== undefined ? { source: input.source } : {}),
       ...(input.className !== undefined ? { className: input.className } : {}),
       ...(input.ruleset !== undefined ? { ruleset: input.ruleset } : {}),
       ...(input.limit !== undefined ? { limit: input.limit } : {}),
@@ -1903,10 +1939,10 @@ export function registerContentPackCommands(
   const fetchCmd = program
     .command("content-5e-fetch")
     .description(
-      "Search 5e.tools classes/subclasses/spells or fetch token-efficient spell & class blueprints (offline / no CDP required)"
+      "Search 5e.tools monsters/classes/subclasses/spells or fetch token-efficient spell & class blueprints (offline / no CDP required)"
     )
     .option("--action <mode>", "Fetch mode: search | spell | class")
-    .option("--kind <kind>", "Search category when --action search: class | subclass | spell")
+    .option("--kind <kind>", "Search category when --action search: monster | class | subclass | spell")
     .option("--query <text>", "Search keyword filter (Chinese or English)")
     .option("--name <name>", "Spell name when --action spell (Chinese or English)")
     .option("--class-name <name>", "Class name when --action class (or parent class filter for search)")
@@ -1916,7 +1952,7 @@ export function registerContentPackCommands(
       collectRepeatable,
       []
     )
-    .option("--source <book>", "5e.tools source book code (e.g. XPHB, PHB, XGE, TCE)")
+    .option("--source <book>", "5e.tools source book code (e.g. MM, XMM, MPMM, XPHB, PHB, XGE, TCE)")
     .option("--ruleset <year>", "Ruleset edition: 2014 | 2024")
     .option("--max-level <n>", "Maximum class level 1..20 when --action class")
     .option("--limit <n>", "Maximum search results 1..30 when --action search")

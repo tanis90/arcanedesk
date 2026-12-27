@@ -42,7 +42,7 @@ arcanedesk-cli doctor --target-url <page-url>
 arcanedesk-cli wait-ready --target-url <page-url> [--timeout <s>] [--interval <ms>]
 ```
 
-- 支持标准 Foundry 游戏页（`/game`，`profile=foundry`）与奥法地图受信 `play.html`/`lobby.html`（`profile=mtcompat`）双端。标准 Foundry 上 `content-search`、`compendium-browse`、`advancement-plan`、`actor-read/create/edit/grant-items/advance`、`scene-read/apply`、`conditions-set`、`image-apply`、`static-context`、`play-context`、`execute-action`、`execute-turn`、`page-eval`、`builder-source-attach` 等命令均可用；**`scene-import`、`navigate` 与大厅命令仅 `mtcompat` 提供**（标准 Foundry 上不可用）。
+- 支持标准 Foundry 游戏页（`/game`，`profile=foundry`）与奥法地图受信 `play.html`/`lobby.html`（`profile=mtcompat`）双端。标准 Foundry 上 `content-search`、`compendium-browse`、`advancement-plan`、`content-5e-fetch`、`monster-import`、`dsl-compile`、`pack-build`、`actor-read/create/edit/grant-items/advance`、`scene-read/apply`、`conditions-set`、`image-apply`、`static-context`、`play-context`、`execute-action`、`execute-turn`、`page-eval`、`builder-source-attach` 等命令均可用；**`scene-import`、`navigate` 与大厅命令仅 `mtcompat` 提供**（标准 Foundry 上不可用）。
 - `tabs` 的每项含 `profile`（`foundry`/`mtcompat`/`null`）、`page`（`game`/`join`/`play`/`lobby`/`auth`/`other`）和 `trusted`。
 - mtcompat 只认受信 origin 上的 `play.html`、`lobby.html`、`/auth/**`；其它页面按 Foundry（`/game` 等）处理。
 - `--profile auto|foundry|mtcompat` 是期望过滤器，不是授权。显式声明 `mtcompat` 但页面不是受信 mtcompat 时返回 `PROFILE_MISMATCH`；显式声明 `foundry` 但页面不是 Foundry 游戏页同样返回 `PROFILE_MISMATCH`。
