@@ -881,6 +881,7 @@ async function navigatePlayToLobby(
 
 async function waitForLobbyReady(client: LobbyClient, deadline: number): Promise<void> {
   let lastError: unknown;
+  let firstUnauthAt: number | null = null;
   while (Date.now() < deadline) {
     try {
       const state = await client.preflight("lobbyRulesetsList", {
@@ -891,7 +892,21 @@ async function waitForLobbyReady(client: LobbyClient, deadline: number): Promise
       }
     } catch (error) {
       lastError = error;
-      if (error instanceof CliError && error.code === "LOGIN_REQUIRED") throw error;
+      if (error instanceof CliError) {
+        const actualPage = (error.details as { actual?: { page?: unknown } } | undefined)?.actual?.page;
+        if (error.code === "TARGET_CHANGED" && actualPage === "auth") {
+          throw new CliError(
+            "LOGIN_REQUIRED",
+            "The mtcompat session is not signed in; sign in directly in the browser"
+          );
+        }
+        if (error.code === "LOGIN_REQUIRED") {
+          // lobby.html initializes Keycloak / __MT_AUTH__ asynchronously after DOM navigation;
+          // allow up to 6s of hydration polling before failing with LOGIN_REQUIRED.
+          if (firstUnauthAt === null) firstUnauthAt = Date.now();
+          else if (Date.now() - firstUnauthAt >= 6000) throw error;
+        }
+      }
     }
     await new Promise(resolve => setTimeout(resolve, Math.max(1, Math.min(100, deadline - Date.now()))));
   }

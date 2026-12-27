@@ -239,6 +239,12 @@ function parseSenses(senses: RawMonster["senses"]): Record<string, unknown> {
   if (specials.length > 0) {
     out.special = specials.join("; ");
   }
+  out.ranges = {
+    darkvision: out.darkvision,
+    blindsight: out.blindsight,
+    tremorsense: out.tremorsense,
+    truesight: out.truesight,
+  };
   return out;
 }
 
@@ -686,7 +692,7 @@ export function convertMonsterToDnd5e(
     cha: { value: scores.cha, proficient: saveKeys.has("cha") ? 1 : 0 },
   };
 
-  const skills: Record<string, { value: number }> = {};
+  const skills: Record<string, { value: number; ability: string }> = {};
   if (record.skill && typeof record.skill === "object") {
     for (const [skillName, bonusRaw] of Object.entries(record.skill)) {
       const mapping = SKILL_TO_DND5E[skillName.toLowerCase()];
@@ -694,7 +700,7 @@ export function convertMonsterToDnd5e(
       const bonus = Number.parseInt(String(bonusRaw), 10);
       const baseMod = abilityMod(scores[mapping.ability]);
       const profLevel = Number.isFinite(bonus) && bonus >= baseMod + pb * 2 ? 2 : 1;
-      skills[mapping.key] = { value: profLevel };
+      skills[mapping.key] = { value: profLevel, ability: mapping.ability };
     }
   }
 

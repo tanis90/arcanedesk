@@ -180,17 +180,5 @@ export const COMMAND_SCHEMA_HELP: Record<string, string[]> = {
     "  PowerShell-safe payload file:",
     "    arcanedesk-cli pack-build --json-file pack.json",
     "    arcanedesk-cli pack-build --target-mode world_items --json-file pack.json --yes"
-  ],
-  "mods-list": [
-    "Inspect Foundry Data/systems and Data/modules (offline filesystem scan; no CDP required):",
-    "  arcanedesk-cli mods-list --data-path \"C:\\Users\\you\\AppData\\Local\\FoundryVTT\"",
-    "  accepts a Foundry root directory (with Config/options.json or Data/) or a direct Data/ directory"
-  ],
-  "mods-install": [
-    "Repair nested module directories or install a Foundry module (requires --yes; choose exactly one mode):",
-    "  arcanedesk-cli mods-install --data-path \"<foundry-root-or-Data>\" --repair-nested [dirName] --yes",
-    "  arcanedesk-cli mods-install --data-path \"<foundry-root-or-Data>\" --zip \"./mod.zip\" --yes",
-    "  arcanedesk-cli mods-install --data-path \"<foundry-root-or-Data>\" --manifest-url \"https://.../module.json\" --yes",
-    "  arcanedesk-cli mods-install --data-path \"<foundry-root-or-Data>\" --module-id \"dnd5e-animations\" --yes"
   ]
 };

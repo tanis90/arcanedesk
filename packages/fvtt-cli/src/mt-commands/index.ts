@@ -5,7 +5,6 @@ import { parseProfileFlag, type PageKind } from "../page-profile.js";
 import { listPageTargets, selectPageTarget, type PageTarget } from "../page-target.js";
 import type { MtHandler } from "../mt-play/types.js";
 import { registerLobbyCommands } from "./lobby.js";
-import { registerModsCommands } from "./mods.js";
 import { registerContentPackCommands } from "./content-pack.js";
 import { registerPlayCommands } from "./play.js";
 import { registerSkillCommands } from "./skills.js";
@@ -161,7 +160,6 @@ function handleRootVersionFlag(program: Command): void {
 export function registerMtCommands(program: Command, ctx: MtCommandContext): void {
   activeContext = ctx;
   registerLobbyCommands(program, ctx);
-  registerModsCommands(program);
   registerContentPackCommands(program);
   registerSkillCommands(program, ctx);
   registerUpdateCommands(program, ctx);

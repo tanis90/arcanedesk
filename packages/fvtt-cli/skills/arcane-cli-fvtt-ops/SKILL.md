@@ -1,12 +1,12 @@
 ---
 name: arcane-cli-fvtt-ops
-description: 外部 CLI Agent 在本机运维 Foundry VTT 数据目录：修复 Config/options.json 的 dataPath/port 冲突（多实例 `--dataPath`，改端口而不是杀无关进程）、修复 Data/modules/ 双层嵌套 invalidLocal 目录并清理残骸、从 ARCANE_MOD_INDEX_URL（默认 CN 镜像）下载模块并保留内置包（arcane-dnd5e-2014-automation）、把本地 .zip 世界包离线解压到 <DataDir>/Data/worlds/<world.id>/。绝不扫描仓库 node_modules，绝不用 ClassicLevel 打开/修改 .ldb 文件。
+description: 外部 CLI Agent 在本机或远端 SSH 服务器运维 Foundry VTT 数据目录：用自带零依赖单文件 scripts/fvtt-mods.mjs 自动探测 Data 目录（进程 --dataPath / Docker 卷 / 默认路径）、修复 Data/modules/ 双层嵌套 invalidLocal 目录并清理残骸、从 ARCANE_MOD_INDEX_URL（默认 CN 镜像）校验 SHA256 下载模块并自动补齐镜像依赖且保留内置包（arcane-dnd5e-2014-automation）、把本地 .zip 世界包离线解压到 <DataDir>/Data/worlds/<world.id>/，以及修复 Config/options.json 的 dataPath/port 冲突（改端口而不是杀无关进程）。绝不扫描仓库 node_modules，绝不用 ClassicLevel 打开/修改 .ldb 文件。
 requires-cli: ">=0.3.1"
 ---
 
-# 本地 Foundry VTT 运维（文件系统 / CLI 侧）
+# 本地与远端 SSH Foundry VTT 运维（文件系统 / CLI 侧）
 
-本 skill 面向**外部 CLI Agent**：不依赖 ArcaneDesk 面板，直接用文件系统和 Node 处理本机 Foundry VTT（FVTT）的 Data 目录。命令示例以 PowerShell 为主（macOS/Linux 用对应 shell）；Node 用系统 `node` 或环境里提供的 `ARCANE_FVTT_NODE`。
+本 skill 面向**外部 CLI Agent**：不依赖 ArcaneDesk 面板，直接用文件系统和自带零依赖 Node 脚本 `scripts/fvtt-mods.mjs` 处理本机或远端 SSH 服务器上的 Foundry VTT（FVTT）Data 目录。命令示例以 PowerShell 为主（macOS/Linux/SSH 用对应 bash）；Node 用系统 `node`（Node 20+）或环境里提供的 `ARCANE_FVTT_NODE`。
 
 ## 硬规则（先读）
 
@@ -57,35 +57,51 @@ $json | ConvertTo-Json -Depth 20 | Set-Content -LiteralPath $opts -Encoding utf8
 
 只改 `port`/`dataPath`，不要重写其它字段（如 `license`、`adminPassword`）；不要把整份配置打印到对话。
 
-## 2. `Data/modules/` 审计、双层嵌套修复与安装（优先 `arcanedesk-cli`）
+## 2. `Data/modules/` 审计、双层嵌套修复与安装（首选自带零依赖脚本 `scripts/fvtt-mods.mjs`）
 
-当 `arcanedesk-cli` 可用时，优先直接用 `mods-list` / `mods-install` 完成本机模块审计、内置 `arcane-*` 识别、双层嵌套包装目录修复以及镜像/ZIP 安装：
+本 skill 随目录打包了零依赖单文件脚本 `<本 skill 目录>/scripts/fvtt-mods.mjs`（100% Node 20+ 内置模块，无需任何 `node_modules` 或 `arcanedesk-cli`）。直接按你刚刚读取本 `SKILL.md` 的同级路径定位它（例如 `.agents/skills/arcane-cli-fvtt-ops/scripts/fvtt-mods.mjs`，取决于当前环境中 `arcane-cli-fvtt-ops/SKILL.md` 的实际加载目录）；不要去 `Get-Content` 通读脚本源码，直接调用子命令即可。
+
+**本机执行**：
 
 ```powershell
-# 1) 审计本机 Data/modules/：列出有效模块、识别内置 arcane-* 模块、标出双层嵌套/损坏目录
-arcanedesk-cli mods-list --data-path $DataDir --json
-
-# 2) 一键修复双层嵌套 invalidLocal 目录（将内层有效模块提至 Data/modules/<id>/，外层空壳移入 .arcane-mod-backups/modules/，保留内置 arcane-*）
-arcanedesk-cli mods-install --data-path $DataDir --repair-nested --yes
-
-# 3) 按模块 ID（镜像）、manifest URL 或本地 .zip 安装/升级模块
-arcanedesk-cli mods-install --data-path $DataDir --module-id <module-id> --yes
-arcanedesk-cli mods-install --data-path $DataDir --manifest-url "<manifest-url>" --yes
-arcanedesk-cli mods-install --data-path $DataDir --zip "<path-to-module.zip>" --yes
+$script = "<arcane-cli-fvtt-ops 目录>/scripts/fvtt-mods.mjs"
+# 0) 未指定目录时自动探测本机运行进程 --dataPath / Docker 卷 / 默认目录
+node $script discover
+# 1) 审计 Data/systems 与 Data/modules（识别内置 arcane-*、双层嵌套、系统兼容性；本机仅单一实例时可省略 --data-path）
+node $script list --data-path $DataDir
+# 2) 一键修复双层嵌套 invalidLocal 目录（提至 Data/modules/<id>/，外层空壳移入 Data/.arcane-mod-backups/modules/，保留内置 arcane-*）
+node $script repair-nested --data-path $DataDir
+# 3) 按模块 ID（默认走国内镜像校验 SHA256 并自动补齐镜像内依赖）、manifest URL 或本地 .zip 安装
+node $script install --data-path $DataDir --module-id <module-id>
+node $script install --data-path $DataDir --manifest-url "<manifest-url>"
+node $script install --data-path $DataDir --zip "<path-to-module.zip>"
+# 4) 本地 .zip 世界包离线直装到 Data/worlds/<world.id>/（已有同名世界自动备份到 Data/.arcane-world-backups/）
+node $script install-world --data-path $DataDir --zip "<path-to-world.zip>"
 ```
 
-手工文件系统排查/修复口径（无 `arcanedesk-cli` 或需核对细节时）：
+**远端 SSH 服务器执行（云主机 / Docker）**：
 
-- **保留内置包**：`arcane-dnd5e-2014-automation`（以及任何内置/受管模块）不得因清理而删除；只修被判定为损坏的条目。
-- **双层嵌套残骸**（例如 `Data/modules/dice-so-nice-master/dice-so-nice/module.json`）：有效模块在下一层，外层是带 `-master` 的空壳。
+当目标 FVTT 部署在远端服务器上（本机硬盘无该服务器 `Data/modules`）且可通过 SSH 连接时，直接将该零依赖单文件 `fvtt-mods.mjs`（及本地 `.zip` 包，若有）`scp` 到远端 `/tmp/fvtt-mods.mjs` 执行（或只读管道 `ssh <user@host> "node - list" < $script`），脚本会在远端自动通过 `/proc` 进程 `--dataPath`、Docker 挂载卷或标准路径定位真实 Data 目录（多实例时传 `--data-path <远端目录>`）：
+
+```bash
+scp "<arcane-cli-fvtt-ops 目录>/scripts/fvtt-mods.mjs" <user@host>:/tmp/fvtt-mods.mjs
+ssh <user@host> "node /tmp/fvtt-mods.mjs list"
+ssh <user@host> "node /tmp/fvtt-mods.mjs repair-nested"
+ssh <user@host> "node /tmp/fvtt-mods.mjs install --module-id <module-id>"
+```
+
+核心规则与手工核对口径：
+
+- **保留内置包并区分职责边界**：`arcane-dnd5e-2014-automation`（以及任何内置 `arcane-*` / 受管模块）不得因清理而删除；它负责 5e 规则/武器/法术的底层结算自动化（无需重复装同类规则结算包），但**不提供**独立 UI 面板/悬浮动作栏（HUD）、3D 骰子渲染或视觉特效——用户若同时要求安装这类独立 UI/视觉模块，仍须用 `fvtt-mods.mjs install --module-id <module-id>` 从镜像单独安装到位，切勿把内置规则自动化模块当成独立 UI/HUD 模块的替代品而跳过安装。
+- **双层嵌套残骸**（例如 `Data/modules/dice-so-nice-master/dice-so-nice/module.json`）：有效模块在下一层，外层是带 `-master` 的空壳。`fvtt-mods.mjs repair-nested` 会自动：
   1. 读嵌套层的 `module.json` 拿 `id`（如 `dice-so-nice`）。
   2. 把有效模块移到 `<DataDir>/Data/modules/<module.id>/`。
-  3. 把损坏的外层包装目录移到 `<DataDir>/Data/.arcane-mod-backups/modules/` 并从 `Data/modules/` 移除，避免 Foundry 继续对重复/无效 manifest 报错。
-- 一次性修复只在用户授权后执行；移动前确认目标备份目录存在，不覆盖同名备份。
+  3. 把损坏的外层包装目录移到 `<DataDir>/Data/.arcane-mod-backups/modules/<wrapper>-<timestamp>/` 并从 `Data/modules/` 移除，避免 Foundry 继续对重复/无效 manifest 报错。
+- 用户要求修复或安装时直接执行，无需停下等待二次确认；移动前确认目标备份目录存在，不覆盖同名备份。
 
-## 3. 运用 `mod-manager`（推荐）或直接从镜像索引对账/安装模块与世界包
+## 3. 进阶：运用 `mod-manager`（若已注入）或镜像目录/在线世界对账
 
-当环境已注入 `ARCANE_FVTT_MOD_MANAGER`（指向 `mod-manager.mjs`）时，**直接用 `node $env:ARCANE_FVTT_MOD_MANAGER <subcommand>` 完成对账、安装和世界导入，不要花步数去 `Get-Content` 通读 2600 行 `mod-manager.mjs` 源码**！索引地址优先读 `$env:ARCANE_MOD_INDEX_URL`，未设时显式传 `--index-url "https://arcane-package.oss-cn-beijing.aliyuncs.com/index.json"`：
+当桌面环境额外注入了 `ARCANE_FVTT_MOD_MANAGER`（指向 `mod-manager.mjs`，专用于本机镜像全量目录枚举与在线 Demo 世界事务安装）时，**直接用 `node $env:ARCANE_FVTT_MOD_MANAGER <subcommand>` 执行，不要花步数去 `Get-Content` 通读 `mod-manager.mjs` 源码**！索引地址优先读 `$env:ARCANE_MOD_INDEX_URL`，未设时显式传 `--index-url "https://arcane-package.oss-cn-beijing.aliyuncs.com/index.json"`：
 
 ```powershell
 $mm = $env:ARCANE_FVTT_MOD_MANAGER
@@ -110,26 +126,22 @@ $ls = node $mm local-stage --archive $ZipPath --expected-id $li.id --expected-ve
 node $mm commit --stage-dir $ls.stageDir --data-dir $DataDir --expected-current-version ($li.currentVersion ?? "none")
 ```
 
-若没有 `ARCANE_FVTT_MOD_MANAGER`，再直接拉取镜像 `index.json`（**注意根索引字段名是 `packages` 数组，元素下载字段是 `zipUrl` / `manifestUrl`**，不是 `rows`/`url`）：
+若只需在无 `mod-manager.mjs` 环境下按模块 ID 从镜像安装，直接使用第 2 节的 `node $script install --data-path $DataDir --module-id <id>`（内部自动读取镜像 `index.json` 的 `packages` 数组、校验 `sha256` 与 `bytes` 并递归补齐镜像内 `relationships.requires` 依赖）。
 
-```powershell
-$index = Invoke-RestMethod -Uri "https://arcane-package.oss-cn-beijing.aliyuncs.com/index.json"
-$pkg = $index.packages | Where-Object { $_.id -eq "dice-so-nice" } | Select-Object -First 1
-$zip = Join-Path $env:TEMP ("{0}-{1}.zip" -f $pkg.id, $pkg.version)
-Invoke-WebRequest -Uri $pkg.zipUrl -OutFile $zip
-if ((Get-FileHash -Algorithm SHA256 -LiteralPath $zip).Hash.ToLower() -ne $pkg.sha256) { Remove-Item -LiteralPath $zip -Force; throw "sha256 mismatch" }
-if ((Get-Item -LiteralPath $zip).Length -ne $pkg.bytes) { Remove-Item -LiteralPath $zip -Force; throw "bytes mismatch" }
-```
-
-- **社区未收录模块的镜像发现与边界**：外部 CLI 没有桌面 App 专属的 `foundry_module_prepare`（Spark 代下通道）。若用户在 `mirror-catalog`（`index.packages`）里查不到某个第三方 GitHub 仓库或社区模块，**如实报告“当前镜像索引未收录该模块，外部 CLI 侧未接入 Spark 代下服务；如需代下请在 ArcaneDesk 桌面端使用 `foundry_module_prepare`，或提供该模块的本地 `.zip` / `module.json` 直链用 `mod-manager` 安装”**，不要去改写内置包，也不要手搓未校验脚本瞎装。
+- **社区未收录模块的镜像发现与边界**：外部 CLI 没有桌面 App 专属的 `foundry_module_prepare`（Spark 代下通道）。若在镜像 `index.packages`（及官方包目录回退）里查不到某个第三方 GitHub 仓库或社区模块，`fvtt-mods.mjs` 会返回 `status: "not_found"`；此时**如实报告“当前镜像索引未收录该模块，外部 CLI 侧未接入 Spark 代下服务；如需代下请在 ArcaneDesk 桌面端使用 `foundry_module_prepare`，或提供该模块的本地 `.zip` / `module.json` 直链用 `fvtt-mods.mjs install` 安装”**，不要去改写内置包，也不要手搓未校验脚本瞎装。
 - ZIP 内可能在根部或单个顶层文件夹里含 `module.json`；按 `id` 落到 `<DataDir>/Data/modules/<id>/`。已存在同 id 目录时移到 `<DataDir>/Data/.arcane-mod-backups/modules/` 再替换。
 
-## 4. 世界包安装：镜像 `world-catalog` 与本地 `.zip` 世界包离线直装（二选一速判）
+## 4. 世界包安装：本地 `.zip` 世界包离线直装与镜像 `world-catalog`（二选一速判）
 
-- **A. 用户已经给出本地 `.zip` 世界包路径（或当前工作区已有 `.zip` 世界包文件）**：**一步走离线直装，不要去跑 `world-catalog` 查远端镜像！**
-  1. 用 `System.IO.Compression.ZipFile` 读取归档内 `world.json`（在根部或唯一顶层目录 `<prefix>/world.json`），核对 `id`、`title`、`system`，并确认所有条目不含 `..` 或绝对路径穿越。
-  2. 目标目录为 `<DataDir>/Data/worlds/<world.id>/`。若已存在同名目录，先备份到 `<DataDir>/Data/.arcane-world-backups/<world.id>-<timestamp>/`，**绝不静默覆盖已有世界**。
-  3. 解压（剥掉外层单一包装目录，使 `world.json` 直接位于 `<DataDir>/Data/worlds/<world.id>/world.json`），回读确认 `id`/`system` 与文件数后即可立即收尾报告（Foundry 在跑时提示重启/刷新 Setup 世界列表；**绝不触碰 `.ldb` 数据库**）。
+- **A. 用户已经给出本地 `.zip` 世界包路径（或当前工作区已有 `.zip` 世界包文件）**：**一步用 `fvtt-mods.mjs install-world` 走离线直装，不要去跑 `world-catalog` 查远端镜像！**
+  ```powershell
+  $script = "<arcane-cli-fvtt-ops 目录>/scripts/fvtt-mods.mjs"
+  node $script install-world --data-path $DataDir --zip "<path-to-world.zip>"
+  ```
+  （远端 SSH 服务器则先 `scp` 脚本与 `<world.zip>` 到远端 `/tmp/`，再 `ssh <user@host> "node /tmp/fvtt-mods.mjs install-world --zip /tmp/<world.zip>"`。）
+  1. 脚本自动在纯 Node 内校验归档安全性（拒绝任何 `..` 或绝对路径穿越）、剥离单一外层包装目录并校验 `world.json` 的 `id` 与 `system`。
+  2. 目标目录为 `<DataDir>/Data/worlds/<world.id>/`。若已存在同名目录，自动备份到 `<DataDir>/Data/.arcane-world-backups/<world.id>-<timestamp>/`，**绝不静默覆盖已有世界**。
+  3. 回读确认返回的 `world.id`、`world.system`、`world.installedDir` 与 `world.fileCount` 后即可收尾报告（Foundry 在跑时提示重启/刷新 Setup 世界列表；**绝不触碰 `.ldb` 数据库**）。
 - **B. 用户没有本地 `.zip`，点名要装奥法镜像里的在线世界**：用 `node $mm world-catalog --data-dir $DataDir --index-url $idx` → `world-inspect --world-id <id>` → `world-stage` → `world-commit`。
 
 ## 5. 验收

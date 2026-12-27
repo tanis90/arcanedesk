@@ -204,10 +204,6 @@ function buildAgentEnv({ baseEnv = process.env, binDir, cdpPort, targetUrl, node
   if (!env.ARCANE_MOD_INDEX_URL) {
     env.ARCANE_MOD_INDEX_URL = "https://arcane-package.oss-cn-beijing.aliyuncs.com/index.json";
   }
-  const repoModManager = path.join(REPO_ROOT, "apps", "desktop", "skills", "prep", "arcane-fvtt-mods", "scripts", "mod-manager.mjs");
-  if (!env.ARCANE_FVTT_MOD_MANAGER && fs.existsSync(repoModManager)) {
-    env.ARCANE_FVTT_MOD_MANAGER = repoModManager;
-  }
   env.ARCANE_TELEMETRY_DISABLED = "1";
   return env;
 }

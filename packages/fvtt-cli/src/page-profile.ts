@@ -17,6 +17,7 @@ export interface ClassifiedUrl {
 export const PROFILE_OVERRIDES_ENV = "ARCANE_FVTT_PROFILE_OVERRIDES";
 
 export const TRUSTED_MTCOMPAT_ORIGINS = [
+  "https://map.criticalrole.top",
   "https://arcanemap.ssskill.cn",
   "https://arcanemap.com",
   "https://arcanemap.cn",

@@ -14,6 +14,7 @@ afterEach(() => {
 
 describe("classifyUrl", () => {
   it.each([
+    "https://map.criticalrole.top",
     "https://arcanemap.ssskill.cn",
     "https://arcanemap.com",
     "https://arcanemap.cn",

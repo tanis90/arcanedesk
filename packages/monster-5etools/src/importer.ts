@@ -69,8 +69,11 @@ export function buildFoundryImportScript(): string {
     const folderName = meta.targetFolder.trim();
     const folders = game.folders ? Array.from(game.folders.values ? game.folders.values() : game.folders) : [];
     let folder = folders.find((f) => f && f.type === "Actor" && f.name === folderName);
-    if (!folder && typeof Folder !== "undefined" && typeof Folder.create === "function") {
-      folder = await Folder.create({ name: folderName, type: "Actor" });
+    const FolderCls = (typeof Folder !== "undefined" && typeof Folder?.create === "function")
+      ? Folder
+      : (typeof CONFIG !== "undefined" ? CONFIG?.Folder?.documentClass : undefined);
+    if (!folder && FolderCls && typeof FolderCls.create === "function") {
+      folder = await FolderCls.create({ name: folderName, type: "Actor" });
     }
     if (folder && folder.id) {
       actorPayload.folder = folder.id;

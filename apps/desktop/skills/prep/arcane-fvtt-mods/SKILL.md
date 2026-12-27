@@ -40,6 +40,7 @@ macOS Bash 调用形态：
 ## 路由
 
 - 目标是奥法地图大厅而不是本地 Foundry Data 目录时：世界包上传转 `arcane-mt-campaigns`，个人内容包与战役选包转 `arcane-mt-packs`；不要走本 skill 的安装、启用或本地 Data 流程，也不要在 `lobby.html` 或 `/auth/**` 调用 `world_status` 或 `map_page_eval`。
+- 目标 Foundry VTT 部署在**远端 SSH 服务器**（云主机 / Docker）而非本机磁盘时：`mod-manager.mjs` 含本地包依赖、仅用于本机磁盘；此时将与 `ARCANE_FVTT_MOD_MANAGER` 同目录的零依赖单文件脚本 `scripts/fvtt-mods.mjs`（即 `<arcane-fvtt-mods>/scripts/fvtt-mods.mjs`，以及本地 `.zip` 包，若有）`scp` 到远端 `/tmp/fvtt-mods.mjs`，通过 `ssh <user@host> "node /tmp/fvtt-mods.mjs discover"` / `list` / `repair-nested` / `install` / `install-world` 在远端自动探测 Data 目录并完成模块审计、嵌套修复、镜像/ZIP 安装或离线世界解压。
 - 用户只说 mod 名字（或“帮我装 XX mod”）且没给 URL：走发现流一跳——
   仅在 `web_search` 已在当前工具列表激活时先确认是哪个 mod → 原生工具 `foundry_module_prepare` →
   按返回状态出计划、过计划确认门后安装（见下节「镜像发现流」）。工具不在（旧版本）时回退到
