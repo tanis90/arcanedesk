@@ -26,9 +26,36 @@
   --fs-micro: 10.5px;
   --fs-meta: 11.5px;
   --fs-ui: 12.5px;
-  --pet: #1783ff;
-  --pet-deep: #0d6ae0;
-  --pet-halo: rgba(23, 131, 255, 0.28);
+  --pet: #b09770;
+  --pet-deep: #967e59;
+  --pet-contrast: #16130f;
+  --pet-halo: rgba(176, 151, 112, 0.22);
+  /* 小桌漫画赛璐璐材质（月之暗面：哑光胡桃乌木 + 浓墨粗线 + 暖茶烟尘，零刺眼白光） */
+  --desk-ink: #120f0c;
+  --desk-rim: rgba(212, 190, 154, 0.22);
+  --desk-wood-top: #4b3f33;
+  --desk-wood-top-hi: #5a4c3e;
+  --desk-wood-lip: #3c3228;
+  --desk-wood-body: #352c23;
+  --desk-wood-drawer: #2b241d;
+  --desk-wood-leg-f: #382e25;
+  --desk-wood-leg-b: #241d17;
+  --desk-brass: #a8906a;
+  --desk-brass-hi: #c9b086;
+  --desk-brass-sh: #6e5c41;
+  --desk-scroll: #594d3f;
+  --desk-scroll-sh: #42392e;
+  --desk-ribbon: #8f564a;
+  --desk-cloud-main: #4a4137;
+  --desk-cloud-sh: #383129;
+  --desk-smear: rgba(196, 171, 130, 0.26);
+  --desk-smear-line: rgba(208, 184, 144, 0.62);
+  --desk-mallet-head: #5c4b3b;
+  --desk-mallet-sh: #3f3328;
+  --desk-mallet-handle: #7a654d;
+  --desk-eye-knob: #c9b188;
+  --desk-eye-hi: #e8dac0;
+  --desk-shadow: rgba(0, 0, 0, 0.46);
 }
 
 :root[data-theme="light"] {
@@ -54,6 +81,36 @@
   --code-fg: #4a4235;
   --scroll: #c6bda6;
   --shadow: rgba(22, 19, 15, 0.28);
+  --pet: #7d6036;
+  --pet-deep: #664d29;
+  --pet-contrast: #faf7ee;
+  --pet-halo: rgba(125, 96, 54, 0.18);
+  /* 小桌漫画赛璐璐材质（月之亮面：蜜橡木 + 浓褐墨线 + 柔暖羊皮烟尘） */
+  --desk-ink: #2a2119;
+  --desk-rim: rgba(255, 250, 238, 0.55);
+  --desk-wood-top: #d6ba8f;
+  --desk-wood-top-hi: #e3caa3;
+  --desk-wood-lip: #bd9e72;
+  --desk-wood-body: #b39266;
+  --desk-wood-drawer: #9e7e54;
+  --desk-wood-leg-f: #a9885c;
+  --desk-wood-leg-b: #7d6240;
+  --desk-brass: #b58e52;
+  --desk-brass-hi: #d8b577;
+  --desk-brass-sh: #7d5f32;
+  --desk-scroll: #efe6d2;
+  --desk-scroll-sh: #d4c6aa;
+  --desk-ribbon: #b35949;
+  --desk-cloud-main: #efe7d6;
+  --desk-cloud-sh: #d5c9b0;
+  --desk-smear: rgba(166, 130, 76, 0.24);
+  --desk-smear-line: rgba(94, 71, 41, 0.55);
+  --desk-mallet-head: #9e794e;
+  --desk-mallet-sh: #785937;
+  --desk-mallet-handle: #c7a677;
+  --desk-eye-knob: #362a1f;
+  --desk-eye-hi: #efe7d6;
+  --desk-shadow: rgba(62, 48, 30, 0.22);
 }
 
 * { box-sizing: border-box; }
@@ -123,60 +180,259 @@ button:focus-visible, textarea:focus-visible, select:focus-visible {
   overflow: visible;
   pointer-events: none;
 }
-.pet-shadow { fill: rgba(0, 0, 0, 0.32); transition: transform 0.18s ease, opacity 0.18s ease; transform-origin: 48px 71px; }
-.pet-body { fill: var(--pet); transition: transform 0.16s ease, fill 0.16s ease; transform-origin: 48px 66px; }
-.pet-mote { fill: var(--pet); transition: transform 0.18s ease, fill 0.16s ease; transform-origin: 81px 15px; }
-.pet-eye { fill: #fff; transition: transform 0.12s ease; }
-.pet-eye-l { transform-origin: 39.5px 45px; }
-.pet-eye-r { transform-origin: 57.5px 45px; }
-.pet-halo { fill: none; stroke: var(--pet); stroke-width: 1.8; opacity: 0; transition: opacity 0.16s ease; }
-.pet-badge { opacity: 0; transition: opacity 0.16s ease; }
-.badge-wait-bg { fill: var(--warn); stroke: var(--panel); stroke-width: 1.6; }
-.badge-ok-bg { fill: var(--ok); stroke: var(--panel); stroke-width: 1.6; }
-.badge-mark { font: 700 13px/1 var(--font-ui); fill: #fff; }
-.pet-badge.b-err { fill: var(--err); stroke: var(--panel); stroke-width: 1.6; }
-
-/* 状态：idle 呼吸 / running·thinking 眼动 + 外圈 / queued 虚线 / waiting 角标 / completed 弹跳 / failed 红点 / dragging 悬空 */
-.pet-button[data-state="idle"] .pet-body { animation: pet-breathe 4.2s ease-in-out infinite; }
-.pet-button[data-state="idle"] .pet-mote { animation: pet-mote 3.4s ease-in-out infinite; }
-@keyframes pet-breathe { 50% { transform: scale(1.025, 0.975); } }
-@keyframes pet-mote { 50% { transform: translate(2px, -3px); } }
-
-.pet-button[data-state="running"] .pet-eye,
-.pet-button[data-state="thinking"] .pet-eye { animation: pet-look 1.6s ease-in-out infinite; }
-.pet-button[data-state="running"] .pet-mote { animation: pet-orbit 1.5s ease-in-out infinite; }
-.pet-button[data-state="thinking"] .pet-mote { animation: pet-mote 2.4s ease-in-out infinite; }
-.pet-button[data-state="running"] .pet-halo,
-.pet-button[data-state="thinking"] .pet-halo { opacity: 1; animation: pet-halo 1.5s ease-in-out infinite; }
-.pet-button[data-state="thinking"] .pet-halo { animation-duration: 2.6s; }
-@keyframes pet-look { 0%, 100% { transform: translateX(0); } 35% { transform: translateX(2.4px); } 70% { transform: translateX(-1.6px); } }
-@keyframes pet-orbit { 0%, 100% { transform: translate(0, 0); } 50% { transform: translate(4px, 5px); } }
-@keyframes pet-halo { 0%, 100% { opacity: 0.25; } 50% { opacity: 0.75; } }
-
-.pet-button[data-state="queued"] .pet-halo { opacity: 0.5; stroke-dasharray: 4 3; }
-.pet-button[data-state="waiting"] .pet-badge.b-wait { opacity: 1; }
-.pet-button[data-state="waiting"] .pet-eye { animation: pet-blink 2.4s steps(1) infinite; }
-@keyframes pet-blink { 0%, 92%, 100% { transform: scaleY(1); } 96% { transform: scaleY(0.2); } }
-
-.pet-button[data-state="completed"] .pet-body { animation: pet-hop 0.5s ease 1; }
-.pet-button[data-state="completed"] .pet-badge.b-ok { opacity: 1; }
-@keyframes pet-hop {
-  0% { transform: translateY(0); }
-  30% { transform: translateY(-7px) scale(1.03, 0.97); }
-  60% { transform: translateY(0) scale(0.98, 1.02); }
-  100% { transform: none; }
+.pet-shadow {
+  fill: var(--desk-shadow);
+  transition: transform 0.2s ease, opacity 0.2s ease;
+  transform-origin: 48px 73.5px;
 }
-.pet-button[data-state="failed"] .pet-badge.b-err { opacity: 1; }
+.pet-body {
+  transform-origin: 48px 68px;
+  transition: transform 0.2s cubic-bezier(0.22, 1, 0.36, 1);
+}
+.desk-rig {
+  transform-origin: 48px 65px;
+  transition: transform 0.24s cubic-bezier(0.22, 1, 0.36, 1);
+}
+.desk-gaze {
+  transform: translate(var(--gaze-x, 0px), var(--gaze-y, 0px));
+  transition: transform 0.12s ease-out;
+}
+.desk-leg-back { fill: var(--desk-wood-leg-b); stroke: var(--desk-ink); stroke-width: 1.9; stroke-linejoin: round; }
+.desk-leg-front { fill: var(--desk-wood-leg-f); stroke: var(--desk-ink); stroke-width: 2.3; stroke-linejoin: round; }
+.desk-brass-cap { fill: var(--desk-brass); stroke: var(--desk-ink); stroke-width: 1.4; stroke-linejoin: round; }
+.desk-apron { fill: var(--desk-wood-body); stroke: var(--desk-ink); stroke-width: 2.4; stroke-linejoin: round; }
+.desk-overhang-shadow { fill: #000; opacity: 0.24; }
+.desk-drawer { fill: var(--desk-wood-drawer); stroke: var(--desk-ink); stroke-width: 1.6; }
+.desk-rim-line { stroke: var(--desk-rim); stroke-width: 1.1; stroke-linecap: round; }
+.desk-grain-line { stroke: var(--desk-ink); stroke-width: 1.1; stroke-linecap: round; opacity: 0.45; }
+.desk-crest { fill: var(--desk-brass); stroke: var(--desk-ink); stroke-width: 0.9; stroke-linejoin: round; }
+.desk-eye-knob { fill: var(--desk-eye-knob); stroke: var(--desk-ink); stroke-width: 1.3; }
+.desk-eye-hi { fill: var(--desk-eye-hi); }
+.eyes-normal { transform-origin: 48px 52.5px; transition: opacity 0.14s ease; }
+.eyes-squint, .eyes-happy, .eyes-dizzy, .eyes-sleep {
+  fill: none;
+  stroke: var(--desk-brass-hi);
+  stroke-width: 2.2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  opacity: 0;
+  transition: opacity 0.14s ease;
+}
+.eyes-sleep { stroke: var(--desk-brass); }
+.desk-top { fill: var(--desk-wood-top); stroke: var(--desk-ink); stroke-width: 2.4; stroke-linejoin: round; }
+.desk-top-hi { fill: var(--desk-wood-top-hi); opacity: 0.65; }
+.desk-lip { fill: var(--desk-wood-lip); stroke: var(--desk-ink); stroke-width: 2.4; stroke-linejoin: round; }
 
-.pet-button[data-state="dragging"] .pet-shadow { transform: translate(3px, 6px) scale(0.92); opacity: 0.5; }
-.pet-button[data-state="dragging"] .pet-body { transform: translateY(-4px) scale(1.04, 0.98); }
-.pet-button[data-state="dragging"] .pet-mote { transform: translate(5px, 4px); }
-.pet-button[data-state="dragging"] .pet-eye { transform: scaleY(0.62); }
+.desk-prop-shadow { fill: #000; opacity: 0.18; }
+.desk-scroll { fill: var(--desk-scroll); stroke: var(--desk-ink); stroke-width: 2; }
+.desk-scroll-sh { fill: var(--desk-scroll-sh); }
+.desk-ribbon { fill: var(--desk-ribbon); stroke: var(--desk-ink); stroke-width: 1.2; }
+.desk-scroll-end { fill: var(--desk-scroll-sh); stroke: var(--desk-ink); stroke-width: 1.6; }
+.desk-scroll-spiral { fill: none; stroke: var(--desk-ink); stroke-width: 1.1; stroke-linecap: round; }
+.desk-wand-outline { stroke: var(--desk-ink); stroke-width: 4.4; stroke-linecap: round; }
+.desk-wand-shaft { stroke: var(--desk-brass); stroke-width: 2.2; stroke-linecap: round; }
+.desk-wand-orb { fill: var(--desk-brass-hi); stroke: var(--desk-ink); stroke-width: 2; }
+.desk-ray-fleck { fill: var(--desk-brass-hi); }
+
+.desk-smear-fill { fill: var(--desk-smear); }
+.desk-smear-line { fill: none; stroke: var(--desk-smear-line); stroke-width: 2; stroke-linecap: round; }
+.desk-smear-line.thin { stroke-width: 1.3; }
+.desk-mallet-handle { fill: var(--desk-mallet-handle); stroke: var(--desk-ink); stroke-width: 2; stroke-linejoin: round; }
+.desk-mallet-head { fill: var(--desk-mallet-head); stroke: var(--desk-ink); stroke-width: 2.2; stroke-linejoin: round; }
+.desk-mallet-sh { fill: var(--desk-mallet-sh); }
+.desk-mallet-band { fill: var(--desk-brass); stroke: var(--desk-ink); stroke-width: 1.5; }
+.desk-cloud-fill { fill: var(--desk-cloud-main); }
+.desk-cloud-sh { fill: var(--desk-cloud-sh); }
+.desk-cloud-stroke { fill: none; stroke: var(--desk-ink); stroke-width: 2.4; stroke-linejoin: round; }
+.desk-cloud-curl { fill: none; stroke: var(--desk-ink); stroke-width: 1.5; stroke-linecap: round; opacity: 0.65; }
+.desk-burst-star { fill: var(--desk-brass-hi); stroke: var(--desk-ink); stroke-width: 1.7; stroke-linejoin: round; }
+.desk-burst-ray { fill: var(--desk-brass-hi); stroke: var(--desk-ink); stroke-width: 1; stroke-linejoin: round; }
+
+.desk-wait-plaque { fill: var(--desk-brass); stroke: var(--desk-ink); stroke-width: 2.2; stroke-linejoin: round; }
+.desk-wait-mark { fill: none; stroke: var(--desk-ink); stroke-width: 2.3; stroke-linecap: round; }
+.desk-wait-dot { fill: var(--desk-ink); }
+.desk-relic-base { fill: var(--desk-brass-sh); stroke: var(--desk-ink); stroke-width: 1.7; }
+.desk-relic-star { fill: var(--desk-brass-hi); stroke: var(--desk-ink); stroke-width: 2; stroke-linejoin: round; }
+.badge-ok-bg { fill: var(--ok); stroke: var(--desk-ink); stroke-width: 2; }
+.badge-err-bg { fill: var(--err); stroke: var(--desk-ink); stroke-width: 2; }
+.badge-seal-stroke { fill: none; stroke: #f5f0e4; stroke-width: 2.3; stroke-linecap: round; stroke-linejoin: round; }
+.badge-seal-dot { fill: #f5f0e4; }
+.desk-smoke-back { fill: none; stroke: var(--desk-ink); stroke-width: 3.6; stroke-linecap: round; opacity: 0.35; }
+.desk-smoke-front { fill: none; stroke: var(--desk-cloud-main); stroke-width: 2; stroke-linecap: round; }
+.desk-dnd-zzz { fill: none; stroke: var(--desk-brass); stroke-width: 2.1; stroke-linecap: round; stroke-linejoin: round; }
+
+.layer-idle, .layer-work, .pet-badge, .layer-dnd {
+  transition: opacity 0.18s ease, transform 0.24s cubic-bezier(0.22, 1, 0.36, 1);
+}
+.layer-work, .pet-badge, .layer-dnd { opacity: 0; pointer-events: none; }
+
+@keyframes desk-idle-breathe {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(-1.3px); }
+}
+@keyframes desk-knob-blink {
+  0%, 93%, 100% { transform: scaleY(1); }
+  96% { transform: scaleY(0.14); }
+}
+@keyframes desk-impact {
+  0%, 28%, 100% { transform: translateY(0) scale(1, 1); }
+  38% { transform: translateY(1.8px) scale(1.04, 0.95) rotate(-1deg); }
+  52% { transform: translateY(-0.9px) scale(0.985, 1.02) rotate(0.6deg); }
+  84% { transform: translateY(1.4px) scale(1.03, 0.96) rotate(0.9deg); }
+}
+@keyframes desk-mallet-l {
+  0%   { transform: rotate(-58deg) translate(-2px, -3px); }
+  26%  { transform: rotate(-64deg) translate(-3px, -4px); }
+  37%  { transform: rotate(19deg) translate(2px, 3px); }
+  48%  { transform: rotate(13deg) translate(1px, 1px); }
+  100% { transform: rotate(-58deg) translate(-2px, -3px); }
+}
+@keyframes desk-mallet-r {
+  0%   { transform: rotate(-16deg) translate(-1px, 2px); }
+  50%  { transform: rotate(56deg) translate(2px, -3px); }
+  74%  { transform: rotate(62deg) translate(3px, -4px); }
+  84%  { transform: rotate(-21deg) translate(-2px, 3px); }
+  100% { transform: rotate(-16deg) translate(-1px, 2px); }
+}
+@keyframes desk-smear-l {
+  0%, 27%, 47%, 100% { opacity: 0; }
+  32%, 41% { opacity: 1; }
+}
+@keyframes desk-smear-r {
+  0%, 75%, 94%, 100% { opacity: 0; }
+  79%, 88% { opacity: 0.95; }
+}
+@keyframes desk-cloud-squash {
+  0%, 100% { transform: scale(0.96, 1.03); }
+  38% { transform: scale(1.08, 0.91) translateY(1px); }
+  84% { transform: scale(1.05, 0.93) translateY(1px); }
+}
+@keyframes desk-burst-pop {
+  0%, 28%, 55%, 76%, 100% { transform: scale(0.45); opacity: 0; }
+  37%, 44% { transform: scale(1.08) rotate(-6deg); opacity: 1; }
+  84%, 91% { transform: scale(0.96) rotate(11deg); opacity: 0.95; }
+}
+@keyframes desk-hop {
+  0% { transform: translateY(0) scale(1, 1); }
+  28% { transform: translateY(2px) scale(1.06, 0.92); }
+  58% { transform: translateY(-6.5px) scale(0.96, 1.05); }
+  100% { transform: translateY(0) scale(1, 1); }
+}
+@keyframes desk-fail-shake {
+  0%, 100% { transform: translateX(0) rotate(0); }
+  22% { transform: translateX(-3.2px) rotate(-3.5deg); }
+  50% { transform: translateX(3.2px) rotate(3deg); }
+  76% { transform: translateX(-1.6px) rotate(-1.5deg); }
+}
+@keyframes desk-smoke-curl {
+  0% { transform: translateY(2px) scale(0.88); opacity: 0.3; }
+  50% { transform: translateY(-3px) scale(1.04); opacity: 0.85; }
+  100% { transform: translateY(-7px) scale(1.14); opacity: 0.15; }
+}
+
+/* 状态：idle 静置呼吸 / running·thinking·queued 漫画双槌乱敲 / waiting 立牌 / completed 蹦出成品 / failed 冒烟 / dragging 拎起 */
+.pet-button[data-state="idle"] .pet-body { animation: desk-idle-breathe 4.4s ease-in-out infinite; }
+.pet-button[data-state="idle"] .eyes-normal { animation: desk-knob-blink 5.2s ease-in-out infinite; }
+
+.pet-button[data-state="running"] .layer-idle,
+.pet-button[data-state="thinking"] .layer-idle,
+.pet-button[data-state="queued"] .layer-idle {
+  opacity: 0;
+  transform: translateY(3px) scale(0.86);
+}
+.pet-button[data-state="running"] .layer-work,
+.pet-button[data-state="thinking"] .layer-work,
+.pet-button[data-state="queued"] .layer-work {
+  opacity: 1;
+}
+.pet-button[data-state="running"] .eyes-normal,
+.pet-button[data-state="thinking"] .eyes-normal,
+.pet-button[data-state="queued"] .eyes-normal { opacity: 0; }
+.pet-button[data-state="running"] .eyes-squint,
+.pet-button[data-state="thinking"] .eyes-squint,
+.pet-button[data-state="queued"] .eyes-squint { opacity: 1; }
+
+.pet-button[data-state="running"] { --hammer-cycle: 0.46s; }
+.pet-button[data-state="thinking"] { --hammer-cycle: 0.58s; }
+.pet-button[data-state="queued"] { --hammer-cycle: 0.72s; }
+
+.pet-button[data-state="running"] .pet-body,
+.pet-button[data-state="thinking"] .pet-body,
+.pet-button[data-state="queued"] .pet-body {
+  animation: desk-impact var(--hammer-cycle, 0.46s) ease-in-out infinite;
+}
+.pet-button[data-state="running"] .mallet-l,
+.pet-button[data-state="thinking"] .mallet-l,
+.pet-button[data-state="queued"] .mallet-l {
+  transform-origin: 22px 37px;
+  animation: desk-mallet-l var(--hammer-cycle, 0.46s) linear infinite;
+}
+.pet-button[data-state="running"] .mallet-r,
+.pet-button[data-state="thinking"] .mallet-r,
+.pet-button[data-state="queued"] .mallet-r {
+  transform-origin: 74px 37px;
+  animation: desk-mallet-r var(--hammer-cycle, 0.46s) linear infinite;
+}
+.pet-button[data-state="running"] .smear-wedge-l,
+.pet-button[data-state="thinking"] .smear-wedge-l,
+.pet-button[data-state="queued"] .smear-wedge-l {
+  animation: desk-smear-l var(--hammer-cycle, 0.46s) linear infinite;
+}
+.pet-button[data-state="running"] .smear-wedge-r,
+.pet-button[data-state="thinking"] .smear-wedge-r,
+.pet-button[data-state="queued"] .smear-wedge-r {
+  animation: desk-smear-r var(--hammer-cycle, 0.46s) linear infinite;
+}
+.pet-button[data-state="running"] .cloud-rig,
+.pet-button[data-state="thinking"] .cloud-rig,
+.pet-button[data-state="queued"] .cloud-rig {
+  transform-origin: 48px 34px;
+  animation: desk-cloud-squash var(--hammer-cycle, 0.46s) ease-in-out infinite;
+}
+.pet-button[data-state="running"] .impact-burst,
+.pet-button[data-state="thinking"] .impact-burst,
+.pet-button[data-state="queued"] .impact-burst {
+  transform-origin: 48px 20px;
+  animation: desk-burst-pop var(--hammer-cycle, 0.46s) ease-out infinite;
+}
+
+.pet-button[data-state="waiting"] .pet-badge.b-wait { opacity: 1; }
+.pet-button[data-state="waiting"] .desk-rig { transform: rotate(1.8deg); }
+.pet-button[data-state="waiting"] .eyes-normal { animation: desk-knob-blink 3.2s ease-in-out infinite; }
+
+.pet-button[data-state="completed"] .layer-idle { opacity: 0.25; }
+.pet-button[data-state="completed"] .pet-badge.b-ok { opacity: 1; }
+.pet-button[data-state="completed"] .pet-body { animation: desk-hop 0.62s ease 1; }
+.pet-button[data-state="completed"] .eyes-normal { opacity: 0; }
+.pet-button[data-state="completed"] .eyes-happy { opacity: 1; }
+
+.pet-button[data-state="failed"] .layer-idle { opacity: 0.2; }
+.pet-button[data-state="failed"] .pet-badge.b-err { opacity: 1; }
+.pet-button[data-state="failed"] .pet-body { animation: desk-fail-shake 0.54s ease 1; }
+.pet-button[data-state="failed"] .smoke-wisp { transform-origin: 46px 26px; animation: desk-smoke-curl 2.2s ease-in-out infinite; }
+.pet-button[data-state="failed"] .eyes-normal { opacity: 0; }
+.pet-button[data-state="failed"] .eyes-dizzy { opacity: 1; }
+
+.pet-button[data-state="dragging"] .pet-shadow { transform: translate(2px, 4px) scale(0.84); opacity: 0.45; }
+.pet-button[data-state="dragging"] .desk-rig { transform: translateY(-4.5px) rotate(-2.5deg) scale(1.03, 0.98); }
+.pet-button[data-state="dragging"] .eyes-normal { opacity: 0; }
+.pet-button[data-state="dragging"] .eyes-squint { opacity: 1; }
 
 .pet-button.dnd .pet-body,
-.pet-button.dnd .pet-mote,
 .pet-button.dnd .pet-eye,
-.pet-button.dnd .pet-halo { animation: none !important; }
+.pet-button.dnd .mallet-l,
+.pet-button.dnd .mallet-r,
+.pet-button.dnd .smear-wedge-l,
+.pet-button.dnd .smear-wedge-r,
+.pet-button.dnd .cloud-rig,
+.pet-button.dnd .impact-burst,
+.pet-button.dnd .smoke-wisp { animation: none !important; }
+.pet-button.dnd:not([data-state="dragging"]) .eyes-normal,
+.pet-button.dnd:not([data-state="dragging"]) .eyes-squint,
+.pet-button.dnd:not([data-state="dragging"]) .eyes-happy,
+.pet-button.dnd:not([data-state="dragging"]) .eyes-dizzy { opacity: 0; }
+.pet-button.dnd:not([data-state="dragging"]) .eyes-sleep { opacity: 1; }
+.pet-button.dnd[data-state="idle"] .layer-dnd { opacity: 1; }
 
 .badge-pill {
   position: absolute;
@@ -315,7 +571,7 @@ button:focus-visible, textarea:focus-visible, select:focus-visible {
 .b-btn:hover { background: var(--accent); color: var(--accent-contrast); }
 .b-btn.ghost { border-color: var(--border-soft); color: var(--muted); background: transparent; }
 .b-btn.ghost:hover { color: var(--text); border-color: var(--border); background: var(--panel-2); }
-.b-btn[aria-pressed="true"] { background: var(--pet); color: #fff; border-color: var(--pet); }
+.b-btn[aria-pressed="true"] { background: var(--pet); color: var(--pet-contrast); border-color: var(--pet); }
 .b-btn:disabled { opacity: 0.45; cursor: default; }
 
 .foundry-status {
@@ -424,7 +680,7 @@ button:focus-visible, textarea:focus-visible, select:focus-visible {
   margin: -2px -2px 2px 8px;
   border: 1px solid var(--pet);
   background: var(--pet);
-  color: #fff;
+  color: var(--pet-contrast);
   border-radius: 999px;
   padding: 1px 8px;
   font-size: var(--fs-micro);
@@ -511,7 +767,7 @@ button:focus-visible, textarea:focus-visible, select:focus-visible {
   font-size: var(--fs-meta);
 }
 .b-att button:hover { background: var(--panel-2); }
-.b-att button.primary { margin-left: auto; background: var(--pet); color: #fff; border-color: var(--pet); }
+.b-att button.primary { margin-left: auto; background: var(--pet); color: var(--pet-contrast); border-color: var(--pet); }
 .b-att button:disabled { opacity: 0.45; cursor: default; }
 .b-att textarea {
   width: 100%;
@@ -623,7 +879,7 @@ button:focus-visible, textarea:focus-visible, select:focus-visible {
 }
 .b-foot button.plus { color: var(--muted); border-color: var(--border-soft); }
 .b-foot button.plus:hover { color: var(--text); border-color: var(--border); }
-.b-foot button.send { background: var(--pet); color: #fff; border-color: var(--pet); }
+.b-foot button.send { background: var(--pet); color: var(--pet-contrast); border-color: var(--pet); }
 .b-foot button.stop {
   background: color-mix(in srgb, var(--err) 15%, transparent);
   color: var(--err);
@@ -672,14 +928,24 @@ button:focus-visible, textarea:focus-visible, select:focus-visible {
 
 /* ---------- Reduced motion / 勿扰：停止持续动效 ---------- */
 :root[data-reduced-motion="true"] .pet-body,
-:root[data-reduced-motion="true"] .pet-mote,
 :root[data-reduced-motion="true"] .pet-eye,
-:root[data-reduced-motion="true"] .pet-halo,
+:root[data-reduced-motion="true"] .desk-rig,
+:root[data-reduced-motion="true"] .desk-gaze,
+:root[data-reduced-motion="true"] .mallet-l,
+:root[data-reduced-motion="true"] .mallet-r,
+:root[data-reduced-motion="true"] .smear-wedge-l,
+:root[data-reduced-motion="true"] .smear-wedge-r,
+:root[data-reduced-motion="true"] .cloud-rig,
+:root[data-reduced-motion="true"] .impact-burst,
+:root[data-reduced-motion="true"] .smoke-wisp,
 :root[data-reduced-motion="true"] .bubble,
 :root[data-reduced-motion="true"] .b-msg.located {
   animation: none !important;
   transition: none !important;
 }
 @media (prefers-reduced-motion: reduce) {
-  .pet-body, .pet-mote, .pet-eye, .pet-halo, .bubble, .b-msg.located { animation: none !important; transition: none !important; }
+  .pet-body, .pet-eye, .desk-rig, .desk-gaze, .mallet-l, .mallet-r, .smear-wedge-l, .smear-wedge-r, .cloud-rig, .impact-burst, .smoke-wisp, .bubble, .b-msg.located {
+    animation: none !important;
+    transition: none !important;
+  }
 }

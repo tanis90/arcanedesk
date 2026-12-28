@@ -552,7 +552,7 @@ void app.whenReady().then(async () => {
       desktopNotifications,
       resolveLocale: () => "zh-CN",
       errorText: (key) => key,
-      getMenuLabels: () => ({ expand: "展开完整对话", bubble: "打开轻聊", dnd: "勿扰", exit: "退出桌宠" }),
+      getMenuLabels: () => ({ expand: "展开完整对话", bubble: "打开轻聊", dnd: "勿扰", exit: "退出小桌" }),
       applyTheme: () => {},
       applyLocale: () => {},
       setPetLayoutMode: (payload) => layoutModes.push(payload),

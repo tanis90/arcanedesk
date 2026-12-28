@@ -26,8 +26,8 @@
 
   const PET_MESSAGES = Object.freeze({
     "zh-CN": Object.freeze({
-      "app.title": "Arcane 桌宠",
-      "icon.aria": "桌宠：{state}。单击轻聊，双击返回完整对话，可拖动",
+      "app.title": "Arcane 小桌",
+      "icon.aria": "小桌：{state}。单击轻聊，双击返回完整对话，可拖动",
       "icon.title": "单击轻聊 · 双击恢复完整对话 · 拖动摆放",
       "state.idle": "空闲",
       "state.running": "运行中",
@@ -43,7 +43,7 @@
       "btn.pin": "钉住",
       "btn.pinTitle": "钉住气泡：点击下方 Foundry 时不会自动收起",
       "btn.dnd": "勿扰",
-      "btn.dndTitle": "勿扰：停止桌宠动效，把跨会话提示聚合为角标；不会停止任务",
+      "btn.dndTitle": "勿扰：停止小桌动效，把跨会话提示聚合为角标；不会停止任务",
       "btn.expand": "展开完整对话 ↗",
       "btn.expandTitle": "恢复完整分栏对话（不依赖双击）",
       "btn.close": "收起气泡",
@@ -70,13 +70,13 @@
       "onboarding.ack": "知道了",
       "onboarding.version": "首次引导 · 版本 {version}",
       "onboarding.aria": "首次使用引导",
-      "menu.aria": "桌宠菜单",
+      "menu.aria": "小桌菜单",
       "menu.restore": "恢复完整对话",
       "menu.chat": "打开轻聊",
       "menu.dnd": "勿扰",
       "menu.on": "开",
       "menu.off": "关",
-      "menu.exit": "退出桌宠",
+      "menu.exit": "退出小桌",
       "attention.questionFallback": "需要你的回答才能继续",
       "attention.placeholder": "写下你的回答…",
       "attention.aria": "回答",
@@ -97,7 +97,7 @@
       "connection.ok": "正常",
       "connection.lost": "连接已断开",
       "connection.recovering": "正在恢复",
-      "error.bridgeMissing": "桌宠桥接接口不可用：{method}",
+      "error.bridgeMissing": "小桌桥接接口不可用：{method}",
       "error.generic": "操作失败：{message}",
       "error.noPrompt": "请输入消息或添加图片",
       "error.noAnswer": "请输入回答",
@@ -106,16 +106,16 @@
       "error.retryUnavailable": "没有可重试的消息",
       "error.imageRead": "读取图片失败：{name}",
       "error.notificationUnavailable": "无法打开该通知目标：{method}",
-      "error.menuUnavailable": "无法打开桌宠菜单：{method}",
+      "error.menuUnavailable": "无法打开小桌菜单：{method}",
       "error.onboardingUnavailable": "无法保存引导状态：{method}",
       "error.imageLimit": "最多添加 6 张图片",
       "error.imagePickFailed": "选择图片失败：{message}",
       "error.imageFormat": "仅支持图片文件",
-      "tray.hint": "主窗口已收进托盘，桌宠继续陪伴；右键桌宠或托盘可退出",
+      "tray.hint": "主窗口已收进托盘，小桌继续陪伴；右键小桌或托盘可退出",
     }),
     "en-US": Object.freeze({
-      "app.title": "Arcane Pet",
-      "icon.aria": "Pet: {state}. Click for quick chat, double-click to restore full chat, drag to move",
+      "app.title": "Arcane Mini Desk",
+      "icon.aria": "Mini Desk: {state}. Click for quick chat, double-click to restore full chat, drag to move",
       "icon.title": "Click for quick chat · Double-click to restore full chat · Drag to move",
       "state.idle": "Idle",
       "state.running": "Running",
@@ -131,7 +131,7 @@
       "btn.pin": "Pin",
       "btn.pinTitle": "Pin bubble: stays open when clicking Foundry below",
       "btn.dnd": "Do not disturb",
-      "btn.dndTitle": "Do not disturb: stops pet animation and aggregates cross-session alerts into a badge; tasks keep running",
+      "btn.dndTitle": "Do not disturb: stops Mini Desk animation and aggregates cross-session alerts into a badge; tasks keep running",
       "btn.expand": "Open full chat ↗",
       "btn.expandTitle": "Restore the full split chat without double-clicking",
       "btn.close": "Close bubble",
@@ -158,13 +158,13 @@
       "onboarding.ack": "Got it",
       "onboarding.version": "First-run guide · version {version}",
       "onboarding.aria": "First-run guide",
-      "menu.aria": "Pet menu",
+      "menu.aria": "Mini Desk menu",
       "menu.restore": "Restore full chat",
       "menu.chat": "Open quick chat",
       "menu.dnd": "Do not disturb",
       "menu.on": "On",
       "menu.off": "Off",
-      "menu.exit": "Exit pet mode",
+      "menu.exit": "Exit Mini Desk",
       "attention.questionFallback": "Your answer is needed to continue",
       "attention.placeholder": "Type your answer…",
       "attention.aria": "Answer",
@@ -185,7 +185,7 @@
       "connection.ok": "OK",
       "connection.lost": "Disconnected",
       "connection.recovering": "Recovering",
-      "error.bridgeMissing": "Pet bridge API unavailable: {method}",
+      "error.bridgeMissing": "Mini Desk bridge API unavailable: {method}",
       "error.generic": "Action failed: {message}",
       "error.noPrompt": "Type a message or add an image",
       "error.noAnswer": "Please enter an answer",
@@ -194,12 +194,12 @@
       "error.retryUnavailable": "No message to retry",
       "error.imageRead": "Could not read image: {name}",
       "error.notificationUnavailable": "Cannot open notification target: {method}",
-      "error.menuUnavailable": "Cannot open pet menu: {method}",
+      "error.menuUnavailable": "Cannot open Mini Desk menu: {method}",
       "error.onboardingUnavailable": "Cannot save onboarding state: {method}",
       "error.imageLimit": "You can attach up to 6 images",
       "error.imagePickFailed": "Could not pick images: {message}",
       "error.imageFormat": "Only image files are supported",
-      "tray.hint": "The main window is in the tray; the pet keeps running. Right-click the pet or tray to exit.",
+      "tray.hint": "The main window is in the tray; Mini Desk keeps running. Right-click Mini Desk or the tray to exit.",
     }),
   });
 
@@ -1516,10 +1516,109 @@
     };
   }
 
+  const MIN_WORK_DWELL_MS = 600;
+
+  function isWorkingPetState(state) {
+    return state === "running" || state === "thinking" || state === "queued";
+  }
+
+  function createWorkingPoseHold(options = {}) {
+    const minDwellMs = Math.max(0, Number(options.minDwellMs ?? MIN_WORK_DWELL_MS) || 0);
+    const now = typeof options.now === "function" ? options.now : Date.now;
+    const setTimer = typeof options.setTimer === "function" ? options.setTimer : setTimeout;
+    const clearTimer = typeof options.clearTimer === "function" ? options.clearTimer : clearTimeout;
+    const onRelease = typeof options.onRelease === "function" ? options.onRelease : null;
+
+    let workStartedAt = 0;
+    let activeWorkState = "";
+    let deferredState = "";
+    let timer = null;
+
+    function cancelTimer() {
+      if (timer != null) {
+        clearTimer(timer);
+        timer = null;
+      }
+    }
+
+    function resolve(targetState, flags = {}) {
+      const target = String(targetState || "idle");
+      if (flags.dnd || flags.reducedMotion || minDwellMs <= 0) {
+        cancelTimer();
+        workStartedAt = 0;
+        activeWorkState = "";
+        deferredState = "";
+        return target;
+      }
+      if (isWorkingPetState(target)) {
+        cancelTimer();
+        if (!activeWorkState) workStartedAt = now();
+        activeWorkState = target;
+        deferredState = "";
+        return target;
+      }
+      // 拖拽、待用户回答与失败态必须立即响应，不能被敲击驻留阻塞
+      if (target === "dragging" || target === "waiting" || target === "failed") {
+        cancelTimer();
+        workStartedAt = 0;
+        activeWorkState = "";
+        deferredState = "";
+        return target;
+      }
+      if (activeWorkState) {
+        const elapsed = Math.max(0, now() - workStartedAt);
+        if (elapsed < minDwellMs) {
+          deferredState = target;
+          if (timer == null) {
+            timer = setTimer(() => {
+              timer = null;
+              workStartedAt = 0;
+              activeWorkState = "";
+              const released = deferredState || "idle";
+              deferredState = "";
+              if (onRelease) onRelease(released);
+            }, minDwellMs - elapsed);
+          }
+          return activeWorkState;
+        }
+        cancelTimer();
+        workStartedAt = 0;
+        activeWorkState = "";
+        deferredState = "";
+      }
+      return target;
+    }
+
+    function reset() {
+      cancelTimer();
+      workStartedAt = 0;
+      activeWorkState = "";
+      deferredState = "";
+    }
+
+    return { resolve, reset, isHolding: () => Boolean(timer != null && activeWorkState) };
+  }
+
+  function computeDeskGazeOffset(offsetX, offsetY, width = PET_ICON_WIDTH, height = PET_ICON_HEIGHT, maxOffset = 1.8) {
+    const w = Number(width) > 0 ? Number(width) : PET_ICON_WIDTH;
+    const h = Number(height) > 0 ? Number(height) : PET_ICON_HEIGHT;
+    const cap = Math.max(0, Number(maxOffset) || 0);
+    if (!Number.isFinite(offsetX) || !Number.isFinite(offsetY) || cap === 0) {
+      return { x: 0, y: 0 };
+    }
+    const nx = Math.max(-1, Math.min(1, ((offsetX / w) - 0.5) * 2));
+    const ny = Math.max(-1, Math.min(1, ((offsetY / h) - 0.62) * 2));
+    return {
+      x: Math.round(nx * cap * 100) / 100,
+      y: Math.round(ny * cap * 0.72 * 100) / 100,
+    };
+  }
+
   const UTILS = Object.freeze({
     PET_ICON_WIDTH,
     PET_ICON_HEIGHT,
     MAX_ATTACHMENTS,
+    MIN_WORK_DWELL_MS,
     GESTURE,
     STATES,
     PET_MESSAGES,
@@ -1537,6 +1636,9 @@
     normalizeNotification,
     normalizeSnapshot,
     derivePetState,
+    isWorkingPetState,
+    createWorkingPoseHold,
+    computeDeskGazeOffset,
     statusTone,
     selectRecentMessages,
     aggregateNotifications,

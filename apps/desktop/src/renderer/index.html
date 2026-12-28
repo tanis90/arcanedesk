@@ -45,9 +45,9 @@
       --scroll: #3a362f;
       --scroll-hover: #57503f;
       --shadow: rgba(0, 0, 0, 0.4);
-      --pet: #1783ff;
-      --pet-deep: #0d6ae0;
-      --pet-halo: rgba(23, 131, 255, 0.16);
+      --pet: #b09770;
+      --pet-deep: #967e59;
+      --pet-halo: rgba(176, 151, 112, 0.18);
       --mono: "Cascadia Code", Consolas, "JetBrains Mono", monospace;
       --font-ui: "Segoe UI", "Microsoft YaHei", system-ui, "Segoe UI Emoji", "Noto Color Emoji", sans-serif;
       --font-display: "Palatino Linotype", "Book Antiqua", Georgia, "Songti SC", "STSong", "SimSun", serif;
@@ -82,6 +82,9 @@
       --scroll: #c6bda6;
       --scroll-hover: #57503f;
       --shadow: rgba(22, 19, 15, 0.14);
+      --pet: #7d6036;
+      --pet-deep: #664d29;
+      --pet-halo: rgba(125, 96, 54, 0.15);
     }
     * { box-sizing: border-box; margin: 0; padding: 0; }
     html, body { height: 100%; }
@@ -1841,9 +1844,9 @@
           <button type="button" class="surface-compact-btn" id="surface-compact-btn" title="当前:Foundry · 点击切换到阅读器" data-i18n-title="header.surface.compactTitleFoundry"><span id="surface-compact-cur" data-i18n="header.surface.foundry">Foundry</span><span class="caret" aria-hidden="true">⇄</span></button>
         </span>
       </span>
-      <button class="pet-toggle" id="pet-toggle" type="button" title="桌宠模式:把 Foundry 铺满内容区，Chat 收成蓝色小人" data-i18n-title="header.pet.title" aria-label="桌宠" data-i18n-aria-label="header.pet.label" aria-pressed="false">
-        <svg viewBox="0 0 96 64" aria-hidden="true"><path d="M2 58 A40 44 0 0 1 82 58 Z" fill="var(--pet)"/><rect x="35" y="35.5" width="8" height="12.5" rx="4" fill="#fff"/><rect x="52" y="35.5" width="8" height="12.5" rx="4" fill="#fff"/><rect x="70" y="6" width="15" height="15" rx="4" fill="var(--pet)"/></svg>
-        <span class="pet-toggle-label" data-i18n="header.pet.label">桌宠</span>
+      <button class="pet-toggle" id="pet-toggle" type="button" title="小桌模式:把 Foundry 铺满内容区，Chat 收成敲敲打打的奥法小桌" data-i18n-title="header.pet.title" aria-label="小桌" data-i18n-aria-label="header.pet.label" aria-pressed="false">
+        <svg viewBox="0 0 24 18" aria-hidden="true"><path d="M2.2 6.6 L5 4.2 H19 L21.8 6.6 Z" fill="var(--pet)" opacity="0.9"/><rect x="1.8" y="6.4" width="20.4" height="2.2" rx="0.9" fill="var(--pet)"/><path d="M4.2 8.6 H19.8 L19.2 12.6 H4.8 Z" fill="none" stroke="var(--pet)" stroke-width="1.5" stroke-linejoin="round"/><circle cx="8.5" cy="10.6" r="0.95" fill="var(--pet)"/><circle cx="15.5" cy="10.6" r="0.95" fill="var(--pet)"/><path d="M5.4 12.6 L4.1 16.6 M18.6 12.6 L19.9 16.6" stroke="var(--pet)" stroke-width="1.7" stroke-linecap="round"/></svg>
+        <span class="pet-toggle-label" data-i18n="header.pet.label">小桌</span>
       </button>
     </span>
   </header>

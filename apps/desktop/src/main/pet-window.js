@@ -16,7 +16,7 @@ const DEFAULT_LABELS = {
   expand: "展开完整对话",
   bubble: "打开轻聊",
   dnd: "勿扰",
-  exit: "退出桌宠",
+  exit: "退出小桌",
 };
 
 export class PetWindowManager {
@@ -80,7 +80,7 @@ export class PetWindowManager {
       roundedCorners: false,
       focusable,
       acceptFirstMouse: true,
-      title: surface === "bubble" ? "ArcaneDesk Pet Chat" : "ArcaneDesk Pet",
+      title: surface === "bubble" ? "ArcaneDesk Mini Desk Chat" : "ArcaneDesk Mini Desk",
       webPreferences: {
         preload: this.preloadPath,
         contextIsolation: true,

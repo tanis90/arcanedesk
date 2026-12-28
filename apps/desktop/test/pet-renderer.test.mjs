@@ -692,3 +692,83 @@ test("pet icon and popover markup, styles and scripts satisfy the product contra
   assert.doesNotMatch(jsSource, /require\s*\(/);
   assert.doesNotMatch(jsSource, /nodeIntegration/);
 });
+
+test("mini desk comic mascot layers, dual-skin matte palette and naming copy replace blue placeholder", () => {
+  const indexHtmlSource = readFileSync(new URL("index.html", root), "utf8");
+  const messagesSource = readFileSync(new URL("../shared/i18n/messages.js", root), "utf8");
+
+  for (const selector of ["desk-rig", "desk-gaze", "layer-idle", "layer-work", "mallet-l", "mallet-r", "cloud-rig", "impact-burst"]) {
+    assert.match(htmlSource, new RegExp(`class="[^"]*\\b${selector}\\b`), `missing mini-desk SVG layer ${selector}`);
+  }
+  assert.doesNotMatch(cssSource, /#1783ff/i, "pet.css should remove placeholder electric blue");
+  assert.doesNotMatch(indexHtmlSource, /#1783ff/i, "index.html should remove placeholder electric blue");
+  assert.match(cssSource, /:root\[data-theme="light"\][\s\S]*--pet:\s*#[0-9a-f]{6}/i);
+  assert.match(indexHtmlSource, /:root\[data-theme="light"\][\s\S]*--pet:\s*#[0-9a-f]{6}/i);
+
+  assert.equal(U.translate("zh-CN", "app.title"), "Arcane 小桌");
+  assert.equal(U.translate("en-US", "app.title"), "Arcane Mini Desk");
+  assert.equal(U.translate("zh-CN", "menu.exit"), "退出小桌");
+  assert.equal(U.translate("en-US", "menu.exit"), "Exit Mini Desk");
+  assert.doesNotMatch(messagesSource, /蓝色小人|blue companion/i);
+  assert.match(messagesSource, /"header\.pet\.label":\s*"小桌"/);
+  assert.match(messagesSource, /"header\.pet\.label":\s*"Mini Desk"/);
+});
+
+test("working pose hold enforces 600ms minimum hammering dwell while allowing urgent states immediately", () => {
+  let clock = 1000;
+  const timers = [];
+  const released = [];
+  const hold = U.createWorkingPoseHold({
+    minDwellMs: 600,
+    now: () => clock,
+    setTimer: (fn, delay) => {
+      const entry = { fn, delay, cancelled: false };
+      timers.push(entry);
+      return entry;
+    },
+    clearTimer: (entry) => {
+      if (entry) entry.cancelled = true;
+    },
+    onRelease: (next) => released.push(next),
+  });
+
+  assert.equal(hold.resolve("idle"), "idle");
+  assert.equal(hold.resolve("running"), "running");
+  assert.equal(hold.isHolding(), false);
+
+  // Micro-task completes after 180ms: hold hammering until 600ms, then land on completed
+  clock = 1180;
+  assert.equal(hold.resolve("completed"), "running");
+  assert.equal(hold.isHolding(), true);
+  assert.equal(timers.length, 1);
+  assert.equal(timers[0].delay, 420);
+
+  clock = 1600;
+  timers[0].fn();
+  assert.deepEqual(released, ["completed"]);
+  assert.equal(hold.resolve("completed"), "completed");
+
+  // Urgent states (dragging / waiting / failed) and DND/reducedMotion interrupt immediately
+  clock = 2000;
+  assert.equal(hold.resolve("thinking"), "thinking");
+  clock = 2100;
+  assert.equal(hold.resolve("waiting"), "waiting");
+  assert.equal(hold.isHolding(), false);
+
+  clock = 3000;
+  assert.equal(hold.resolve("queued"), "queued");
+  clock = 3050;
+  assert.equal(hold.resolve("idle", { dnd: true }), "idle");
+  assert.equal(hold.isHolding(), false);
+});
+
+test("computeDeskGazeOffset clamps local pointer gaze smoothly within bounds", () => {
+  assert.deepEqual(plain(U.computeDeskGazeOffset(42, 44.64, 84, 72, 1.8)), { x: 0, y: 0 });
+  const rightBottom = U.computeDeskGazeOffset(200, 200, 84, 72, 1.8);
+  assert.equal(rightBottom.x, 1.8);
+  assert.ok(rightBottom.y > 0 && rightBottom.y <= 1.3);
+  const leftTop = U.computeDeskGazeOffset(-40, -20, 84, 72, 1.8);
+  assert.equal(leftTop.x, -1.8);
+  assert.ok(leftTop.y < 0 && leftTop.y >= -1.3);
+  assert.deepEqual(plain(U.computeDeskGazeOffset(Number.NaN, 10)), { x: 0, y: 0 });
+});

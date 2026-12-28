@@ -83,6 +83,23 @@
     ? window.matchMedia("(prefers-reduced-motion: reduce)")
     : null;
 
+  function isReducedMotion() {
+    return Boolean(state.snap.reducedMotion || (motionQuery && motionQuery.matches));
+  }
+
+  const workPoseHold = U.createWorkingPoseHold({
+    onRelease: () => {
+      if (state.role === "icon") renderIcon();
+    },
+  });
+
+  function resetDeskGaze(button) {
+    const node = button || $("pet-button");
+    if (!node || !node.style) return;
+    node.style.setProperty("--gaze-x", "0px");
+    node.style.setProperty("--gaze-y", "0px");
+  }
+
   function t(key, params) {
     return U.translate(state.locale, key, params);
   }
@@ -198,8 +215,9 @@
   }
 
   function applyMotion() {
-    const reduced = Boolean(state.snap.reducedMotion || (motionQuery && motionQuery.matches));
+    const reduced = isReducedMotion();
     doc.documentElement.dataset.reducedMotion = String(reduced);
+    if (reduced) resetDeskGaze();
   }
 
   function setLocale(next) {
@@ -452,12 +470,19 @@
   function renderIcon() {
     const button = $("pet-button");
     if (!button) return;
-    const shown = displayState();
-    button.dataset.state = shown;
+    const logical = displayState();
+    const visual = workPoseHold.resolve(logical, {
+      dnd: state.dnd,
+      reducedMotion: isReducedMotion(),
+    });
+    button.dataset.state = visual;
+    if (state.dnd || state.dragging || isReducedMotion() || (visual !== "idle" && visual !== "waiting")) {
+      resetDeskGaze(button);
+    }
     button.classList.toggle("dnd", state.dnd);
     button.classList.toggle("dragging", state.dragging);
     button.setAttribute("aria-expanded", String(Boolean(state.expanded)));
-    button.setAttribute("aria-label", t("icon.aria", { state: t(`state.${shown}`) }));
+    button.setAttribute("aria-label", t("icon.aria", { state: t(`state.${logical}`) }));
     button.title = state.error ? `${t("icon.title")} — ${state.error}` : t("icon.title");
 
     const aggregate = currentAggregate();
@@ -1633,6 +1658,21 @@
     });
     button.addEventListener("pointermove", (event) => {
       gesture.pointerMove(event.pointerId, event.clientX, event.clientY);
+      const visual = button.dataset.state || "idle";
+      if (!state.dragging && !state.dnd && !isReducedMotion() && (visual === "idle" || visual === "waiting")) {
+        const rect = button.getBoundingClientRect();
+        const gaze = U.computeDeskGazeOffset(
+          event.clientX - rect.left,
+          event.clientY - rect.top,
+          rect.width || U.PET_ICON_WIDTH,
+          rect.height || U.PET_ICON_HEIGHT,
+        );
+        button.style.setProperty("--gaze-x", `${gaze.x}px`);
+        button.style.setProperty("--gaze-y", `${gaze.y}px`);
+      }
+    });
+    button.addEventListener("pointerleave", () => {
+      resetDeskGaze(button);
     });
     button.addEventListener("pointerup", (event) => {
       gesture.pointerUp(event.pointerId, event.clientX, event.clientY);
