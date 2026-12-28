@@ -3,7 +3,7 @@ import fs from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { ClassicLevel } from "classic-level";
-import { zipSync, type AsyncZippableFile, type Zippable } from "fflate";
+import { zip, type AsyncZippable, type AsyncZippableFile } from "fflate";
 import { FOUNDRY_ID_RE, MODULE_SLUG_RE } from "./ids.js";
 import type { BuildFoundryModuleZipInput, BuildFoundryModuleZipResult } from "./types.js";
 
@@ -241,7 +241,7 @@ export async function buildFoundryModuleZip(
 
     const manifestBytes = new TextEncoder().encode(`${JSON.stringify(manifest, null, 2)}\n`);
     const fixedMtime = new Date(2000, 0, 1, 0, 0, 0);
-    const zipEntries: Zippable = {
+    const zipEntries: AsyncZippable = {
       "module.json": [manifestBytes, { mtime: fixedMtime }] as AsyncZippableFile,
     };
 
@@ -262,7 +262,12 @@ export async function buildFoundryModuleZip(
       }
     }
 
-    const zippedBytes = zipSync(zipEntries, { level: 9 });
+    const zippedBytes = await new Promise<Uint8Array>((resolve, reject) => {
+      zip(zipEntries, { level: 6 }, (err, data) => {
+        if (err) reject(err);
+        else resolve(data);
+      });
+    });
 
     await fs.mkdir(path.dirname(outputZipPath), { recursive: true });
     const tempZipPath = `${outputZipPath}.${randomUUID()}.tmp`;

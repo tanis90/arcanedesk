@@ -17,6 +17,7 @@ import type {
 } from "./types.js";
 
 declare const __ARCANEDESK_CONTENT_INDEX__: ContentIndexEntry[] | undefined;
+declare const __ARCANEDESK_CONTENT_INDEX_JSON__: string | undefined;
 
 const SOURCE_PRIORITY: Readonly<Record<string, number>> = {
   XPHB: 100,
@@ -113,11 +114,13 @@ let cachedIndex: ContentIndexEntry[] | null = null;
 export function getContentIndex(): ContentIndexEntry[] {
   if (!cachedIndex) {
     cachedIndex =
-      typeof __ARCANEDESK_CONTENT_INDEX__ !== "undefined" && Array.isArray(__ARCANEDESK_CONTENT_INDEX__)
-        ? __ARCANEDESK_CONTENT_INDEX__
-        : (JSON.parse(
-            readFileSync(new URL("../data/content-index.json", import.meta.url), "utf8"),
-          ) as ContentIndexEntry[]);
+      typeof __ARCANEDESK_CONTENT_INDEX_JSON__ === "string"
+        ? (JSON.parse(__ARCANEDESK_CONTENT_INDEX_JSON__) as ContentIndexEntry[])
+        : typeof __ARCANEDESK_CONTENT_INDEX__ !== "undefined" && Array.isArray(__ARCANEDESK_CONTENT_INDEX__)
+          ? __ARCANEDESK_CONTENT_INDEX__
+          : (JSON.parse(
+              readFileSync(new URL("../data/content-index.json", import.meta.url), "utf8"),
+            ) as ContentIndexEntry[]);
   }
   return cachedIndex;
 }

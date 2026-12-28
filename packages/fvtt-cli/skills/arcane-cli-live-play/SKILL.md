@@ -1,7 +1,7 @@
 ---
 name: arcane-cli-live-play
 description: 用 arcanedesk-cli 在标准 Foundry（/game）或奥法地图受信 play.html（profile=mtcompat）上跑团：读取 static-context/play-context、执行 execute-action、推进 execute-turn、设置 conditions-set，以及临时开战（克隆怪物、落怪、创建 Combat 并投先攻）。当用户要“看当前有哪些动作”“执行某个动作”“过回合”“看战斗/回合信息”“临时开战”时使用。先读 arcane-cli-shared。
-requires-cli: ">=0.3.1"
+requires-cli: ">=0.4.0"
 ---
 
 ## CLI 命令与 JSON 契约（arcane-cli-live-play）

@@ -644,6 +644,55 @@ describe("image-apply dataPath and guards", () => {
       expect(result.json.error.retry).toBe(false);
     });
   });
+
+  it("evicts cached Actor readRefs after image-apply mutates the Actor, but keeps them on pre-dispatch file errors", async () => {
+    await withFakeCdp([], async server => {
+      const directory = await tempDirectory();
+      const play = addPlay(server, { imageUpload: true });
+
+      const actorRead = await run(server, ["actor-read", "--actor-uuid", "Actor.actor-1"], directory);
+      const sceneRead = await run(server, ["scene-read", "--scene-uuid", "Scene.scene-1"], directory);
+      const actorRef = actorRead.json.data.readRef;
+      const sceneRef = sceneRead.json.data.readRef;
+      expect(actorRef).toMatch(/^rr-[0-9a-f]{12}$/);
+      expect(sceneRef).toMatch(/^rr-[0-9a-f]{12}$/);
+
+      // Pre-dispatch file-not-found does NOT evict actorRef.
+      const missingFile = await run(
+        server,
+        [
+          "image-apply",
+          "--json",
+          JSON.stringify({ sourcePath: "missing.png", targetUuid: "Actor.actor-1" }),
+          "--yes",
+        ],
+        directory
+      );
+      expect(missingFile.json.error.code).toBe("FILE_NOT_FOUND");
+      expect(
+        play.page.globals.__ARCANE_CLI_READ_REFS__.some((entry: any) => entry.readRef === actorRef)
+      ).toBe(true);
+
+      // Completed image-apply on Actor.actor-1 evicts actorRef while preserving sceneRef.
+      const applied = await run(
+        server,
+        [
+          "image-apply",
+          "--json",
+          JSON.stringify({ dataPath: "arcanedesk/assets/new.png", targetUuid: "Actor.actor-1" }),
+          "--yes",
+        ],
+        directory
+      );
+      expect(applied.code, applied.stdout + applied.stderr).toBe(0);
+      expect(
+        play.page.globals.__ARCANE_CLI_READ_REFS__.some((entry: any) => entry.readRef === actorRef)
+      ).toBe(false);
+      expect(
+        play.page.globals.__ARCANE_CLI_READ_REFS__.some((entry: any) => entry.readRef === sceneRef)
+      ).toBe(true);
+    });
+  });
 });
 
 describe("sourcePath adapter for prep writes", () => {
@@ -1191,6 +1240,42 @@ describe("scene-import update and error guards", () => {
       const result = await pending;
       expect(result.json.error.code).toBe("JOB_INDETERMINATE");
       expect(result.json.error.retry).toBe(false);
+    });
+  });
+
+  it("evicts cached Scene readRefs after scene-import update completes", async () => {
+    await withFakeCdp([], async server => {
+      const directory = await tempDirectory();
+      await writeFile(join(directory, "scene.json"), JSON.stringify({ name: "Imported" }));
+      const play = addPlay(server);
+      recordSceneImport(play.page, completedSceneImport);
+
+      const actorRead = await run(server, ["actor-read", "--actor-uuid", "Actor.actor-1"], directory);
+      const sceneRead = await run(server, ["scene-read", "--scene-uuid", "Scene.scene-1"], directory);
+      const actorRef = actorRead.json.data.readRef;
+      const sceneRef = sceneRead.json.data.readRef;
+
+      const updated = await run(
+        server,
+        [
+          "scene-import",
+          "--json",
+          JSON.stringify({
+            operation: "update",
+            sourcePath: "scene.json",
+            sceneUuid: "Scene.scene-1",
+          }),
+          "--yes",
+        ],
+        directory
+      );
+      expect(updated.code, updated.stdout + updated.stderr).toBe(0);
+      expect(
+        play.page.globals.__ARCANE_CLI_READ_REFS__.some((entry: any) => entry.readRef === sceneRef)
+      ).toBe(false);
+      expect(
+        play.page.globals.__ARCANE_CLI_READ_REFS__.some((entry: any) => entry.readRef === actorRef)
+      ).toBe(true);
     });
   });
 });

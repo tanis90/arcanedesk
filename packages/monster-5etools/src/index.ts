@@ -1,5 +1,5 @@
 export { searchMonsters } from "./search.js";
-export { DEFAULT_BASE_URLS, resolveMonsterSource } from "./fetcher.js";
+export { DEFAULT_BASE_URLS, resolveDefaultCacheDir, resolveMonsterSource } from "./fetcher.js";
 export { convertMonsterToDnd5e } from "./converter.js";
 export { buildFoundryImportScript, importMonsterPayload } from "./importer.js";
 export type {

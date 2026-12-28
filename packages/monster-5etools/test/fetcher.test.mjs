@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, it } from "node:test";
-import { resolveMonsterSource } from "../dist/index.js";
+import { resolveDefaultCacheDir, resolveMonsterSource } from "../dist/index.js";
 
 const tempDirs = [];
 
@@ -247,5 +247,83 @@ describe("resolveMonsterSource", () => {
       ["Brute", "Wolf Companion"],
     );
     assert.equal(resolved.record.action?.[0]?.name, "Klarg's Morningstar");
+  });
+
+  it("uses safe per-user default cache directories across platforms, writes atomically without leftover .tmp files, and coalesces concurrent in-flight fetches", async () => {
+    assert.equal(
+      resolveDefaultCacheDir("win32", { LOCALAPPDATA: "C:\\Users\\Alice\\AppData\\Local" }, "C:\\Users\\Alice"),
+      join("C:\\Users\\Alice\\AppData\\Local", "ArcaneDesk", "5etools-cache"),
+    );
+    assert.equal(
+      resolveDefaultCacheDir("darwin", {}, "/Users/alice"),
+      join("/Users/alice", "Library", "Caches", "ArcaneDesk", "5etools-cache"),
+    );
+    assert.equal(
+      resolveDefaultCacheDir("linux", { XDG_CACHE_HOME: "/home/alice/.cache" }, "/home/alice", 1000),
+      join("/home/alice/.cache", "arcanedesk", "5etools-cache"),
+    );
+    assert.equal(
+      resolveDefaultCacheDir("linux", {}, "/home/alice", 1000),
+      join(tmpdir(), "arcanedesk-5etools-cache-1000"),
+    );
+
+    const cacheDir = makeTempCache();
+    let indexHits = 0;
+    let bookHits = 0;
+
+    const origFetch = globalThis.fetch;
+    globalThis.fetch = async (url) => {
+      await new Promise((r) => setTimeout(r, 15));
+      if (String(url) === "https://coalesce.example/data/bestiary/index.json") {
+        indexHits += 1;
+        return new Response(JSON.stringify({ MM: "bestiary-mm.json" }), { status: 200 });
+      }
+      if (String(url) === "https://coalesce.example/data/bestiary/bestiary-mm.json") {
+        bookHits += 1;
+        return new Response(
+          JSON.stringify({
+            monster: [
+              {
+                name: "Goblin",
+                source: "MM",
+                size: ["S"],
+                type: "humanoid",
+                ac: [15],
+                hp: { average: 7, formula: "2d6" },
+              },
+            ],
+          }),
+          { status: 200 },
+        );
+      }
+      return new Response("Not Found", { status: 404 });
+    };
+
+    try {
+      const concurrentResults = await Promise.all(
+        Array.from({ length: 5 }, () =>
+          resolveMonsterSource(
+            { name: "Goblin", source: "MM" },
+            { baseUrls: ["https://coalesce.example"], cacheDir },
+          ),
+        ),
+      );
+      assert.equal(concurrentResults.length, 5);
+      for (const res of concurrentResults) {
+        assert.equal(res.enName, "Goblin");
+      }
+      assert.equal(indexHits, 1, "Concurrent index.json requests must coalesce into 1 fetch");
+      assert.equal(bookHits, 1, "Concurrent bestiary-mm.json requests must coalesce into 1 fetch");
+
+      const cachedFiles = readdirSync(cacheDir);
+      assert.equal(cachedFiles.length, 2);
+      assert.equal(
+        cachedFiles.some((f) => f.endsWith(".tmp")),
+        false,
+        "Atomic cache writes must not leave .tmp files behind",
+      );
+    } finally {
+      globalThis.fetch = origFetch;
+    }
   });
 });

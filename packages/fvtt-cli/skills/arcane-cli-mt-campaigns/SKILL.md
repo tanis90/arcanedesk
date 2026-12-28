@@ -1,7 +1,7 @@
 ---
 name: arcane-cli-mt-campaigns
 description: 用 arcanedesk-cli（兼容别名 arcane-fvtt）驱动奥法地图 mtcompat 大厅：lobby-rulesets、lobby-import（世界/合集 ZIP 导入 dry-run→确认→Job）、lobby-import-job、lobby-campaigns、api-call（lobbyCampaignCreate 创建空白战役）、lobby-return（play→lobby→play）。仅奥法地图受信 lobby.html（profile=mtcompat）。先读 arcane-cli-shared；内容包/选包见 arcane-cli-mt-packs。
-requires-cli: ">=0.3.1"
+requires-cli: ">=0.4.0"
 ---
 
 ## CLI 命令与 JSON 契约（arcane-cli-mt-campaigns）
@@ -240,7 +240,7 @@ arcanedesk-cli wait-ready --target-url <returnPlayUrl>
 
 <!-- target adapter: cli -->
 
-## 领域速查（v0.3.1 / revision 4）
+## 领域速查（v0.4.0 / revision 5）
 
 - 仅 `mtcompat` 大厅 `lobby.html`：`lobby-rulesets`、`lobby-campaigns`、`api-call`（`lobbyCampaignCreate`）、`lobby-import-start`（`--dry-run` → `--expected-plan-sha256` + `--yes`）、`lobby-import-job`、`lobby-return`、`navigate`。
 - `lobbyRulesetsList` 返回真实 `{id,label,system}`；用户已写明规则时直接匹配 `id` 继续，不重复追问。

@@ -4,7 +4,7 @@ slug: arcane-fvtt-router
 displayName: Arcane FVTT Router
 version: 1.2.0
 description: ArcaneDesk CLI（arcanedesk-cli，兼容别名 arcane-fvtt）的稳定路由入口。当任务涉及标准 Foundry 游戏页（/game，profile=foundry）或奥法地图 mtcompat 的 lobby/play/prep/合集/排障，或需要决定加载哪个 arcane-cli-* skill 时使用。先确认可信的 Setup 结果，再按任务只加载 arcane-cli-shared 和对应的领域 skill，不默认读取整包。
-requires-cli: ">=0.3.1"
+requires-cli: ">=0.4.0"
 ---
 
 # Arcane CLI 路由

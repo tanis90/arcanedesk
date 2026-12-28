@@ -18,8 +18,8 @@
  *   `references/` files are copied on top (allowing target-specific overrides).
  *
  * Usage:
- *   node scripts/build-unified-skills.mjs           # write compiled targets
- *   node scripts/build-unified-skills.mjs --check   # verify targets are in sync (exit 1 on drift)
+ *   node scripts/build-unified-skills.mjs [--target <desktop|cli>]           # write compiled targets
+ *   node scripts/build-unified-skills.mjs --check [--target <desktop|cli>]   # verify targets are in sync (exit 1 on drift)
  */
 import fs from "node:fs";
 import path from "node:path";
@@ -176,7 +176,7 @@ function assertCliSkillStructure(name, domains, compiledText) {
  * Compute the full desired file map for one target: `relativePath -> Buffer`.
  * Relative paths are POSIX and relative to the target output root.
  */
-function compileTarget(targetId, manifest) {
+export function compileTarget(targetId, manifest) {
   const files = new Map();
   const managedSkills = [];
   const seen = new Set();
@@ -229,9 +229,11 @@ function compileTarget(targetId, manifest) {
     const skillMdOnly = SKILL_MD_ONLY.has(toPosix(path.join("apps", "desktop", "skills", "prep", name)))
       || SKILL_MD_ONLY.has(toPosix(path.join("packages", "fvtt-cli", "skills", name)));
 
-    // Shared references + assets from each domain, then adapter-local overrides.
+    // Shared references + assets from each domain, then explicit `assetDomains`
+    // (copies domain `assets/**` without merging domain `SKILL.md`), then
+    // adapter-local `references/` overrides.
     // For skill-md-only trees (large vendored references/scripts), the compiler
-    // only owns SKILL.md plus explicitly declared `references` overrides.
+    // only owns SKILL.md plus explicitly declared `assetDomains` and adapter `references`.
     if (!skillMdOnly) {
       for (const domain of resolved) {
         for (const abs of listFilesRecursive(domain.referencesDir)) {
@@ -244,6 +246,15 @@ function compileTarget(targetId, manifest) {
         }
       }
     }
+    const rawAssetDomains = entry.assetDomains ?? entry.assetsFrom ?? [];
+    const assetDomains = Array.isArray(rawAssetDomains) ? rawAssetDomains : [rawAssetDomains];
+    for (const assetDomainId of assetDomains) {
+      const assetDomain = loadDomain(assetDomainId);
+      for (const abs of listFilesRecursive(assetDomain.assetsDir)) {
+        const rel = toPosix(path.relative(assetDomain.assetsDir, abs));
+        files.set(`${name}/${rel}`, fs.readFileSync(abs));
+      }
+    }
     const adapterReferences = path.join(TARGETS_ROOT, targetId, name, "references");
     for (const abs of listFilesRecursive(adapterReferences)) {
       const rel = toPosix(path.relative(adapterReferences, abs));
@@ -254,7 +265,7 @@ function compileTarget(targetId, manifest) {
   return { files, managedSkills };
 }
 
-function readManagedFiles(outputRoot, managedSkills, desiredFiles) {
+export function readManagedFiles(outputRoot, managedSkills, desiredFiles) {
   const existing = new Map();
   for (const skill of managedSkills) {
     const dir = path.join(outputRoot, skill);
@@ -274,8 +285,8 @@ function readManagedFiles(outputRoot, managedSkills, desiredFiles) {
   return existing;
 }
 
-function diffTarget(targetId, manifest) {
-  const outputRoot = TARGET_OUTPUTS[targetId];
+export function diffTarget(targetId, manifest, outputRootOverride = null) {
+  const outputRoot = outputRootOverride ?? TARGET_OUTPUTS[targetId];
   const { files, managedSkills } = compileTarget(targetId, manifest);
   const existing = readManagedFiles(outputRoot, managedSkills, files);
   const added = [];
@@ -332,17 +343,48 @@ function diffAll() {
   return results;
 }
 
-function main() {
-  const args = process.argv.slice(2);
-  const checkOnly = args.includes("--check");
-  const unknown = args.filter((arg) => arg !== "--check");
+export { loadTargetManifest, TARGET_OUTPUTS };
+
+function parseCliArgs(args) {
+  let checkOnly = false;
+  const targets = [];
+  const unknown = [];
+  for (let i = 0; i < args.length; i += 1) {
+    const arg = args[i];
+    if (arg === "--check") {
+      checkOnly = true;
+    } else if (arg === "--target") {
+      const value = args[++i];
+      if (!value || value.startsWith("--")) {
+        console.error("--target requires a target name (desktop or cli)");
+        process.exit(2);
+      }
+      targets.push(value);
+    } else if (arg.startsWith("--target=")) {
+      targets.push(arg.slice("--target=".length));
+    } else {
+      unknown.push(arg);
+    }
+  }
   if (unknown.length > 0) {
     console.error(`unknown option: ${unknown.join(", ")}`);
     process.exit(2);
   }
+  for (const targetId of targets) {
+    if (!Object.hasOwn(TARGET_OUTPUTS, targetId)) {
+      console.error(`unknown --target "${targetId}" (expected one of: ${Object.keys(TARGET_OUTPUTS).join(", ")})`);
+      process.exit(2);
+    }
+  }
+  const selectedTargets = targets.length > 0 ? [...new Set(targets)] : Object.keys(TARGET_OUTPUTS);
+  return { checkOnly, selectedTargets };
+}
+
+function main() {
+  const { checkOnly, selectedTargets } = parseCliArgs(process.argv.slice(2));
 
   let drift = 0;
-  for (const targetId of Object.keys(TARGET_OUTPUTS)) {
+  for (const targetId of selectedTargets) {
     const manifest = loadTargetManifest(targetId);
     if (checkOnly) {
       const diff = diffTarget(targetId, manifest);
@@ -378,4 +420,6 @@ function main() {
   }
 }
 
-main();
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  main();
+}

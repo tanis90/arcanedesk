@@ -1,5 +1,4 @@
 import path from "node:path";
-import { ensureRegionEnv } from "./region.mjs";
 
 /**
  * Normalize environment defaults inherited by Arcane-owned child processes.
@@ -16,7 +15,6 @@ export function applyArcaneSubprocessEnvironment(env = process.env, platform = p
     env.PYTHONUTF8 ??= "1";
     env.PYTHONIOENCODING ??= "utf-8";
   }
-  try { ensureRegionEnv(env); } catch { /* preserve explicit invalid region test throws for regionConfig callers */ }
   return env;
 }
 

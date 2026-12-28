@@ -4,6 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
+import { fileURLToPath } from "node:url";
 import {
   bundledNodePlatformKey,
   minimumOsForElectron,
@@ -12,6 +13,7 @@ import {
 import { exactDirectories, packagedLayout, requiredFiles, verifyPackagedApp } from "../scripts/verify-package.mjs";
 import { runDistWithRetry } from "../scripts/dist.mjs";
 
+const desktopRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const artifact = (file) => ({ file, sha256: "a".repeat(64) });
 
 function fixture() {
@@ -26,7 +28,10 @@ function fixture() {
       version: "0.1.0",
       license: "Apache-2.0",
       dependencies: {
+        "@arcanedesk/automation-compiler": "0.1.0",
+        "@arcanedesk/content-5etools": "0.1.0",
         "@arcanedesk/foundry-sdk": "0.1.0",
+        "@arcanedesk/monster-5etools": "0.1.0",
         "@earendil-works/pi-coding-agent": "0.84.3",
       },
     },
@@ -51,7 +56,10 @@ function fixture() {
     distribution: { core: { node: "22.23.2", nodeArtifacts } },
     electronRuntime: { electron: "44.0.0", node: "24.18.1", chromium: "152.0.0.0" },
     directPackages: [
+      { name: "@arcanedesk/automation-compiler", package: { version: "0.1.0", license: "Apache-2.0" } },
+      { name: "@arcanedesk/content-5etools", package: { version: "0.1.0", license: "Apache-2.0" } },
       { name: "@arcanedesk/foundry-sdk", package: { version: "0.1.0", license: "Apache-2.0" } },
+      { name: "@arcanedesk/monster-5etools", package: { version: "0.1.0", license: "Apache-2.0" } },
       { name: "@earendil-works/pi-coding-agent", package: { version: "0.84.3", license: "MIT" } },
     ],
   };
@@ -84,10 +92,58 @@ test("packaged app must carry project and third-party legal notices", () => {
   );
 });
 
-test("packaged app verifier requires the mod-management skill and helper", () => {
+test("packaged app verifier requires the mod-management skill, fvtt-mods CLI, and 5etools/LevelDB runtime modules", () => {
   assert.equal(requiredFiles.includes("skills/prep/arcane-fvtt-mods/SKILL.md"), true);
+  assert.equal(requiredFiles.includes("skills/prep/arcane-fvtt-mods/scripts/fvtt-mods.mjs"), true);
   assert.equal(requiredFiles.includes("skills/prep/arcane-fvtt-mods/scripts/mod-manager.mjs"), true);
+  assert.deepEqual(
+    exactDirectories.get("skills/prep/arcane-fvtt-mods/scripts"),
+    ["archive-zip.mjs", "fvtt-mods.mjs", "mod-manager.mjs", "node_modules"],
+  );
   assert.equal(exactDirectories.get("skills/prep").includes("arcane-fvtt-mods"), true);
+  for (const runtimePkg of [
+    "node_modules/@arcanedesk/automation-compiler/package.json",
+    "node_modules/@arcanedesk/content-5etools/package.json",
+    "node_modules/@arcanedesk/monster-5etools/package.json",
+    "node_modules/classic-level/package.json",
+    "node_modules/fflate/package.json",
+  ]) {
+    assert.equal(requiredFiles.includes(runtimePkg), true, `missing required runtime package: ${runtimePkg}`);
+  }
+});
+
+test("packaged app verifier exactDirectories and requiredFiles match the real apps/desktop source tree", () => {
+  for (const rel of ["system-prompts", "skills/prep", "skills/prep/arcane-fvtt-mods/scripts"]) {
+    const actual = fs.readdirSync(path.join(desktopRoot, ...rel.split("/"))).sort();
+    const expected = [...(exactDirectories.get(rel) ?? [])].sort();
+    assert.deepEqual(actual, expected, `exactDirectories drift against apps/desktop/${rel}`);
+  }
+
+  for (const rel of ["distribution", "scripts"]) {
+    const actualEntries = new Set(fs.readdirSync(path.join(desktopRoot, rel)));
+    for (const expectedName of exactDirectories.get(rel) ?? []) {
+      assert.equal(
+        actualEntries.has(expectedName),
+        true,
+        `exactDirectories("${rel}") expects "${expectedName}", which is missing from apps/desktop/${rel}`,
+      );
+    }
+  }
+
+  const sourcePrefixes = ["src/", "skills/", "system-prompts/", "scripts/", "distribution/"];
+  const missingSourceFiles = [];
+  for (const rel of requiredFiles) {
+    if (!sourcePrefixes.some((prefix) => rel.startsWith(prefix))) continue;
+    const target = path.join(desktopRoot, ...rel.split("/"));
+    if (!fs.existsSync(target) || !fs.statSync(target).isFile()) {
+      missingSourceFiles.push(rel);
+    }
+  }
+  assert.deepEqual(
+    missingSourceFiles,
+    [],
+    `requiredFiles missing from apps/desktop source tree:\n${missingSourceFiles.join("\n")}`,
+  );
 });
 
 test("packaged app verifier requires the lobby pack and world-import skills", () => {
@@ -167,17 +223,18 @@ function stagePackagedApp(t, region, { skipIntlBaselines = false } = {}) {
   write("package.json", JSON.stringify(data.appPackage));
   write("generated/desktop-release.json", JSON.stringify(data.releaseManifest));
   write("generated/region.json", JSON.stringify({ region }));
-  // 两个直连依赖会被 directDependencyPackages 真实读取并参与元数据校验。
-  write("node_modules/@arcanedesk/foundry-sdk/package.json", JSON.stringify({
-    name: "@arcanedesk/foundry-sdk",
-    version: "0.1.0",
-    license: "Apache-2.0",
-  }));
-  write("node_modules/@earendil-works/pi-coding-agent/package.json", JSON.stringify({
-    name: "@earendil-works/pi-coding-agent",
-    version: "0.84.3",
-    license: "MIT",
-  }));
+  // 直连依赖会被 directDependencyPackages 真实读取并参与元数据校验。
+  for (const pkg of [
+    { name: "@arcanedesk/automation-compiler", version: "0.1.0", license: "Apache-2.0" },
+    { name: "@arcanedesk/content-5etools", version: "0.1.0", license: "Apache-2.0" },
+    { name: "@arcanedesk/foundry-sdk", version: "0.1.0", license: "Apache-2.0" },
+    { name: "@arcanedesk/monster-5etools", version: "0.1.0", license: "Apache-2.0" },
+    { name: "@earendil-works/pi-coding-agent", version: "0.84.3", license: "MIT" },
+    { name: "classic-level", version: "3.0.0", license: "MIT" },
+    { name: "fflate", version: "0.8.3", license: "MIT" },
+  ]) {
+    write(`node_modules/${pkg.name}/package.json`, JSON.stringify(pkg));
+  }
 
   // bundled Node：manifest 与 dummy 压缩包的真实 sha256 要对齐 distribution。
   const archiveBody = Buffer.from("dummy node archive");

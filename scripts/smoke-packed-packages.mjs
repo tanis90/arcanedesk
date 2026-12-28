@@ -57,7 +57,16 @@ function run(command, args, cwd, capture = false) {
 }
 
 function runNpm(args, cwd, capture = false) {
-  return run(process.execPath, [npmCli, ...args], cwd, capture);
+  try {
+    return run(process.execPath, [npmCli, ...args], cwd, capture);
+  } catch (error) {
+    // npm 11 libnpmexec's 5s touchLock timer on Windows can self-abort with
+    // ECOMPROMISED when Defender scans native .node prebuilds inside _npx.
+    if (process.platform === "win32" && args[0] === "exec" && args.includes("--package")) {
+      return run(process.execPath, [npmCli, ...args], cwd, capture);
+    }
+    throw error;
+  }
 }
 
 function sha256(file) {
@@ -105,7 +114,7 @@ try {
 
   const sdkConsumer = join(scratch, "sdk-consumer");
   writeConsumerPackage(sdkConsumer, "arcane-desk-sdk-consumer-smoke");
-  runNpm(["install", "--no-audit", "--no-fund", sdkTarball], sdkConsumer);
+  runNpm(["install", "--prefer-offline", "--no-audit", "--no-fund", sdkTarball], sdkConsumer);
 
   writeFileSync(
     join(sdkConsumer, "smoke.mjs"),
@@ -135,7 +144,7 @@ assert.equal(sdkPackage.default.name, "@arcanedesk/foundry-sdk");
 
   const cliConsumer = join(scratch, "cli-consumer");
   writeConsumerPackage(cliConsumer, "arcane-desk-cli-consumer-smoke");
-  runNpm(["install", "--no-audit", "--no-fund", cliTarball], cliConsumer);
+  runNpm(["install", "--prefer-offline", "--no-audit", "--no-fund", cliTarball], cliConsumer);
 
   assert.ok(
     !existsSync(join(cliConsumer, "node_modules", "@arcanedesk", "foundry-sdk")),
@@ -211,6 +220,99 @@ assert.equal((await baseline.readBaselineManifest()).revision, ${JSON.stringify(
     "offline skill pull must write the installed manifest",
   );
 
+  const smokeDslSource = [
+    "export default cleanRoomFeature({",
+    '  id: "smoke-second-wind",',
+    '  contract: featureContract({ ruleset: "2024", uses: { max: 2, recovery: [{ period: "sr" }] }, primaryActionId: "use" }),',
+    "  fragments: [",
+    "    graphFragment({",
+    '      id: "smoke-second-wind-graph",',
+    '      actions: [publicAction("use", "Smoke Second Wind", { activationType: "bonus" })],',
+    "      rules: [",
+    "        rule({",
+    '          id: "use-smoke-second-wind",',
+    '          on: trigger("action-used", { actionId: "use" }),',
+    '          targets: [self("target:self")],',
+    '          do: [consumeUses(1), operation("healing", { id: "use:heal", target: "target:self", formula: add(dice(1, 10), classLevel("fighter")), healingTypes: ["healing"] })],',
+    "        }),",
+    "      ],",
+    "    }),",
+    "  ],",
+    "});",
+  ].join("\n");
+
+  const dslCompileInputPath = join(cliConsumer, "dsl-compile-input.json");
+  writeFileSync(
+    dslCompileInputPath,
+    `${JSON.stringify({
+      items: [
+        {
+          identifier: "smoke-second-wind",
+          kind: "feat",
+          name: "Smoke Second Wind",
+          ruleset: "2024",
+          dslSource: smokeDslSource,
+        },
+      ],
+    }, null, 2)}\n`,
+  );
+  const dslCompileOutput = runNpm(
+    ["exec", "--yes", "-c", `arcanedesk-cli dsl-compile --json-file "${dslCompileInputPath}"`],
+    cliConsumer,
+    true,
+  );
+  const dslCompile = JSON.parse(dslCompileOutput);
+  assert.equal(dslCompile.ok, true, "offline dsl-compile must succeed");
+  assert.equal(dslCompile.data.ok, true, "offline dsl-compile batch must pass");
+  assert.equal(dslCompile.data.passedCount, 1, "offline dsl-compile must report 1 passed item");
+
+  const packBuildInputPath = join(cliConsumer, "pack-build-input.json");
+  writeFileSync(
+    packBuildInputPath,
+    `${JSON.stringify({
+      targetMode: "module_zip",
+      moduleId: "smoke-pack",
+      title: "Smoke Pack",
+      ruleset: "2024",
+      outDir: cliConsumer,
+      dslOverrides: [
+        {
+          identifier: "smoke-second-wind",
+          kind: "feat",
+          name: "Smoke Second Wind",
+          dslSource: smokeDslSource,
+        },
+      ],
+    }, null, 2)}\n`,
+  );
+  const packBuildOutput = runNpm(
+    ["exec", "--yes", "-c", `arcanedesk-cli pack-build --json-file "${packBuildInputPath}"`],
+    cliConsumer,
+    true,
+  );
+  const packBuild = JSON.parse(packBuildOutput);
+  const smokeZipPath = join(cliConsumer, "smoke-pack.zip");
+  assert.equal(packBuild.ok, true, "offline pack-build must succeed");
+  assert.equal(packBuild.data.status, "completed", "offline pack-build must report completed status");
+  assert.equal(packBuild.data.targetMode, "module_zip", "offline pack-build must target module_zip");
+  assert.equal(existsSync(smokeZipPath), true, "offline pack-build must produce smoke-pack.zip");
+  assert.ok(statSync(smokeZipPath).size > 0, "offline pack-build smoke-pack.zip must be non-empty");
+  assert.equal(
+    packBuild.data.verification?.format,
+    "foundry-v13-leveldb",
+    "offline pack-build must report foundry-v13-leveldb verification receipt",
+  );
+  assert.equal(
+    packBuild.data.verification?.allIdsValid16CharAlnum,
+    true,
+    "offline pack-build must report valid 16-char alphanumeric Foundry IDs",
+  );
+  assert.equal(
+    packBuild.data.verification?.automatedFeatures?.length,
+    1,
+    "offline pack-build must include the compiled automated feature in verification receipt",
+  );
+
   const npxConsumer = join(scratch, "npx-consumer");
   writeConsumerPackage(npxConsumer, "arcane-desk-cli-npx-consumer-smoke");
   const npxSkillsOut = join(scratch, "npx-installed-skills");
@@ -219,6 +321,9 @@ assert.equal((await baseline.readBaselineManifest()).revision, ${JSON.stringify(
   const npxInstallArgs = [
     "exec",
     "--yes",
+    "--prefer-offline",
+    "--no-audit",
+    "--no-fund",
     "--package",
     cliTarball,
     "-c",

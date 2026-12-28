@@ -1,7 +1,7 @@
 ---
 name: arcane-cli-mt-packs
 description: 用 arcanedesk-cli（兼容别名 arcane-fvtt）管理奥法地图 mtcompat 的个人内容包库与战役选包：lobby-packs-read、lobby-campaign-packs-get、lobby-campaign-packs-update、lobby-packs-delete、以及 builder-source-attach 发布自建内容。仅奥法地图受信 lobby.html（profile=mtcompat）。先读 arcane-cli-shared；世界导入见 arcane-cli-mt-campaigns。
-requires-cli: ">=0.3.1"
+requires-cli: ">=0.4.0"
 ---
 
 ## CLI 命令与 JSON 契约（arcane-cli-mt-packs）

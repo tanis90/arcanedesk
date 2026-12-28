@@ -404,9 +404,11 @@ export const contentSearchHandler: MtHandler = async (command, ctx) => {
         { requireGM: false, timeoutMs: runtimeTimeout(opts), page: "play" }
       );
     }
-    const limit = Number.isInteger(rawArgs.limit) ? Number(rawArgs.limit) : 20;
+    const explicitLimit = Number.isInteger(rawArgs.limit) ? Number(rawArgs.limit) : undefined;
     const mergedEntries: unknown[] = [];
+    const seenKeys = new Set<string>();
     let total = 0;
+    let countedDistinct = 0;
     for (const scope of scopes) {
       const { cursor: _cursor, ...perScope } = rawArgs;
       const part = await client.call<Record<string, any>>(
@@ -414,16 +416,36 @@ export const contentSearchHandler: MtHandler = async (command, ctx) => {
         { ...perScope, scope },
         { requireGM: false, timeoutMs: runtimeTimeout(opts), page: "play" }
       );
-      if (Array.isArray(part?.entries)) mergedEntries.push(...part.entries);
-      total += Number(part?.total ?? 0);
+      if (Array.isArray(part?.entries)) {
+        for (const entry of part.entries) {
+          const rec = entry && typeof entry === "object" ? (entry as Record<string, unknown>) : null;
+          const key =
+            typeof rec?.uuid === "string" && rec.uuid
+              ? `uuid:${rec.uuid}`
+              : typeof rec?.id === "string" && rec.id
+                ? `id:${rec.id}`
+                : null;
+          if (key) {
+            if (seenKeys.has(key)) continue;
+            seenKeys.add(key);
+          }
+          mergedEntries.push(entry);
+          countedDistinct += 1;
+        }
+      }
+      if (typeof part?.total === "number" && Number.isFinite(part.total)) {
+        total += part.total;
+      }
     }
+    const entries =
+      explicitLimit !== undefined ? mergedEntries.slice(0, explicitLimit) : mergedEntries;
     return {
       status: "completed",
       scope: "all",
       documentType: rawArgs.documentType,
       query: rawArgs.query,
-      entries: mergedEntries.slice(0, limit),
-      total,
+      entries,
+      total: total > 0 ? Math.max(total, entries.length) : countedDistinct,
       nextCursor: null,
     };
   });

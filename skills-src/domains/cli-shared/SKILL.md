@@ -1,7 +1,7 @@
 ---
 name: arcane-cli-shared
 description: ArcaneDesk CLI（arcanedesk-cli，兼容别名 arcane-fvtt）的安装、连接、登录、profile、输出与文件交接、错误码和安全底线。任何要操作标准 Foundry 游戏页（/game，profile=foundry）或奥法地图 mtcompat 页面（play.html/lobby.html，profile=mtcompat）的任务都先读本 skill；它是其它 arcane-cli-* skill 的共同前置。
-requires-cli: ">=0.3.1"
+requires-cli: ">=0.4.0"
 ---
 
 # Arcane CLI 公共规则

@@ -1,7 +1,7 @@
 ---
 name: arcane-cli-troubleshooting
 description: arcanedesk-cli（兼容别名 arcane-fvtt）的排障手册，覆盖标准 Foundry 游戏页（/game，profile=foundry）与奥法地图 mtcompat 页面：登录、profile/目标选择、能力缺失、页面启动失败、indeterminate、revision/plan 冲突、文件与输出限制、skills 下载失败。当命令报错、页面找不到、结果不确定，或用户问“为什么 CLI 连不上/不能写”时使用。先读 arcane-cli-shared。
-requires-cli: ">=0.3.1"
+requires-cli: ">=0.4.0"
 ---
 
 # 排障

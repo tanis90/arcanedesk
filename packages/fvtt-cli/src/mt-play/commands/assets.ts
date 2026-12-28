@@ -22,7 +22,11 @@ import {
   withWriteReceiptDurability,
   type WriteReceiptIdentity,
 } from "../receipts.js";
-import { resolveInPageReadRef } from "../read-ref-cache.js";
+import {
+  resolveInPageReadRef,
+  runWriteWithReadRefSync,
+  targetUuidReadRefIdentity,
+} from "../read-ref-cache.js";
 import { readReadStateFile, resolveRequestId } from "../state.js";
 import {
   emitMt,
@@ -167,18 +171,27 @@ export const imageApplyHandler: MtHandler = async (command, ctx) => {
       cwd: cwd(),
       allowRoots: allowRoots(opts),
     });
+    const world = client.currentWorld();
     const runtimeArgs: Record<string, unknown> = {
       image: adapted.image,
       ...(targetUuid !== undefined ? { targetUuid } : {}),
       ...(syncPlacedTokens !== undefined ? { syncPlacedTokens } : {}),
-      world: client.currentWorld(),
+      world,
       requestId,
     };
-    const receipt = await client.call<Record<string, any>>("imageApply", runtimeArgs, {
-      requireGM: true,
-      timeoutMs: runtimeTimeout(opts, 60000),
-      page: "play",
-    });
+    const receipt = await runWriteWithReadRefSync(
+      client,
+      {
+        ...targetUuidReadRefIdentity(targetUuid),
+        world,
+      },
+      () =>
+        client.call<Record<string, any>>("imageApply", runtimeArgs, {
+          requireGM: true,
+          timeoutMs: runtimeTimeout(opts, 60000),
+          page: "play",
+        })
+    );
     const target = targetUuid
       ? { uuid: targetUuid, kind: imageTargetKind(targetUuid) }
       : null;
@@ -300,9 +313,11 @@ export const sceneImportHandler: MtHandler = async (command, ctx) => {
     || request.backgroundSourcePath !== undefined;
 
   await withAdopted(ctx, async client => {
+    const world = client.currentWorld();
     if (operation === "update" && !readState) {
       readState = await resolveInPageReadRef(client, readRef, {
         ...(sceneUuid !== undefined ? { sceneUuid } : {}),
+        world,
       });
       sceneUuid = sceneUuid ?? (typeof readState.sceneUuid === "string" ? readState.sceneUuid : "");
       if (!sceneUuid) {
@@ -376,15 +391,24 @@ export const sceneImportHandler: MtHandler = async (command, ctx) => {
       ...(request.grid !== undefined ? { grid: request.grid } : {}),
       ...(request.sourceFormat === "image" ? { dimensions } : { sceneJson }),
       ...(background !== undefined ? { background } : {}),
-      world: client.currentWorld(),
+      world,
       requestId,
     };
 
-    const receipt = await client.call<Record<string, any>>("sceneImport", runtimeArgs, {
-      requireGM: true,
-      timeoutMs: runtimeTimeout(opts, 120000),
-      page: "play",
-    });
+    const receipt = await runWriteWithReadRefSync(
+      client,
+      {
+        ...(operation === "update" && readRef ? { readRef } : {}),
+        ...(sceneUuid ? { sceneUuid } : {}),
+        world,
+      },
+      () =>
+        client.call<Record<string, any>>("sceneImport", runtimeArgs, {
+          requireGM: true,
+          timeoutMs: runtimeTimeout(opts, 120000),
+          page: "play",
+        })
+    );
     const notification = receipt.verification?.[0];
     await finishAssetWrite(ctx, "sceneImport", receipt, opts, {}, {
       operation,

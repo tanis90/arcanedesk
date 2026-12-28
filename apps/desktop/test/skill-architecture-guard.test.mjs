@@ -4,10 +4,12 @@
 // 断链）在任何 skill 文案重构中静默回流。
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { cpSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
+import { compileTarget, diffTarget, loadTargetManifest } from "../../../scripts/build-unified-skills.mjs";
 
 const desktopRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const repoRoot = path.resolve(desktopRoot, "..", "..");
@@ -196,6 +198,61 @@ test("unified skill sources stay in sync with compiled targets (build-unified-sk
     encoding: "utf8",
   });
   assert.equal(result.status, 0, `unified skills drift detected:\n${result.stdout}\n${result.stderr}`);
+});
+
+test("desktop arcane-fvtt-mods/scripts/fvtt-mods.mjs is byte-identical to single-source asset and guarded by build-unified-skills.mjs --check", (t) => {
+  const canonicalAsset = path.join(repoRoot, "skills-src", "domains", "cli-fvtt-ops", "assets", "scripts", "fvtt-mods.mjs");
+  const desktopCopy = path.join(desktopSkillsRoot, "arcane-fvtt-mods", "scripts", "fvtt-mods.mjs");
+  assert.equal(existsSync(canonicalAsset), true, "canonical skills-src fvtt-mods.mjs must exist");
+  assert.equal(existsSync(desktopCopy), true, "desktop arcane-fvtt-mods/scripts/fvtt-mods.mjs must exist");
+  const canonicalBytes = readFileSync(canonicalAsset);
+  const desktopBytes = readFileSync(desktopCopy);
+  assert.equal(canonicalBytes.equals(desktopBytes), true, "desktop fvtt-mods.mjs drifted from skills-src asset");
+
+  const manifest = loadTargetManifest("desktop");
+  const compiled = compileTarget("desktop", manifest);
+  assert.equal(compiled.files.has("arcane-fvtt-mods/scripts/fvtt-mods.mjs"), true);
+  assert.equal(compiled.files.get("arcane-fvtt-mods/scripts/fvtt-mods.mjs").equals(canonicalBytes), true);
+  // Ensure cli-fvtt-ops SKILL.md was NOT merged into desktop arcane-fvtt-mods/SKILL.md.
+  assert.equal(
+    compiled.files.get("arcane-fvtt-mods/SKILL.md").toString("utf8").includes("name: arcane-cli-fvtt-ops"),
+    false,
+  );
+
+  // Verify `--check --target desktop` succeeds on the in-sync tree.
+  const checkDesktop = spawnSync(
+    process.execPath,
+    [path.join(repoRoot, "scripts", "build-unified-skills.mjs"), "--check", "--target", "desktop"],
+    { cwd: repoRoot, encoding: "utf8" },
+  );
+  assert.equal(checkDesktop.status, 0, `--check --target desktop failed:\n${checkDesktop.stdout}\n${checkDesktop.stderr}`);
+
+  // Prove drift detection catches BOTH modified and deleted fvtt-mods.mjs in an isolated sandbox
+  // while ignoring unmanaged vendored files (mod-manager.mjs, archive-zip.mjs).
+  const sandbox = mkdtempSync(path.join(os.tmpdir(), "arcane-unified-skills-"));
+  t.after(() => rmSync(sandbox, { recursive: true, force: true }));
+  cpSync(desktopSkillsRoot, sandbox, {
+    recursive: true,
+    filter: (src) => !src.includes(`${path.sep}node_modules`),
+  });
+  // Baseline sandbox (includes unmanaged mod-manager.mjs & archive-zip.mjs) has zero drift:
+  const cleanDiff = diffTarget("desktop", manifest, sandbox);
+  assert.deepEqual({ added: cleanDiff.added, changed: cleanDiff.changed, removed: cleanDiff.removed }, {
+    added: [],
+    changed: [],
+    removed: [],
+  });
+
+  // Modifying fvtt-mods.mjs triggers `changed`:
+  const sandboxScript = path.join(sandbox, "arcane-fvtt-mods", "scripts", "fvtt-mods.mjs");
+  writeFileSync(sandboxScript, "// drifted\n");
+  const modifiedDiff = diffTarget("desktop", manifest, sandbox);
+  assert.deepEqual(modifiedDiff.changed, ["arcane-fvtt-mods/scripts/fvtt-mods.mjs"]);
+
+  // Deleting fvtt-mods.mjs triggers `added`:
+  rmSync(sandboxScript);
+  const deletedDiff = diffTarget("desktop", manifest, sandbox);
+  assert.deepEqual(deletedDiff.added, ["arcane-fvtt-mods/scripts/fvtt-mods.mjs"]);
 });
 
 test("new orthogonal desktop and CLI skills exist; retired skill directories are gone", () => {

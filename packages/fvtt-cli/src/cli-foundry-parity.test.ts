@@ -774,6 +774,267 @@ describe("standard Foundry command parity (profile=foundry)", () => {
       expect(forbidden.json.error.code).toBe("ACTION_FORBIDDEN");
     });
   });
+
+  it("omits readRef when in-page stashing fails instead of returning an unusable rr-xxxx token", async () => {
+    await withFakeCdp([], async server => {
+      const { world } = addFoundryPage(server, {
+        actors: [{ id: "a1", name: "Hero", type: "character" }],
+      });
+      Object.defineProperty(world.page.globals, "__ARCANE_CLI_READ_REFS__", {
+        configurable: true,
+        get() {
+          return [];
+        },
+        set() {
+          throw new Error("cache storage blocked");
+        },
+      });
+
+      const read = await run(server, ["actor-read", "--actor-uuid", "Actor.a1"]);
+      expect(read.code, read.stdout + read.stderr).toBe(0);
+      expect(read.json.ok).toBe(true);
+      expect(read.json.data).not.toHaveProperty("readRef");
+      expect(read.json.data.readState).toMatchObject({ actorUuid: "Actor.a1" });
+    });
+  });
+
+  it("evicts stale in-page readRefs after Foundry writes while preserving cache on pre-dispatch errors", async () => {
+    await withFakeCdp([], async server => {
+      const { world } = addFoundryPage(server, {
+        actors: [
+          { id: "a1", name: "Hero", type: "character" },
+          { id: "a2", name: "Sidekick", type: "character" },
+        ],
+      });
+      const read1 = await run(server, [
+        "actor-read",
+        "--actor-uuid",
+        "Actor.a1",
+        "--include",
+        "items",
+      ]);
+      const read2 = await run(server, ["actor-read", "--actor-uuid", "Actor.a2"]);
+      const ref1 = read1.json.data.readRef;
+      const ref2 = read2.json.data.readRef;
+      expect(ref1).toMatch(/^rr-[0-9a-f]{12}$/);
+      expect(ref2).toMatch(/^rr-[0-9a-f]{12}$/);
+
+      // Pre-dispatch CLI validation failure (wrong Actor UUID for --read-ref) must NOT evict ref1.
+      const preDispatchFail = await run(server, [
+        "actor-edit",
+        "--actor-uuid",
+        "Actor.a2",
+        "--json",
+        JSON.stringify({ changes: { name: "Wrong Target" } }),
+        "--read-ref",
+        ref1,
+        "--yes",
+      ]);
+      expect(preDispatchFail.json.error.code).toBe("READ_REF_INVALID");
+
+      // ref1 is still valid and completes the first edit on Actor.a1.
+      const firstEdit = await run(server, [
+        "actor-edit",
+        "--actor-uuid",
+        "Actor.a1",
+        "--json",
+        JSON.stringify({ changes: { dnd5e: { hp: { value: 14 } } } }),
+        "--read-ref",
+        ref1,
+        "--yes",
+      ]);
+      expect(firstEdit.code, firstEdit.stdout + firstEdit.stderr).toBe(0);
+      expect(world.findActor("a1")?.system.attributes.hp.value).toBe(14);
+
+      // Post-write: ref1 and any implicit cache entry for Actor.a1 were evicted!
+      const staleExplicit = await run(server, [
+        "actor-edit",
+        "--actor-uuid",
+        "Actor.a1",
+        "--json",
+        JSON.stringify({ changes: { name: "Stale Explicit" } }),
+        "--read-ref",
+        ref1,
+        "--yes",
+      ]);
+      expect(staleExplicit.json.error.code).toBe("READ_REF_INVALID");
+
+      const staleImplicit = await run(server, [
+        "actor-edit",
+        "--actor-uuid",
+        "Actor.a1",
+        "--json",
+        JSON.stringify({ changes: { name: "Stale Implicit" } }),
+        "--yes",
+      ]);
+      expect(staleImplicit.json.error.code).toBe("INPUT_INVALID");
+
+      // Unrelated Actor.a2's cached readRef is untouched until image-apply mutates Actor.a2.
+      const imgApply = await run(server, [
+        "image-apply",
+        "--json",
+        JSON.stringify({ dataPath: "arcanedesk/assets/portrait.png", targetUuid: "Actor.a2" }),
+        "--yes",
+      ]);
+      expect(imgApply.code, imgApply.stdout + imgApply.stderr).toBe(0);
+
+      const afterImageApply = await run(server, [
+        "actor-edit",
+        "--actor-uuid",
+        "Actor.a2",
+        "--json",
+        JSON.stringify({ changes: { name: "After Image" } }),
+        "--read-ref",
+        ref2,
+        "--yes",
+      ]);
+      expect(afterImageApply.json.error.code).toBe("READ_REF_INVALID");
+    });
+  });
+
+  it("scopes in-page readRefs to the active Foundry world and normalizes loopback origins", async () => {
+    await withFakeCdp([], async server => {
+      const { world } = addFoundryPage(server, {
+        actors: [{ id: "a1", name: "Hero", type: "character" }],
+      });
+      // Inject a foreign-world entry into __ARCANE_CLI_READ_REFS__ for the same Actor UUID.
+      world.page.globals.__ARCANE_CLI_READ_REFS__ = [
+        {
+          readRef: "rr-foreignworld1",
+          actorUuid: "Actor.a1",
+          sceneUuid: null,
+          world: { origin: `http://127.0.0.1:${server.port}`, id: "other-world" },
+          readState: {
+            actorUuid: "Actor.a1",
+            world: { origin: `http://127.0.0.1:${server.port}`, id: "other-world" },
+            fields: { name: "Hero" },
+            include: [],
+          },
+          savedAt: Date.now(),
+        },
+      ];
+
+      // Implicit lookup must NOT pick the entry from other-world.
+      const implicitForeign = await run(server, [
+        "actor-edit",
+        "--actor-uuid",
+        "Actor.a1",
+        "--json",
+        JSON.stringify({ changes: { name: "Hijack" } }),
+        "--yes",
+      ]);
+      expect(implicitForeign.json.error.code).toBe("INPUT_INVALID");
+
+      // Explicit --read-ref to other-world fails with WORLD_CHANGED.
+      const explicitForeign = await run(server, [
+        "actor-edit",
+        "--actor-uuid",
+        "Actor.a1",
+        "--json",
+        JSON.stringify({ changes: { name: "Hijack" } }),
+        "--read-ref",
+        "rr-foreignworld1",
+        "--yes",
+      ]);
+      expect(explicitForeign.json.error.code).toBe("WORLD_CHANGED");
+    });
+  });
+
+  it("rejects readStates missing a valid Foundry fields map instead of bypassing concurrency guards", async () => {
+    await withFakeCdp([], async server => {
+      const { world } = addFoundryPage(server, {
+        actors: [{ id: "a1", name: "Hero", type: "character" }],
+      });
+      const directory = await tempDirectory();
+      const boundWorld = { origin: `http://localhost:${server.port}`, id: "fake-world" };
+
+      // 1. Inline --json readState without fields -> READ_REF_INVALID (never silently fills fields: {}).
+      const inlineMissingFields = await run(server, [
+        "actor-edit",
+        "--actor-uuid",
+        "Actor.a1",
+        "--json",
+        JSON.stringify({
+          changes: { name: "Bypassed" },
+          readState: { actorUuid: "Actor.a1", world: boundWorld },
+        }),
+        "--yes",
+      ]);
+      expect(inlineMissingFields.code).toBe(1);
+      expect(inlineMissingFields.json.error.code).toBe("READ_REF_INVALID");
+      expect(inlineMissingFields.json.error.message).toContain("missing a valid Foundry fields map");
+      expect(world.findActor("a1")?.name).toBe("Hero");
+
+      // 2. --read-state file with foreign mtcompat-like stub (no fields) -> READ_REF_INVALID.
+      const badStateFile = join(directory, "missing-fields.json");
+      await writeFile(
+        badStateFile,
+        JSON.stringify({ actorUuid: "Actor.a1", world: boundWorld, revision: 3, items: [] }),
+        "utf8"
+      );
+      const fileMissingFields = await run(server, [
+        "actor-grant-items",
+        "--actor-uuid",
+        "Actor.a1",
+        "--json",
+        JSON.stringify({ items: [{ uuid: "Item.any" }] }),
+        "--read-state",
+        badStateFile,
+        "--yes",
+      ]);
+      expect(fileMissingFields.code).toBe(1);
+      expect(fileMissingFields.json.error.code).toBe("READ_REF_INVALID");
+      expect(fileMissingFields.json.error.message).toContain("missing a valid Foundry fields map");
+
+      // 3. Cached --read-ref entry with fields: [] -> READ_REF_INVALID.
+      world.page.globals.__ARCANE_CLI_READ_REFS__ = [
+        {
+          readRef: "rr-nofields00001",
+          actorUuid: "Actor.a1",
+          sceneUuid: null,
+          world: boundWorld,
+          readState: { actorUuid: "Actor.a1", world: boundWorld, fields: [] },
+          savedAt: Date.now(),
+        },
+      ];
+      const cachedBadFields = await run(server, [
+        "actor-edit",
+        "--actor-uuid",
+        "Actor.a1",
+        "--json",
+        JSON.stringify({ changes: { name: "Bypassed" } }),
+        "--read-ref",
+        "rr-nofields00001",
+        "--yes",
+      ]);
+      expect(cachedBadFields.code).toBe(1);
+      expect(cachedBadFields.json.error.code).toBe("READ_REF_INVALID");
+
+      // 4. Genuine readState with fields detects concurrent drift with READ_REF_STALE.
+      const validStateFile = join(directory, "valid-state.json");
+      await run(server, [
+        "actor-read",
+        "--actor-uuid",
+        "Actor.a1",
+        "--state-out",
+        validStateFile,
+      ]);
+      world.findActor("a1")!.name = "Concurrently Renamed";
+      const drifted = await run(server, [
+        "actor-edit",
+        "--actor-uuid",
+        "Actor.a1",
+        "--json",
+        JSON.stringify({ changes: { name: "Overwrite Drift" } }),
+        "--read-state",
+        validStateFile,
+        "--yes",
+      ]);
+      expect(drifted.code).toBe(1);
+      expect(drifted.json.error.code).toBe("READ_REF_STALE");
+      expect(world.findActor("a1")?.name).toBe("Concurrently Renamed");
+    });
+  });
 });
 
 function worldItems(): Map<string, any> {

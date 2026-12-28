@@ -62,6 +62,9 @@
       "domains": [
         "fvtt-mods"
       ],
+      "assetDomains": [
+        "cli-fvtt-ops"
+      ],
       "description": "构建、安装、升级或检查本机 Foundry VTT 模块。当用户提供已准备的模块构建文件、本地模块 ZIP 或 module.json URL，要求生成安装包、安装/升级 mod、检查镜像更新、安装 dnd5e 或镜像发布的世界（含 Arcane Demo 与奥法世界授权世界包）、本地 .zip 世界包离线直装、修复 invalidLocal 双层嵌套模块目录、或询问有哪些可下载的世界及某世界简介/时长/人数/兼容性时使用。用户只报 mod 名字或给出 GitHub/GitLab 仓库链接时用 foundry_module_prepare 走镜像发现流（URL 可整条直查）。构建和本地包检查离线完成，远端内容统一走 arcane mirror；Foundry Core 安装不属于本 skill。"
     },
     {

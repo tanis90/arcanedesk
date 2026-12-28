@@ -13,6 +13,7 @@ const __dirname = dirname(fileURLToPath(import.meta.url));
 const INDEX_PATH = resolve(__dirname, "../data/monster-index.json");
 
 declare const __ARCANEDESK_MONSTER_INDEX__: MonsterIndexEntry[] | undefined;
+declare const __ARCANEDESK_MONSTER_INDEX_JSON__: string | undefined;
 
 const SOURCE_PRIORITY: Record<string, number> = {
   MM: 100,
@@ -55,9 +56,11 @@ let cachedIndex: MonsterIndexEntry[] | null = null;
 export function getMonsterIndex(): MonsterIndexEntry[] {
   if (!cachedIndex) {
     const parsed: MonsterIndexEntry[] =
-      typeof __ARCANEDESK_MONSTER_INDEX__ !== "undefined"
-        ? __ARCANEDESK_MONSTER_INDEX__
-        : (JSON.parse(readFileSync(INDEX_PATH, "utf8")) as MonsterIndexEntry[]);
+      typeof __ARCANEDESK_MONSTER_INDEX_JSON__ === "string"
+        ? (JSON.parse(__ARCANEDESK_MONSTER_INDEX_JSON__) as MonsterIndexEntry[])
+        : typeof __ARCANEDESK_MONSTER_INDEX__ !== "undefined"
+          ? __ARCANEDESK_MONSTER_INDEX__
+          : (JSON.parse(readFileSync(INDEX_PATH, "utf8")) as MonsterIndexEntry[]);
     cachedIndex = parsed.map((entry) => {
       const extra = BUILTIN_ALIASES[entry.en.toLowerCase()];
       if (!extra) return entry;

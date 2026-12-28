@@ -7,6 +7,7 @@ import {
 } from "../image.js";
 import {
   resolveInPageReadRef,
+  runWriteWithReadRefSync,
   stashReadRef,
 } from "../read-ref-cache.js";
 import { readReadStateFile, resolveRequestId } from "../state.js";
@@ -42,6 +43,7 @@ async function readProjection(
 ): Promise<void> {
   const opts = options(command);
   let readRef: string | undefined;
+  let stashAttempted = false;
   const result = await withAdopted(ctx, async client => {
     const value = await client.call<Record<string, any>>(action, args, {
       requireGM: false,
@@ -50,6 +52,7 @@ async function readProjection(
     });
     const state = value?.readState;
     if (state && typeof state === "object" && !Array.isArray(state)) {
+      stashAttempted = true;
       readRef = await stashReadRef(client, state as Record<string, any>);
     }
     return value;
@@ -61,7 +64,14 @@ async function readProjection(
       `${action} did not return a usable readState`
     );
   }
-  data.readRef = readRef ?? (await withAdopted(ctx, client => stashReadRef(client, readState)));
+  const resolvedRef =
+    readRef ??
+    (stashAttempted
+      ? undefined
+      : await withAdopted(ctx, client => stashReadRef(client, readState)));
+  if (typeof resolvedRef === "string") {
+    data.readRef = resolvedRef;
+  }
   if (typeof stateOut === "string" && stateOut) {
     data.artifact = await writeArtifact(stateOut, readState);
   }
@@ -78,15 +88,24 @@ async function resolveReadState(
   opts: Record<string, any>,
   readRef: string | undefined,
   identity: { actorUuid?: string; sceneUuid?: string }
-): Promise<Record<string, any>> {
+): Promise<{ readState: Record<string, any>; consumedReadRef?: string }> {
   if (typeof opts.readState === "string" && opts.readState) {
-    return readReadStateFile(opts.readState, identity);
+    return { readState: await readReadStateFile(opts.readState, identity) };
   }
   const ref =
     typeof opts.readRef === "string" && opts.readRef.trim()
       ? opts.readRef.trim()
-      : readRef;
-  return resolveInPageReadRef(client, ref, identity);
+      : typeof readRef === "string" && readRef.trim()
+        ? readRef.trim()
+        : undefined;
+  const readState = await resolveInPageReadRef(client, ref, {
+    ...identity,
+    world: client.currentWorld(),
+  });
+  return {
+    readState,
+    ...(ref !== undefined ? { consumedReadRef: ref } : {}),
+  };
 }
 
 export const actorReadHandler: MtHandler = async (command, ctx) => {
@@ -159,10 +178,15 @@ export const actorCreateHandler: MtHandler = async (command, ctx) => {
         })
       : null;
     const world = client.currentWorld();
-    const receipt = await client.call<Record<string, any>>(
-      "actorCreate",
-      { ...args, ...(adapted ? { image: adapted.image } : {}), world, requestId },
-      { requireGM: true, timeoutMs: runtimeTimeout(opts, 60000), page: "play" }
+    const receipt = await runWriteWithReadRefSync(
+      client,
+      { world },
+      () =>
+        client.call<Record<string, any>>(
+          "actorCreate",
+          { ...args, ...(adapted ? { image: adapted.image } : {}), world, requestId },
+          { requireGM: true, timeoutMs: runtimeTimeout(opts, 60000), page: "play" }
+        )
     );
     await finishAssetWrite(ctx, "actorCreate", receipt, opts, {}, {
       image: adapted?.summary ?? undefined,
@@ -177,16 +201,20 @@ export const actorEditHandler: MtHandler = async (command, ctx) => {
   const actorUuid = String(opts.actorUuid ?? "");
   const requestId = resolveRequestId(opts.requestId);
   const json = await readJsonObjectOpts(opts);
-  const changes =
-    json.changes && typeof json.changes === "object" && !Array.isArray(json.changes)
-      ? (json.changes as Record<string, unknown>)
-      : json;
+  const inlineReadRef = typeof json.readRef === "string" ? json.readRef : undefined;
+  let changes: Record<string, unknown>;
+  if (json.changes && typeof json.changes === "object" && !Array.isArray(json.changes)) {
+    changes = json.changes as Record<string, unknown>;
+  } else {
+    const { readRef: _readRef, ...flatChanges } = json;
+    changes = flatChanges;
+  }
   const needsChannel = hasImageSourcePath(changes.image);
   await withAdopted(ctx, async client => {
-    const readState = await resolveReadState(
+    const { readState, consumedReadRef } = await resolveReadState(
       client,
       opts,
-      typeof json.readRef === "string" ? json.readRef : undefined,
+      inlineReadRef,
       { actorUuid }
     );
     if (needsChannel) await assertImageUploadChannel(client);
@@ -198,16 +226,26 @@ export const actorEditHandler: MtHandler = async (command, ctx) => {
           ...assetSourcePolicy(opts),
         })
       : null;
-    const receipt = await client.call<Record<string, any>>(
-      "actorEdit",
+    const world = client.currentWorld();
+    const receipt = await runWriteWithReadRefSync(
+      client,
       {
+        ...(consumedReadRef ? { readRef: consumedReadRef } : {}),
         actorUuid,
-        changes: adapted ? { ...changes, image: adapted.image } : changes,
-        readState,
-        world: client.currentWorld(),
-        requestId,
+        world,
       },
-      { requireGM: true, timeoutMs: runtimeTimeout(opts), page: "play" }
+      () =>
+        client.call<Record<string, any>>(
+          "actorEdit",
+          {
+            actorUuid,
+            changes: adapted ? { ...changes, image: adapted.image } : changes,
+            readState,
+            world,
+            requestId,
+          },
+          { requireGM: true, timeoutMs: runtimeTimeout(opts), page: "play" }
+        )
     );
     await finishAssetWrite(ctx, "actorEdit", receipt, opts, { actorUuid }, {
       image: adapted?.summary ?? undefined,
@@ -222,24 +260,36 @@ export const actorGrantItemsHandler: MtHandler = async (command, ctx) => {
   const actorUuid = String(opts.actorUuid ?? "");
   const requestId = resolveRequestId(opts.requestId);
   const args = await readJsonObjectOpts(opts);
+  const inlineReadRef = typeof args.readRef === "string" ? args.readRef : undefined;
+  const { readRef: _readRef, ...forwardArgs } = args;
   await withAdopted(ctx, async client => {
-    const readState = await resolveReadState(
+    const { readState, consumedReadRef } = await resolveReadState(
       client,
       opts,
-      typeof args.readRef === "string" ? args.readRef : undefined,
+      inlineReadRef,
       { actorUuid }
     );
     await client.assertWorld(readState.world);
-    const receipt = await client.call<Record<string, any>>(
-      "actorGrantItems",
+    const world = client.currentWorld();
+    const receipt = await runWriteWithReadRefSync(
+      client,
       {
-        ...args,
+        ...(consumedReadRef ? { readRef: consumedReadRef } : {}),
         actorUuid,
-        readState,
-        world: client.currentWorld(),
-        requestId,
+        world,
       },
-      { requireGM: true, timeoutMs: runtimeTimeout(opts, 60000), page: "play" }
+      () =>
+        client.call<Record<string, any>>(
+          "actorGrantItems",
+          {
+            ...forwardArgs,
+            actorUuid,
+            readState,
+            world,
+            requestId,
+          },
+          { requireGM: true, timeoutMs: runtimeTimeout(opts, 60000), page: "play" }
+        )
     );
     await finishWrite(ctx, "actorGrantItems", receipt, opts, { actorUuid });
   });
@@ -252,24 +302,36 @@ export const actorAdvanceHandler: MtHandler = async (command, ctx) => {
   const actorUuid = String(opts.actorUuid ?? "");
   const requestId = resolveRequestId(opts.requestId);
   const args = await readJsonObjectOpts(opts);
+  const inlineReadRef = typeof args.readRef === "string" ? args.readRef : undefined;
+  const { readRef: _readRef, ...forwardArgs } = args;
   await withAdopted(ctx, async client => {
-    const readState = await resolveReadState(
+    const { readState, consumedReadRef } = await resolveReadState(
       client,
       opts,
-      typeof args.readRef === "string" ? args.readRef : undefined,
+      inlineReadRef,
       { actorUuid }
     );
     await client.assertWorld(readState.world);
-    const receipt = await client.call<Record<string, any>>(
-      "actorAdvance",
+    const world = client.currentWorld();
+    const receipt = await runWriteWithReadRefSync(
+      client,
       {
-        ...args,
+        ...(consumedReadRef ? { readRef: consumedReadRef } : {}),
         actorUuid,
-        readState,
-        world: client.currentWorld(),
-        requestId,
+        world,
       },
-      { requireGM: true, timeoutMs: runtimeTimeout(opts, 60000), page: "play" }
+      () =>
+        client.call<Record<string, any>>(
+          "actorAdvance",
+          {
+            ...forwardArgs,
+            actorUuid,
+            readState,
+            world,
+            requestId,
+          },
+          { requireGM: true, timeoutMs: runtimeTimeout(opts, 60000), page: "play" }
+        )
     );
     await finishWrite(ctx, "actorAdvance", receipt, opts, { actorUuid });
   });
@@ -286,7 +348,9 @@ export const sceneApplyHandler: MtHandler = async (command, ctx) => {
   requireYes(opts);
   rejectNoGmOnWrite(opts);
   const requestId = resolveRequestId(opts.requestId);
-  const args = normalizeSceneApplyArgs(await readJsonObjectOpts(opts));
+  const rawArgs = await readJsonObjectOpts(opts);
+  const inlineReadRef = typeof rawArgs.readRef === "string" ? rawArgs.readRef : undefined;
+  const args = normalizeSceneApplyArgs(rawArgs);
   const operation = args.operation;
   const backgroundInput = sceneBackgroundInput(args);
   const needsChannel = hasImageSourcePath(backgroundInput);
@@ -297,10 +361,10 @@ export const sceneApplyHandler: MtHandler = async (command, ctx) => {
       throw new CliError("INPUT_INVALID", "scene-apply update requires sceneUuid in --json");
     }
     await withAdopted(ctx, async client => {
-      const readState = await resolveReadState(
+      const { readState, consumedReadRef } = await resolveReadState(
         client,
         opts,
-        typeof args.readRef === "string" ? args.readRef : undefined,
+        inlineReadRef,
         { sceneUuid }
       );
       if (needsChannel) await assertImageUploadChannel(client);
@@ -315,16 +379,26 @@ export const sceneApplyHandler: MtHandler = async (command, ctx) => {
       const scene = adapted
         ? { ...(args.scene as Record<string, unknown>), background: adapted.image }
         : args.scene;
-      const receipt = await client.call<Record<string, any>>(
-        "sceneApply",
+      const world = client.currentWorld();
+      const receipt = await runWriteWithReadRefSync(
+        client,
         {
-          ...args,
-          ...(scene !== undefined ? { scene } : {}),
-          readState,
-          world: client.currentWorld(),
-          requestId,
+          ...(consumedReadRef ? { readRef: consumedReadRef } : {}),
+          sceneUuid,
+          world,
         },
-        { requireGM: true, timeoutMs: runtimeTimeout(opts, 60000), page: "play" }
+        () =>
+          client.call<Record<string, any>>(
+            "sceneApply",
+            {
+              ...args,
+              ...(scene !== undefined ? { scene } : {}),
+              readState,
+              world,
+              requestId,
+            },
+            { requireGM: true, timeoutMs: runtimeTimeout(opts, 60000), page: "play" }
+          )
       );
       await finishAssetWrite(ctx, "sceneApply", receipt, opts, { sceneUuid }, {
         image: adapted?.summary ?? undefined,
@@ -352,15 +426,21 @@ export const sceneApplyHandler: MtHandler = async (command, ctx) => {
       const scene = adapted
         ? { ...(args.scene as Record<string, unknown>), background: adapted.image }
         : args.scene;
-      const receipt = await client.call<Record<string, any>>(
-        "sceneApply",
-        {
-          ...args,
-          ...(scene !== undefined ? { scene } : {}),
-          world: client.currentWorld(),
-          requestId,
-        },
-        { requireGM: true, timeoutMs: runtimeTimeout(opts, 60000), page: "play" }
+      const world = client.currentWorld();
+      const receipt = await runWriteWithReadRefSync(
+        client,
+        { world },
+        () =>
+          client.call<Record<string, any>>(
+            "sceneApply",
+            {
+              ...args,
+              ...(scene !== undefined ? { scene } : {}),
+              world,
+              requestId,
+            },
+            { requireGM: true, timeoutMs: runtimeTimeout(opts, 60000), page: "play" }
+          )
       );
       await finishAssetWrite(ctx, "sceneApply", receipt, opts, {}, {
         image: adapted?.summary ?? undefined,

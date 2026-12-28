@@ -625,6 +625,8 @@ test("pack_build (module_zip) builds a valid prep-fenced ZIP accepted by prepare
 });
 
 test("pack_build (world_items) enforces lobby rejection, input validation, GM readiness, and creates/updates world Items", async () => {
+  const EFFECT_ID = "effStarSlash0001";
+  const ACT_ID = "actStarSlash0001";
   const baseDeps = {
     compileAutomationDsl: async ({ contentItem }) => ({
       ok: true,
@@ -636,9 +638,16 @@ test("pack_build (world_items) enforces lobby rejection, input validation, GM re
         img: contentItem.img,
         system: {
           ...contentItem.system,
-          activities: { actNew: { _id: "actNew", type: "heal", name: "Heal" } },
+          activities: {
+            [ACT_ID]: {
+              _id: ACT_ID,
+              type: "heal",
+              name: "Heal",
+              effects: [{ _id: EFFECT_ID }],
+            },
+          },
         },
-        effects: [{ _id: "effNew", name: "Blessed" }],
+        effects: [{ _id: EFFECT_ID, name: "Blessed" }],
         flags: contentItem.flags,
       },
       compilation: {},
@@ -686,6 +695,8 @@ test("pack_build (world_items) enforces lobby rejection, input validation, GM re
   // 3) Execute real generated world_items upsert script against simulated Foundry world (create + update!)
   const worldItems = [];
   const folders = [];
+  const createItemCalls = [];
+  const createEmbeddedCalls = [];
   const fakeGame = {
     ready: true,
     user: { isGM: true },
@@ -700,8 +711,10 @@ test("pack_build (world_items) enforces lobby rejection, input validation, GM re
     },
   };
   const fakeItemClass = {
-    create: async (data) => {
-      const id = data._id || `itm${worldItems.length + 1}`;
+    create: async (data, opts) => {
+      createItemCalls.push({ opts });
+      const id = opts?.keepId === true && data._id ? data._id : `itmRand${worldItems.length + 1}`;
+      const keepFx = opts?.keepId === true || opts?.keepEmbeddedIds === true;
       const doc = {
         id,
         _id: id,
@@ -710,7 +723,10 @@ test("pack_build (world_items) enforces lobby rejection, input validation, GM re
         type: data.type,
         folder: data.folder ?? null,
         system: structuredClone(data.system ?? {}),
-        effects: structuredClone(data.effects ?? []),
+        effects: structuredClone(data.effects ?? []).map((e, idx) => ({
+          ...e,
+          _id: keepFx ? e._id : `randCreateFx000${idx}`,
+        })),
         flags: structuredClone(data.flags ?? {}),
         update: async (patch) => {
           doc.name = patch.name ?? doc.name;
@@ -719,8 +735,15 @@ test("pack_build (world_items) enforces lobby rejection, input validation, GM re
         deleteEmbeddedDocuments: async (_type, ids) => {
           doc.effects = doc.effects.filter((e) => !ids.includes(e._id) && !ids.includes(e.id));
         },
-        createEmbeddedDocuments: async (_type, docs) => {
-          doc.effects.push(...docs);
+        createEmbeddedDocuments: async (type, docs, options) => {
+          createEmbeddedCalls.push({ type, options });
+          const inserted = structuredClone(docs).map((e, idx) => ({
+            ...e,
+            // Simulate Foundry assigning random ActiveEffect _id when { keepId: true } is missing
+            _id: options?.keepId === true ? e._id : `randUpdateFx000${idx}`,
+          }));
+          doc.effects.push(...inserted);
+          return inserted;
         },
       };
       worldItems.push(doc);
@@ -771,4 +794,13 @@ test("pack_build (world_items) enforces lobby rejection, input validation, GM re
   assert.deepEqual(updated.details.itemUuids, created.details.itemUuids);
   assert.equal(worldItems[0].name, "星界斩（二阶）");
   assert.equal("-=actOld" in worldItems[0].system.activities, true, "stale activity key cleaned via -=actOld");
+  assert.deepEqual(createItemCalls[0].opts, { keepId: true, keepEmbeddedIds: true });
+  assert.equal(createEmbeddedCalls.length, 1);
+  assert.deepEqual(createEmbeddedCalls[0], { type: "ActiveEffect", options: { keepId: true } });
+  assert.equal(worldItems[0].effects[0]._id, EFFECT_ID);
+  assert.equal(
+    worldItems[0].system.activities[ACT_ID].effects[0]._id,
+    worldItems[0].effects[0]._id,
+    "activity.effects[0]._id must preserve reference to updated ActiveEffect._id",
+  );
 });

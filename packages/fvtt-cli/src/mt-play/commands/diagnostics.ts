@@ -145,7 +145,8 @@ export const waitReadyHandler: MtHandler = async (command, ctx) => {
   if (ctx.page === "lobby") {
     let last: unknown;
     while (Date.now() < deadline) {
-      const probe = await probeLobby(ctx.target, { timeoutMs: Math.min(interval, 5000) });
+      const rpcTimeoutMs = Math.min(5000, Math.max(250, deadline - Date.now()));
+      const probe = await probeLobby(ctx.target, { timeoutMs: rpcTimeoutMs });
       if (!probe.auth) {
         throw new CliError(
           "LOGIN_REQUIRED",

@@ -67,9 +67,11 @@ function captureStdout(): {
 function installFakeItemEnvironment(globals: Record<string, any>): {
   worldItems: Array<Record<string, any>>;
   createdFolders: Array<Record<string, any>>;
+  embeddedCreateCalls: Array<{ type: string; options: Record<string, any> | undefined }>;
 } {
   const worldItems: Array<Record<string, any>> = [];
   const createdFolders: Array<Record<string, any>> = [];
+  const embeddedCreateCalls: Array<{ type: string; options: Record<string, any> | undefined }> = [];
   const foldersList: Array<Record<string, any>> = [];
 
   globals.game.folders = foldersList;
@@ -85,11 +87,14 @@ function installFakeItemEnvironment(globals: Record<string, any>): {
   };
 
   globals.Item = {
-    create: async (itemData: Record<string, any>) => {
+    create: async (itemData: Record<string, any>, opts?: Record<string, any>) => {
       const id =
-        typeof itemData._id === "string" && /^[A-Za-z0-9]{16}$/.test(itemData._id)
+        opts?.keepId === true &&
+        typeof itemData._id === "string" &&
+        /^[A-Za-z0-9]{16}$/.test(itemData._id)
           ? itemData._id
           : `item-${worldItems.length + 1}`;
+      const keepEmbedded = opts?.keepId === true || opts?.keepEmbeddedIds === true;
       const doc: Record<string, any> = {
         id,
         _id: id,
@@ -99,7 +104,10 @@ function installFakeItemEnvironment(globals: Record<string, any>): {
         folder: itemData.folder ?? null,
         img: itemData.img ?? null,
         system: structuredClone(itemData.system ?? {}),
-        effects: structuredClone(itemData.effects ?? []),
+        effects: structuredClone(itemData.effects ?? []).map((e: any, idx: number) => ({
+          ...e,
+          _id: keepEmbedded ? e._id : `randCreateFx000${idx}`,
+        })),
         flags: structuredClone(itemData.flags ?? {}),
         update: async (patch: Record<string, any>) => {
           if (patch.name !== undefined) doc.name = patch.name;
@@ -112,9 +120,18 @@ function installFakeItemEnvironment(globals: Record<string, any>): {
             (e: any) => !ids.includes(e._id) && !ids.includes(e.id)
           );
         },
-        createEmbeddedDocuments: async (_type: string, docs: Array<Record<string, any>>) => {
-          doc.effects.push(...docs);
-          return docs;
+        createEmbeddedDocuments: async (
+          type: string,
+          docs: Array<Record<string, any>>,
+          options?: Record<string, any>
+        ) => {
+          embeddedCreateCalls.push({ type, options });
+          const inserted = structuredClone(docs).map((e: any, idx: number) => ({
+            ...e,
+            _id: options?.keepId === true ? e._id : `randUpdateFx000${idx}`,
+          }));
+          doc.effects.push(...inserted);
+          return inserted;
         },
       };
       worldItems.push(doc);
@@ -122,7 +139,7 @@ function installFakeItemEnvironment(globals: Record<string, any>): {
     },
   };
 
-  return { worldItems, createdFolders };
+  return { worldItems, createdFolders, embeddedCreateCalls };
 }
 
 function createMockDeps(): ContentPackDeps & { zipCalls: Array<Record<string, any>> } {
@@ -270,10 +287,15 @@ function createMockDeps(): ContentPackDeps & { zipCalls: Array<Record<string, an
           system: {
             ...contentItem.system,
             activities: {
-              act1: { _id: "act1", name: "Auto Activity", type: "heal" },
+              actAuto000000001: {
+                _id: "actAuto000000001",
+                name: "Auto Activity",
+                type: "heal",
+                effects: [{ _id: "effAutoEffect001" }],
+              },
             },
           },
-          effects: [{ _id: "eff1", name: "Auto Effect" }],
+          effects: [{ _id: "effAutoEffect001", name: "Auto Effect" }],
         },
         compilation: {},
       };
@@ -816,6 +838,13 @@ describe("pack-build (module_zip and world_items)", () => {
       expect(updatedResp.data.createdCount).toBe(0);
       expect(updatedResp.data.updatedCount).toBe(1);
       expect(fvttEnv.worldItems).toHaveLength(1);
+      expect(fvttEnv.embeddedCreateCalls).toEqual([
+        { type: "ActiveEffect", options: { keepId: true } },
+      ]);
+      expect(fvttEnv.worldItems[0]!.effects[0]._id).toBe("effAutoEffect001");
+      expect(
+        fvttEnv.worldItems[0]!.system.activities.actAuto000000001.effects[0]._id
+      ).toBe(fvttEnv.worldItems[0]!.effects[0]._id);
     });
 
     // 2) mtcompat (play.html) via pageEval

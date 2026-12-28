@@ -138,7 +138,7 @@ describe("writeArtifact", () => {
   it("does not resolve symlinked parent directories", async () => {
     const directory = await temporaryDirectory();
     const linkPath = join(directory, "link");
-    await symlink(directory, linkPath);
+    await symlink(directory, linkPath, process.platform === "win32" ? "junction" : "dir");
     const passedPath = join(linkPath, "artifact.json");
 
     const artifact = await writeArtifact(passedPath, { ok: true });

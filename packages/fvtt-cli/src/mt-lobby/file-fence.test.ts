@@ -64,8 +64,17 @@ describe("prepareLobbySourceFile", () => {
     const directory = await tempDirectory();
     const outside = await tempDirectory();
     const zip = await createTestZip(outside, "world.zip", 16);
-    const link = join(directory, "link.zip");
-    await symlink(zip.path, link);
+    let link = join(directory, "link.zip");
+    try {
+      await symlink(zip.path, link);
+    } catch (error) {
+      if (process.platform !== "win32" || (error as NodeJS.ErrnoException)?.code !== "EPERM") {
+        throw error;
+      }
+      const junctionDir = join(directory, "outside-link");
+      await symlink(outside, junctionDir, "junction");
+      link = join(junctionDir, "world.zip");
+    }
     expect(await errorCode(prepareLobbySourceFile(link, { cwd: directory }))).toBe(
       "FILE_OUTSIDE_FENCE"
     );

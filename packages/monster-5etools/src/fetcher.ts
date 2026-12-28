@@ -1,6 +1,6 @@
-import { createHash } from "node:crypto";
-import { mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { createHash, randomUUID } from "node:crypto";
+import { mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
+import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { findIndexEntry } from "./search.js";
 import { checkTextTagIntegrity, flattenEntriesToText, hasCjk } from "./tags.js";
@@ -42,8 +42,30 @@ function getBaseUrls(options?: FetchOptions): string[] {
   return [...DEFAULT_BASE_URLS];
 }
 
+const inflightFetches = new Map<string, Promise<unknown>>();
+const customInflightFetches = new WeakMap<typeof fetch, Map<string, Promise<unknown>>>();
+
+export function resolveDefaultCacheDir(
+  platform: NodeJS.Platform = process.platform,
+  env: NodeJS.ProcessEnv = process.env,
+  home: string = homedir(),
+  uid?: number | string,
+): string {
+  if (platform === "win32" && typeof env.LOCALAPPDATA === "string" && env.LOCALAPPDATA.trim()) {
+    return join(env.LOCALAPPDATA.trim(), "ArcaneDesk", "5etools-cache");
+  }
+  if (platform === "darwin" && typeof home === "string" && home.trim()) {
+    return join(home.trim(), "Library", "Caches", "ArcaneDesk", "5etools-cache");
+  }
+  if (typeof env.XDG_CACHE_HOME === "string" && env.XDG_CACHE_HOME.trim()) {
+    return join(env.XDG_CACHE_HOME.trim(), "arcanedesk", "5etools-cache");
+  }
+  const resolvedUid = uid ?? (typeof process.getuid === "function" ? process.getuid() : "user");
+  return join(tmpdir(), `arcanedesk-5etools-cache-${resolvedUid}`);
+}
+
 function getCacheDir(options?: FetchOptions): string {
-  return options?.cacheDir ?? join(tmpdir(), "arcanedesk-5etools-cache");
+  return options?.cacheDir ?? resolveDefaultCacheDir();
 }
 
 function cacheFilePath(cacheDir: string, origin: string, relativePath: string): string {
@@ -52,26 +74,41 @@ function cacheFilePath(cacheDir: string, origin: string, relativePath: string): 
   return join(cacheDir, `${originHash}__${safePath}`);
 }
 
-function readDiskCache<T>(filePath: string, ttlMs: number): T | null {
+async function readDiskCache<T>(filePath: string, ttlMs: number): Promise<T | null> {
   try {
-    const stats = statSync(filePath);
+    const stats = await stat(filePath);
     if (Date.now() - stats.mtimeMs > ttlMs) {
       return null;
     }
-    const raw = readFileSync(filePath, "utf8");
+    const raw = await readFile(filePath, "utf8");
     return JSON.parse(raw) as T;
   } catch {
     return null;
   }
 }
 
-function writeDiskCache(filePath: string, cacheDir: string, data: unknown): void {
+async function writeDiskCache(filePath: string, cacheDir: string, data: unknown): Promise<void> {
+  const tmpPath = `${filePath}.${process.pid}.${randomUUID()}.tmp`;
   try {
-    mkdirSync(cacheDir, { recursive: true });
-    writeFileSync(filePath, JSON.stringify(data), "utf8");
+    await mkdir(cacheDir, { recursive: true, mode: 0o700 });
+    await writeFile(tmpPath, JSON.stringify(data), "utf8");
+    await rename(tmpPath, filePath);
   } catch {
-    // Best-effort cache write; ignore read-only or transient filesystem errors.
+    // Best-effort cache write; clean up partial temp file and ignore read-only or transient filesystem errors.
+    await rm(tmpPath, { force: true }).catch(() => {});
   }
+}
+
+function getInflightMap(options?: FetchOptions): Map<string, Promise<unknown>> {
+  if (!options?.fetchImpl) {
+    return inflightFetches;
+  }
+  let map = customInflightFetches.get(options.fetchImpl);
+  if (!map) {
+    map = new Map<string, Promise<unknown>>();
+    customInflightFetches.set(options.fetchImpl, map);
+  }
+  return map;
 }
 
 async function fetchJsonCached<T>(
@@ -81,32 +118,53 @@ async function fetchJsonCached<T>(
 ): Promise<T> {
   const cacheDir = getCacheDir(options);
   const ttlMs = options?.cacheTtlMs ?? DEFAULT_CACHE_TTL_MS;
-  const filePath = cacheFilePath(cacheDir, origin, relativePath);
+  const cleanRel = relativePath.replace(/^\/+/, "");
+  const filePath = cacheFilePath(cacheDir, origin, cleanRel);
 
-  const cached = readDiskCache<T>(filePath, ttlMs);
-  if (cached !== null) {
-    return cached;
+  if (ttlMs > 0) {
+    const cached = await readDiskCache<T>(filePath, ttlMs);
+    if (cached !== null) {
+      return cached;
+    }
   }
 
-  const url = `${origin}/${relativePath.replace(/^\/+/, "")}`;
+  const url = `${origin}/${cleanRel}`;
+  const inflightMap = getInflightMap(options);
+  const inflightKey = `${cacheDir}::${url}`;
+  const existing = inflightMap.get(inflightKey);
+  if (existing) {
+    return (await existing) as T;
+  }
+
   const timeoutMs = options?.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   const fetchFn = options?.fetchImpl ?? globalThis.fetch;
 
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
-  try {
-    const response = await fetchFn(url, {
-      signal: controller.signal,
-      headers: { "user-agent": "arcanedesk-monster-5etools/0.1" },
-    });
-    if (!response.ok) {
-      throw new Error(`HTTP ${response.status} fetching ${url}`);
+  const task = (async (): Promise<T> => {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      const response = await fetchFn(url, {
+        signal: controller.signal,
+        headers: { "user-agent": "arcanedesk-monster-5etools/0.1" },
+      });
+      if (!response.ok) {
+        throw new Error(`HTTP ${response.status} fetching ${url}`);
+      }
+      const json = (await response.json()) as T;
+      if (ttlMs > 0) {
+        await writeDiskCache(filePath, cacheDir, json);
+      }
+      return json;
+    } finally {
+      clearTimeout(timer);
     }
-    const json = (await response.json()) as T;
-    writeDiskCache(filePath, cacheDir, json);
-    return json;
+  })();
+
+  inflightMap.set(inflightKey, task);
+  try {
+    return await task;
   } finally {
-    clearTimeout(timer);
+    inflightMap.delete(inflightKey);
   }
 }
 

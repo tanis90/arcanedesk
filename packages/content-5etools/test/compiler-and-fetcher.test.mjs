@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, it } from "node:test";
@@ -9,6 +9,7 @@ import {
   fetch5eClassBundle,
   fetch5eSpell,
   FOUNDRY_ID_RE,
+  resolveDefaultCacheDir,
   search5eContent,
 } from "../dist/index.js";
 import { buildClericAndSpellsFixture, buildFighterClassFixture } from "./fixtures.mjs";
@@ -785,5 +786,28 @@ describe("compile5eClassBundleToPackDocs — Prepared Caster (Cleric + Life Doma
 
     const lv3GrantedSpellUuids = domainSpellGrants[0].configuration.items.map((i) => i.uuid);
     assert.ok(lv3GrantedSpellUuids.includes(`Compendium.cleric-life.spells.Item.${mergedBless._id}`));
+
+    // Verify per-user default cache dir resolution and atomic disk cache cleanup
+    assert.equal(
+      resolveDefaultCacheDir("win32", { LOCALAPPDATA: "C:\\Users\\Bob\\AppData\\Local" }, "C:\\Users\\Bob"),
+      join("C:\\Users\\Bob\\AppData\\Local", "ArcaneDesk", "5etools-cache"),
+    );
+    assert.equal(
+      resolveDefaultCacheDir("darwin", {}, "/Users/bob"),
+      join("/Users/bob", "Library", "Caches", "ArcaneDesk", "5etools-cache"),
+    );
+    assert.equal(
+      resolveDefaultCacheDir("linux", { XDG_CACHE_HOME: "/home/bob/.cache" }, "/home/bob", 1001),
+      join("/home/bob/.cache", "arcanedesk", "5etools-cache"),
+    );
+    assert.equal(
+      resolveDefaultCacheDir("linux", {}, "/home/bob", 1001),
+      join(tmpdir(), "arcanedesk-5etools-cache-1001"),
+    );
+    assert.equal(
+      readdirSync(cacheDir).some((f) => f.endsWith(".tmp")),
+      false,
+      "Atomic disk cache writes must not leave .tmp files behind",
+    );
   });
 });

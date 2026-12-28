@@ -1,6 +1,6 @@
 {
   "name": "@arcanedesk-cli/cli",
-  "version": "0.3.1",
+  "version": "0.4.0",
   "description": "Typed direct-CDP CLI for Foundry Virtual Tabletop integrations",
   "license": "Apache-2.0",
   "type": "module",
@@ -23,12 +23,13 @@
     "build": "node -e \"require('node:fs').rmSync('dist',{recursive:true,force:true})\" && tsc -p tsconfig.build.json && node scripts/build-cli-skills-baseline.mjs && node scripts/build-cli-bundle.mjs",
     "bundle": "node scripts/build-cli-bundle.mjs",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "test": "npm run build && vitest run",
+    "test": "npm run build && vitest run --maxWorkers=4 --testTimeout=30000 --hookTimeout=30000",
     "skills:baseline": "node scripts/build-cli-skills-baseline.mjs",
     "skills:publish": "node scripts/publish-cli-skills.mjs",
     "prepack": "npm run typecheck && npm test && npm run build"
   },
   "dependencies": {
+    "classic-level": "3.0.0",
     "commander": "14.0.2"
   },
   "devDependencies": {

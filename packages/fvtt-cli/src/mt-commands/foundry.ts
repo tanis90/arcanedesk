@@ -43,9 +43,13 @@ import {
   type ReadStateIdentity,
 } from "../mt-play/state.js";
 import {
+  isPlainRecord,
   readRefFromJson,
   resolveInPageReadRef,
+  runWriteWithReadRefSync,
   stashReadRef,
+  targetUuidReadRefIdentity,
+  validateReadStateObject,
 } from "../mt-play/read-ref-cache.js";
 import { projectContext } from "../mt-play/context.js";
 import { redactLocalPaths, writeArtifact } from "../output.js";
@@ -363,6 +367,11 @@ function hasJsonInput(opts: Record<string, any>): boolean {
   return resolveJsonArg(opts) !== undefined;
 }
 
+interface ResolvedFoundryReadState {
+  readState: Record<string, any>;
+  consumedReadRef?: string;
+}
+
 /**
  * Resolve the readState guard for a Foundry write.
  * Priority: `--read-state <file>` > in-JSON `readState` object > `--read-ref`
@@ -373,51 +382,59 @@ async function resolveFoundryReadState(
   opts: Record<string, any>,
   json: Record<string, any>,
   identity: ReadStateIdentity
-): Promise<Record<string, any>> {
+): Promise<ResolvedFoundryReadState> {
   if (typeof opts.readState === "string" && opts.readState) {
-    return readReadStateFile(opts.readState, identity);
+    const fileState = await readReadStateFile(opts.readState, identity);
+    delete json.readState;
+    delete json.readRef;
+    return { readState: normalizeSdkReadState(fileState) };
   }
-  if (json.readState && typeof json.readState === "object" && !Array.isArray(json.readState)) {
-    return json.readState as Record<string, any>;
+  if (json.readState !== undefined) {
+    const rawInline = json.readState;
+    delete json.readState;
+    delete json.readRef;
+    const validated = validateReadStateObject(rawInline, identity, "readState");
+    return { readState: normalizeSdkReadState(validated) };
   }
   const readRef =
     typeof opts.readRef === "string" && opts.readRef.trim()
       ? opts.readRef.trim()
       : readRefFromJson(json);
-  // Resolve from the in-page cache (validated), then reshape for the SDK runtime.
-  const state = await resolveInPageReadRef(client.runtime(), readRef, identity);
-  if (typeof opts.readRef === "string" && opts.readRef.trim()) {
-    delete json.readRef;
-  }
-  // Strip any cached readState echo from the forwarded args: the direct action
-  // payload must carry only the normalized readState computed above.
+  // Strip any cached readState/readRef echo from the forwarded args: the direct action
+  // payload must carry only the normalized readState computed below.
   delete json.readState;
   delete json.readRef;
-  const normalized = normalizeSdkReadState(state);
-  return normalized;
+  const currentWorld = await client.world();
+  // Resolve from the in-page cache (validated against active world), then validate SDK fields.
+  const state = await resolveInPageReadRef(
+    client.runtime(),
+    readRef,
+    { ...identity, world: currentWorld },
+    normalizeSdkReadState
+  );
+  return {
+    readState: state,
+    ...(readRef ? { consumedReadRef: readRef } : {}),
+  };
 }
 
 /**
  * Foundry SDK runtime actions expect `readState` in the compact shape the page
- * runtime itself produces (`{actorUuid|sceneUuid, world, fields, include}`). A
- * `readState` produced by the mtcompat runtime (which carries different
- * projection keys) is normalized so the SDK runtime receives the shape it
- * requires instead of failing with an unexpected TypeError.
+ * runtime itself produces (`{actorUuid|sceneUuid, world, fields, include}`).
+ * Reject any `readState` lacking a valid `fields` plain object rather than
+ * substituting `{}` and silently disabling optimistic concurrency checks.
  */
-function normalizeSdkReadState(state: Record<string, any>): Record<string, any> {
-  // The SDK runtime's stale guard compares `state.fields[key]` against
-  // freshly-projected values with `key in state.fields`. The standard SDK
-  // runtime already returns a flat `fields` map (dotted keys), which is
-  // preserved verbatim so genuine staleness is still detected. A readState
-  // restored from the JSON cache that lacks that map (for example a state
-  // produced by a runtime that projects differently) is given an empty
-  // comparison surface so the guard still runs instead of throwing.
+export function normalizeSdkReadState(state: Record<string, any>): Record<string, any> {
   const fields = state.fields;
-  const hasFlatFields =
-    !!fields && typeof fields === "object" && !Array.isArray(fields);
+  if (!isPlainRecord(fields)) {
+    throw new CliError(
+      "READ_REF_INVALID",
+      "The readState is missing a valid Foundry fields map; run actor-read / scene-read on this Foundry world first"
+    );
+  }
   return {
     ...state,
-    fields: hasFlatFields ? fields : {},
+    fields,
     include: Array.isArray(state.include) ? state.include : [],
   };
 }
@@ -440,7 +457,9 @@ async function readProjection(
       );
     }
     const readRef = await stashReadRef(client.runtime(), readState as Record<string, any>);
-    data.readRef = readRef;
+    if (typeof readRef === "string") {
+      data.readRef = readRef;
+    }
     if (typeof stateOut === "string" && stateOut) {
       data.artifact = await writeArtifact(stateOut, readState);
       if (typeof opts.out === "string" && opts.out) {
@@ -472,9 +491,11 @@ export const contentSearchFoundryHandler: FoundryCommandHandler = async (command
         { requireGM: false }
       );
     } else {
-      const limit = Number.isInteger(rawArgs.limit) ? Number(rawArgs.limit) : 20;
+      const explicitLimit = Number.isInteger(rawArgs.limit) ? Number(rawArgs.limit) : undefined;
       const mergedEntries: unknown[] = [];
+      const seenKeys = new Set<string>();
       let total = 0;
+      let countedDistinct = 0;
       for (const scope of scopes) {
         const { cursor: _cursor, ...perScope } = rawArgs;
         const part = await client.call<Record<string, any>>(
@@ -482,16 +503,36 @@ export const contentSearchFoundryHandler: FoundryCommandHandler = async (command
           { ...perScope, scope },
           { requireGM: false }
         );
-        if (Array.isArray(part?.entries)) mergedEntries.push(...part.entries);
-        total += Number(part?.total ?? 0);
+        if (Array.isArray(part?.entries)) {
+          for (const entry of part.entries) {
+            const rec = entry && typeof entry === "object" ? (entry as Record<string, unknown>) : null;
+            const key =
+              typeof rec?.uuid === "string" && rec.uuid
+                ? `uuid:${rec.uuid}`
+                : typeof rec?.id === "string" && rec.id
+                  ? `id:${rec.id}`
+                  : null;
+            if (key) {
+              if (seenKeys.has(key)) continue;
+              seenKeys.add(key);
+            }
+            mergedEntries.push(entry);
+            countedDistinct += 1;
+          }
+        }
+        if (typeof part?.total === "number" && Number.isFinite(part.total)) {
+          total += part.total;
+        }
       }
+      const entries =
+        explicitLimit !== undefined ? mergedEntries.slice(0, explicitLimit) : mergedEntries;
       data = {
         status: "completed",
         scope: "all",
         documentType: rawArgs.documentType,
         query: rawArgs.query,
-        entries: mergedEntries.slice(0, limit),
-        total,
+        entries,
+        total: total > 0 ? Math.max(total, entries.length) : countedDistinct,
         nextCursor: null,
       };
     }
@@ -637,6 +678,7 @@ function trimmedChanges(json: Record<string, any>): Record<string, unknown> {
   delete changes.actorUuid;
   delete changes.requestId;
   delete changes.readState;
+  delete changes.readRef;
   delete changes.world;
   return changes;
 }
@@ -650,10 +692,15 @@ export const actorCreateFoundryHandler: FoundryCommandHandler = async (command, 
   await runFoundry(command, ctx, 60000, async client => {
     const world = await client.world();
     const adapted = args.image !== undefined ? await adaptFoundryImage(args.image, opts) : null;
-    const receipt = await client.call<Record<string, any>>(
-      "actorCreate",
-      { ...args, ...(adapted ? { image: adapted.image } : {}), world, requestId },
-      { requireGM: true, timeoutMs: runtimeTimeoutOf(opts, 60000) }
+    const receipt = await runWriteWithReadRefSync(
+      client.runtime(),
+      { world, requireFields: true },
+      () =>
+        client.call<Record<string, any>>(
+          "actorCreate",
+          { ...args, ...(adapted ? { image: adapted.image } : {}), world, requestId },
+          { requireGM: true, timeoutMs: runtimeTimeoutOf(opts, 60000) }
+        )
     );
     await finishFoundryWrite(opts, "actorCreate", receipt, {}, { image: adapted?.summary });
   });
@@ -669,19 +716,32 @@ export const actorEditFoundryHandler: FoundryCommandHandler = async (command, ct
   const requestId = defaultRequestId(opts, json);
   const changes = trimmedChanges(json);
   await runFoundry(command, ctx, 30000, async client => {
-    const readState = await resolveFoundryReadState(client, opts, json, { actorUuid });
+    const { readState, consumedReadRef } = await resolveFoundryReadState(client, opts, json, {
+      actorUuid,
+    });
     await client.assertWorld(readState.world);
     const adapted = changes.image !== undefined ? await adaptFoundryImage(changes.image, opts) : null;
-    const receipt = await client.call<Record<string, any>>(
-      "actorEdit",
+    const world = await client.world();
+    const receipt = await runWriteWithReadRefSync(
+      client.runtime(),
       {
+        ...(consumedReadRef ? { readRef: consumedReadRef } : {}),
         actorUuid,
-        changes: adapted ? { ...changes, image: adapted.image } : changes,
-        readState,
-        world: await client.world(),
-        requestId,
+        world,
+        requireFields: true,
       },
-      { requireGM: true, timeoutMs: runtimeTimeoutOf(opts, 30000) }
+      () =>
+        client.call<Record<string, any>>(
+          "actorEdit",
+          {
+            actorUuid,
+            changes: adapted ? { ...changes, image: adapted.image } : changes,
+            readState,
+            world,
+            requestId,
+          },
+          { requireGM: true, timeoutMs: runtimeTimeoutOf(opts, 30000) }
+        )
     );
     await finishFoundryWrite(opts, "actorEdit", receipt, { actorUuid }, { image: adapted?.summary });
   });
@@ -696,12 +756,25 @@ export const actorGrantItemsFoundryHandler: FoundryCommandHandler = async (comma
   if (!actorUuid) throw new CliError("INPUT_INVALID", "actor-grant-items requires --actor-uuid");
   const requestId = defaultRequestId(opts, args);
   await runFoundry(command, ctx, 60000, async client => {
-    const readState = await resolveFoundryReadState(client, opts, args, { actorUuid });
+    const { readState, consumedReadRef } = await resolveFoundryReadState(client, opts, args, {
+      actorUuid,
+    });
     await client.assertWorld(readState.world);
-    const receipt = await client.call<Record<string, any>>(
-      "actorGrantItems",
-      { ...args, actorUuid, readState, world: await client.world(), requestId },
-      { requireGM: true, timeoutMs: runtimeTimeoutOf(opts, 60000) }
+    const world = await client.world();
+    const receipt = await runWriteWithReadRefSync(
+      client.runtime(),
+      {
+        ...(consumedReadRef ? { readRef: consumedReadRef } : {}),
+        actorUuid,
+        world,
+        requireFields: true,
+      },
+      () =>
+        client.call<Record<string, any>>(
+          "actorGrantItems",
+          { ...args, actorUuid, readState, world, requestId },
+          { requireGM: true, timeoutMs: runtimeTimeoutOf(opts, 60000) }
+        )
     );
     await finishFoundryWrite(opts, "actorGrantItems", receipt, { actorUuid });
   });
@@ -716,12 +789,25 @@ export const actorAdvanceFoundryHandler: FoundryCommandHandler = async (command,
   if (!actorUuid) throw new CliError("INPUT_INVALID", "actor-advance requires --actor-uuid");
   const requestId = defaultRequestId(opts, args);
   await runFoundry(command, ctx, 60000, async client => {
-    const readState = await resolveFoundryReadState(client, opts, args, { actorUuid });
+    const { readState, consumedReadRef } = await resolveFoundryReadState(client, opts, args, {
+      actorUuid,
+    });
     await client.assertWorld(readState.world);
-    const receipt = await client.call<Record<string, any>>(
-      "actorAdvance",
-      { ...args, actorUuid, readState, world: await client.world(), requestId },
-      { requireGM: true, timeoutMs: runtimeTimeoutOf(opts, 60000) }
+    const world = await client.world();
+    const receipt = await runWriteWithReadRefSync(
+      client.runtime(),
+      {
+        ...(consumedReadRef ? { readRef: consumedReadRef } : {}),
+        actorUuid,
+        world,
+        requireFields: true,
+      },
+      () =>
+        client.call<Record<string, any>>(
+          "actorAdvance",
+          { ...args, actorUuid, readState, world, requestId },
+          { requireGM: true, timeoutMs: runtimeTimeoutOf(opts, 60000) }
+        )
     );
     await finishFoundryWrite(opts, "actorAdvance", receipt, { actorUuid });
   });
@@ -750,7 +836,7 @@ export const sceneApplyFoundryHandler: FoundryCommandHandler = async (command, c
       throw new CliError("INPUT_INVALID", "scene-apply update requires sceneUuid in --json");
     }
     await runFoundry(command, ctx, 60000, async client => {
-      const readState = await resolveFoundryReadState(
+      const { readState, consumedReadRef } = await resolveFoundryReadState(
         client,
         inlineReadRef && !opts.readRef ? { ...opts, readRef: inlineReadRef } : opts,
         args,
@@ -762,19 +848,30 @@ export const sceneApplyFoundryHandler: FoundryCommandHandler = async (command, c
       const scene = adapted
         ? { ...(args.scene as Record<string, unknown>), background: adapted.image }
         : args.scene;
+      const world = await client.world();
       const payload: Record<string, unknown> = {
         operation: "update",
         sceneUuid,
         readState,
-        world: await client.world(),
+        world,
         requestId,
       };
       if (scene !== undefined) payload.scene = scene;
       if (args.tokens !== undefined) payload.tokens = args.tokens;
-      const receipt = await client.call<Record<string, any>>(
-        "sceneApply",
-        payload,
-        { requireGM: true, timeoutMs: runtimeTimeoutOf(opts, 60000) }
+      const receipt = await runWriteWithReadRefSync(
+        client.runtime(),
+        {
+          ...(consumedReadRef ? { readRef: consumedReadRef } : {}),
+          sceneUuid,
+          world,
+          requireFields: true,
+        },
+        () =>
+          client.call<Record<string, any>>(
+            "sceneApply",
+            payload,
+            { requireGM: true, timeoutMs: runtimeTimeoutOf(opts, 60000) }
+          )
       );
       await finishFoundryWrite(opts, "sceneApply", receipt, { sceneUuid }, { image: adapted?.summary });
     });
@@ -791,17 +888,23 @@ export const sceneApplyFoundryHandler: FoundryCommandHandler = async (command, c
       const scene = adapted
         ? { ...(args.scene as Record<string, unknown>), background: adapted.image }
         : args.scene;
+      const world = await client.world();
       const payload: Record<string, unknown> = {
         operation: "create",
-        world: await client.world(),
+        world,
         requestId,
       };
       if (scene !== undefined) payload.scene = scene;
       if (args.tokens !== undefined) payload.tokens = args.tokens;
-      const receipt = await client.call<Record<string, any>>(
-        "sceneApply",
-        payload,
-        { requireGM: true, timeoutMs: runtimeTimeoutOf(opts, 60000) }
+      const receipt = await runWriteWithReadRefSync(
+        client.runtime(),
+        { world, requireFields: true },
+        () =>
+          client.call<Record<string, any>>(
+            "sceneApply",
+            payload,
+            { requireGM: true, timeoutMs: runtimeTimeoutOf(opts, 60000) }
+          )
       );
       await finishFoundryWrite(opts, "sceneApply", receipt, {}, { image: adapted?.summary });
     });
@@ -901,16 +1004,26 @@ export const imageApplyFoundryHandler: FoundryCommandHandler = async (command, c
     typeof args.syncPlacedTokens === "boolean" ? args.syncPlacedTokens : undefined;
   await runFoundry(command, ctx, 60000, async client => {
     const adapted = await adaptFoundryImage(imageInput, opts);
-    const receipt = await client.call<Record<string, any>>(
-      "imageApply",
+    const world = await client.world();
+    const receipt = await runWriteWithReadRefSync(
+      client.runtime(),
       {
-        image: adapted.image,
-        ...(targetUuid !== undefined ? { targetUuid } : {}),
-        ...(syncPlacedTokens !== undefined ? { syncPlacedTokens } : {}),
-        world: await client.world(),
-        requestId,
+        ...targetUuidReadRefIdentity(targetUuid),
+        world,
+        requireFields: true,
       },
-      { requireGM: true, timeoutMs: runtimeTimeoutOf(opts, 60000) }
+      () =>
+        client.call<Record<string, any>>(
+          "imageApply",
+          {
+            image: adapted.image,
+            ...(targetUuid !== undefined ? { targetUuid } : {}),
+            ...(syncPlacedTokens !== undefined ? { syncPlacedTokens } : {}),
+            world,
+            requestId,
+          },
+          { requireGM: true, timeoutMs: runtimeTimeoutOf(opts, 60000) }
+        )
     );
     const target = targetUuid ? { uuid: targetUuid, kind: imageTargetKind(targetUuid) } : null;
     await finishFoundryWrite(opts, "imageApply", receipt, {}, {

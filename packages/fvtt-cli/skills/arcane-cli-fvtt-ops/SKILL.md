@@ -1,7 +1,7 @@
 ---
 name: arcane-cli-fvtt-ops
 description: 外部 CLI Agent 在本机或远端 SSH 服务器运维 Foundry VTT 数据目录：用自带零依赖单文件 scripts/fvtt-mods.mjs 自动探测 Data 目录（进程 --dataPath / Docker 卷 / 默认路径）、修复 Data/modules/ 双层嵌套 invalidLocal 目录并清理残骸、从 ARCANE_MOD_INDEX_URL（默认 CN 镜像）校验 SHA256 下载模块并自动补齐镜像依赖且保留内置包（arcane-dnd5e-2014-automation）、把本地 .zip 世界包离线解压到 <DataDir>/Data/worlds/<world.id>/，以及修复 Config/options.json 的 dataPath/port 冲突（改端口而不是杀无关进程）。绝不扫描仓库 node_modules，绝不用 ClassicLevel 打开/修改 .ldb 文件。
-requires-cli: ">=0.3.1"
+requires-cli: ">=0.4.0"
 ---
 
 # 本地与远端 SSH Foundry VTT 运维（文件系统 / CLI 侧）

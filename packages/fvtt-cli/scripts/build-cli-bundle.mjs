@@ -11,17 +11,19 @@ import { build } from "esbuild";
 
 const scriptDir = path.dirname(fileURLToPath(import.meta.url));
 const packageDir = path.resolve(scriptDir, "..");
-const outfile = path.join(packageDir, "dist", "cli.js");
+const distDir = path.join(packageDir, "dist");
+const outfile = path.join(distDir, "cli.js");
+const chunksDir = path.join(distDir, "chunks");
 const monsterIndexPath = path.resolve(scriptDir, "../../monster-5etools/data/monster-index.json");
-const monsterIndexJson = JSON.stringify(JSON.parse(readFileSync(monsterIndexPath, "utf8")));
+const monsterIndexCompact = JSON.stringify(JSON.parse(readFileSync(monsterIndexPath, "utf8")));
 const contentIndexPath = path.resolve(scriptDir, "../../content-5etools/data/content-index.json");
 
 const define = {
-  __ARCANEDESK_MONSTER_INDEX__: monsterIndexJson,
+  __ARCANEDESK_MONSTER_INDEX_JSON__: JSON.stringify(monsterIndexCompact),
 };
 if (existsSync(contentIndexPath)) {
   const parsedContentIndex = JSON.parse(readFileSync(contentIndexPath, "utf8"));
-  define.__ARCANEDESK_CONTENT_INDEX__ = JSON.stringify(parsedContentIndex);
+  define.__ARCANEDESK_CONTENT_INDEX_JSON__ = JSON.stringify(JSON.stringify(parsedContentIndex));
 }
 
 const lazyClassicLevelPlugin = {
@@ -50,10 +52,15 @@ const lazyClassicLevelPlugin = {
   },
 };
 
+rmSync(chunksDir, { recursive: true, force: true });
+
 await build({
   absWorkingDir: packageDir,
   entryPoints: [path.join(packageDir, "src", "cli.ts")],
-  outfile,
+  outdir: distDir,
+  entryNames: "[name]",
+  chunkNames: "chunks/[name]-[hash]",
+  splitting: true,
   bundle: true,
   platform: "node",
   format: "esm",

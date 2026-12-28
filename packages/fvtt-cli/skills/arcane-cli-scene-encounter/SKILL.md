@@ -1,7 +1,7 @@
 ---
 name: arcane-cli-scene-encounter
 description: 用 arcanedesk-cli 在标准 Foundry（/game）或奥法地图（mtcompat play.html）创建/更新单场景、导入地图、配置灯光与战争迷雾、摆放/隐藏遭遇 Token。含 scene-read、scene-apply（create/update + tokens.create/update/delete、active:false）、mtcompat-only 的 scene-import、image-apply，以及灯光/迷雾 page-eval 配方（mtcompat 的 scene.update({ lights, fog }) 与 Foundry 的 createEmbeddedDocuments('AmbientLight')）。先读 arcane-cli-shared。
-requires-cli: ">=0.3.1"
+requires-cli: ">=0.4.0"
 ---
 
 ## CLI 命令与 JSON 契约（arcane-cli-scene-encounter）

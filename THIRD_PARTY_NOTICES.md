@@ -12,7 +12,9 @@ not a substitute for the complete license texts shipped by each dependency.
 | `@earendil-works/pi-coding-agent` | MIT | <https://github.com/earendil-works/pi> |
 | `@highlightjs/cdn-assets` | BSD-3-Clause | <https://highlightjs.org/> |
 | `brace-expansion` | MIT | <https://github.com/isaacs/brace-expansion> |
+| `classic-level` | MIT | <https://github.com/Level/classic-level> |
 | `commander` | MIT | <https://github.com/tj/commander.js> |
+| `fflate` | MIT | <https://github.com/101arrowz/fflate> |
 | `katex` | MIT | <https://katex.org/> |
 | `marked` | MIT | <https://marked.js.org/> |
 | `mermaid` | MIT | <https://github.com/mermaid-js/mermaid> |
@@ -71,4 +73,4 @@ and comply with its license and applicable content licenses.
 
 ## Offline module builder runtime
 
-The Desktop skill vendors `classic-level` 3.0.0 (MIT) and `fflate` 0.8.3 (MIT), plus their locked runtime dependencies, for offline module assembly. Their licenses and the native LevelDB/Snappy license files are preserved beside the generated runtime files. Source revision and per-file hashes are recorded under `apps/desktop/scripts/module-builder-vendor/`; dependency versions and integrity values use the repository root lockfile. No Foundry application or game content is included.
+`@arcanedesk/content-5etools` (bundled in Arcane Desk and `@arcanedesk-cli/cli`) depends at runtime on `classic-level` 3.0.0 (MIT, including native LevelDB/Snappy N-API prebuilds) and `fflate` 0.8.3 (MIT) for Foundry v13 LevelDB module ZIP assembly. In addition, the Desktop skill vendors `classic-level` 3.0.0 (MIT) and `fflate` 0.8.3 (MIT), plus their locked runtime dependencies, for offline module assembly; their licenses and the native LevelDB/Snappy license files are preserved beside the generated runtime files, with source revision and per-file hashes recorded under `apps/desktop/scripts/module-builder-vendor/` and dependency versions/integrity locked in the repository root lockfile. No Foundry application or game content is included.

@@ -86,7 +86,12 @@ export function buildFoundryImportScript(): string {
   }
 
   if (itemsData.length > 0) {
-    await actor.createEmbeddedDocuments("Item", itemsData);
+    const keepItemIds = itemsData.some((it) => typeof it?._id === "string" && /^[A-Za-z0-9]{16}$/.test(it._id));
+    if (keepItemIds) {
+      await actor.createEmbeddedDocuments("Item", itemsData, { keepId: true });
+    } else {
+      await actor.createEmbeddedDocuments("Item", itemsData);
+    }
   }
 
   const itemCollection = actor.items ? Array.from(actor.items.values ? actor.items.values() : actor.items) : [];

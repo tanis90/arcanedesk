@@ -4,7 +4,7 @@ slug: arcanedesk-cli
 displayName: ArcaneDesk CLI
 version: 1.4.0
 description: ArcaneDesk CLI 让 AI Agent 直接操作 Foundry VTT 和奥法地图，完成备团与世界维护：导入世界与合集，管理战役选包，创建、编辑和升级角色，配置物品、法术与头像，制作并导入地图和场景，以及临时开战。把 DM 从重复的浏览器操作中解放出来，同时保留写入确认、过程审计和结果核验，让时间回到世界观与故事本身。
-requires-cli: ">=0.3.1"
+requires-cli: ">=0.4.0"
 license: Apache-2.0
 homepage: https://github.com/tanis90/arcanedesk/tree/main/skills/arcanedesk-cli
 ---
@@ -25,7 +25,7 @@ arcanedesk-cli setup --json
 
 出现以下任一情况时，读取并执行 `./setup.md`：
 
-- `arcanedesk-cli` 命令不存在，或版本低于 `0.3.1`；
+- `arcanedesk-cli` 命令不存在，或版本低于 `0.4.0`；
 - `setup --json` 失败或 `skills.installedValid` 不为 `true`。
 
 按 `./router.md` 为当前任务加载**最小**领域 Skill 集合（通常只需目标领域的 1 个 `arcane-cli-<domain>/SKILL.md`）。

@@ -1,6 +1,6 @@
-import { createHash } from "node:crypto";
-import { mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { createHash, randomUUID } from "node:crypto";
+import { mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
+import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   rankFeatIndexEntries,
@@ -104,8 +104,27 @@ function getBaseUrls(options?: FetchOptions): string[] {
   return [...DEFAULT_BASE_URLS];
 }
 
+export function resolveDefaultCacheDir(
+  platform: NodeJS.Platform = process.platform,
+  env: NodeJS.ProcessEnv = process.env,
+  home: string = homedir(),
+  uid?: number | string,
+): string {
+  if (platform === "win32" && typeof env.LOCALAPPDATA === "string" && env.LOCALAPPDATA.trim()) {
+    return join(env.LOCALAPPDATA.trim(), "ArcaneDesk", "5etools-cache");
+  }
+  if (platform === "darwin" && typeof home === "string" && home.trim()) {
+    return join(home.trim(), "Library", "Caches", "ArcaneDesk", "5etools-cache");
+  }
+  if (typeof env.XDG_CACHE_HOME === "string" && env.XDG_CACHE_HOME.trim()) {
+    return join(env.XDG_CACHE_HOME.trim(), "arcanedesk", "5etools-cache");
+  }
+  const resolvedUid = uid ?? (typeof process.getuid === "function" ? process.getuid() : "user");
+  return join(tmpdir(), `arcanedesk-5etools-cache-${resolvedUid}`);
+}
+
 function getCacheDir(options?: FetchOptions): string {
-  return options?.cacheDir ?? join(tmpdir(), "arcanedesk-5etools-cache");
+  return options?.cacheDir ?? resolveDefaultCacheDir();
 }
 
 function cacheFilePath(cacheDir: string, origin: string, relativePath: string): string {
@@ -114,25 +133,28 @@ function cacheFilePath(cacheDir: string, origin: string, relativePath: string): 
   return join(cacheDir, `${originHash}__${safePath}`);
 }
 
-function readDiskCache<T>(filePath: string, ttlMs: number): T | null {
+async function readDiskCache<T>(filePath: string, ttlMs: number): Promise<T | null> {
   try {
-    const stats = statSync(filePath);
+    const stats = await stat(filePath);
     if (Date.now() - stats.mtimeMs > ttlMs) {
       return null;
     }
-    const raw = readFileSync(filePath, "utf8");
+    const raw = await readFile(filePath, "utf8");
     return JSON.parse(raw) as T;
   } catch {
     return null;
   }
 }
 
-function writeDiskCache(filePath: string, cacheDir: string, data: unknown): void {
+async function writeDiskCache(filePath: string, cacheDir: string, data: unknown): Promise<void> {
+  const tmpPath = `${filePath}.${process.pid}.${randomUUID()}.tmp`;
   try {
-    mkdirSync(cacheDir, { recursive: true });
-    writeFileSync(filePath, JSON.stringify(data), "utf8");
+    await mkdir(cacheDir, { recursive: true, mode: 0o700 });
+    await writeFile(tmpPath, JSON.stringify(data), "utf8");
+    await rename(tmpPath, filePath);
   } catch {
-    // Best-effort cache write; ignore read-only or transient filesystem errors.
+    // Best-effort cache write; clean up partial temp file and ignore read-only or transient filesystem errors.
+    await rm(tmpPath, { force: true }).catch(() => {});
   }
 }
 
@@ -155,7 +177,7 @@ async function fetchJsonCached<T>(
     const filePath = cacheFilePath(cacheDir, origin, cleanRel);
 
     if (useDiskCache && ttlMs > 0) {
-      const cached = readDiskCache<T>(filePath, ttlMs);
+      const cached = await readDiskCache<T>(filePath, ttlMs);
       if (cached !== null) {
         return cached;
       }
@@ -180,7 +202,7 @@ async function fetchJsonCached<T>(
       }
       const json = (await response.json()) as T;
       if (useDiskCache && ttlMs > 0) {
-        writeDiskCache(filePath, cacheDir, json);
+        await writeDiskCache(filePath, cacheDir, json);
       }
       return json;
     } finally {

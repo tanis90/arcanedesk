@@ -841,6 +841,29 @@ describe("mtcompat protocol de-friction", () => {
       expect(withRef.json.data.status).toBe("completed");
       expect(play.page.globals.game.actors[0].name).toBe("Via Ref");
 
+      // Post-write: the consumed readRef and Actor.actor-1's stale cache entry are evicted.
+      const staleReuse = await run(server, [
+        "actor-edit",
+        "--actor-uuid",
+        "Actor.actor-1",
+        "--json",
+        JSON.stringify({ changes: { name: "Stale Reuse" } }),
+        "--read-ref",
+        readRef,
+        "--yes",
+      ]);
+      expect(staleReuse.json.error.code).toBe("READ_REF_INVALID");
+
+      const staleImplicit = await run(server, [
+        "actor-edit",
+        "--actor-uuid",
+        "Actor.actor-1",
+        "--json",
+        JSON.stringify({ changes: { name: "Stale Implicit" } }),
+        "--yes",
+      ]);
+      expect(staleImplicit.json.error.code).toBe("INPUT_INVALID");
+
       // A fresh read refreshes the page cache; then no flag reuses the most
       // recent matching entry from the page cache.
       const secondRead = await run(server, ["actor-read", "--actor-uuid", "Actor.actor-1"]);
@@ -857,7 +880,7 @@ describe("mtcompat protocol de-friction", () => {
       expect(implicit.code, implicit.stdout + implicit.stderr).toBe(0);
       expect(play.page.globals.game.actors[0].name).toBe("Via Page Cache");
 
-      // Unknown ref -> READ_REF_INVALID; wrong actor -> READ_REF_INVALID; cold page -> INPUT_INVALID.
+      // Unknown ref -> READ_REF_INVALID; wrong actor -> READ_REF_INVALID (without evicting!); cold page -> INPUT_INVALID.
       const unknownRef = await run(server, [
         "actor-edit",
         "--actor-uuid",
@@ -870,6 +893,8 @@ describe("mtcompat protocol de-friction", () => {
       ]);
       expect(unknownRef.json.error.code).toBe("READ_REF_INVALID");
 
+      const thirdRead = await run(server, ["actor-read", "--actor-uuid", "Actor.actor-1"]);
+      const thirdRef = thirdRead.json.data.readRef;
       const wrongActor = await run(server, [
         "actor-edit",
         "--actor-uuid",
@@ -877,12 +902,26 @@ describe("mtcompat protocol de-friction", () => {
         "--json",
         JSON.stringify({ changes: { name: "No" } }),
         "--read-ref",
-        readRef,
+        thirdRef,
         "--yes",
       ]);
       expect(wrongActor.json.error.code).toBe("READ_REF_INVALID");
 
-      play.page.globals.__ARCANE_CLI_READ_REFS__ = [];
+      // Pre-dispatch validation failure did NOT evict thirdRef.
+      const stillValid = await run(server, [
+        "actor-edit",
+        "--actor-uuid",
+        "Actor.actor-1",
+        "--json",
+        JSON.stringify({ changes: { name: "Still Valid" } }),
+        "--read-ref",
+        thirdRef,
+        "--yes",
+      ]);
+      expect(stillValid.code, stillValid.stdout + stillValid.stderr).toBe(0);
+      expect(play.page.globals.game.actors[0].name).toBe("Still Valid");
+
+      // Cold page (already evicted after stillValid) rejects implicit write with INPUT_INVALID.
       const cold = await run(server, [
         "actor-edit",
         "--actor-uuid",
@@ -892,6 +931,29 @@ describe("mtcompat protocol de-friction", () => {
         "--yes",
       ]);
       expect(cold.json.error.code).toBe("INPUT_INVALID");
+    });
+  });
+
+  it("omits readRef without opening a second connection when stashing fails on mtcompat", async () => {
+    await withFakeCdp([], async server => {
+      const play = addPlay(server);
+      Object.defineProperty(play.page.globals, "__ARCANE_CLI_READ_REFS__", {
+        configurable: true,
+        get() {
+          return [];
+        },
+        set() {
+          throw new Error("cache blocked");
+        },
+      });
+      play.page.globals.__ARCANE_CLI_RPC__ = 0;
+
+      const read = await run(server, ["actor-read", "--actor-uuid", "Actor.actor-1"]);
+      expect(read.code, read.stdout + read.stderr).toBe(0);
+      expect(read.json.ok).toBe(true);
+      expect(read.json.data).not.toHaveProperty("readRef");
+      // adoptRuntime increments __ARCANE_CLI_RPC__ once per withAdopted session.
+      expect(play.page.globals.__ARCANE_CLI_RPC__).toBe(1);
     });
   });
 
@@ -942,7 +1004,8 @@ describe("mtcompat protocol de-friction", () => {
       expect(apply.code, apply.stdout + apply.stderr).toBe(0);
       expect(play.page.globals.game.scenes[0].name).toBe("Renamed Via Ref");
 
-      const imported = await run(
+      // Reusing the pre-apply readRef is rejected because scene-apply invalidated Scene.scene-1's cache.
+      const staleImport = await run(
         server,
         [
           "scene-import",
@@ -954,11 +1017,113 @@ describe("mtcompat protocol de-friction", () => {
         ],
         { cwd: directory }
       );
+      expect(staleImport.json.error.code).toBe("READ_REF_INVALID");
+
+      const reread = await run(server, ["scene-read", "--scene-uuid", "Scene.scene-1", "--include", "tokens"]);
+      expect(reread.code, reread.stdout + reread.stderr).toBe(0);
+      const freshRef = reread.json.data.readRef;
+
+      const imported = await run(
+        server,
+        [
+          "scene-import",
+          "--json",
+          JSON.stringify({ operation: "update", sourcePath: "scene.json", sceneUuid: "Scene.scene-1" }),
+          "--read-ref",
+          freshRef,
+          "--yes",
+        ],
+        { cwd: directory }
+      );
       expect(imported.code, imported.stdout + imported.stderr).toBe(0);
       expect(imported.json.data.status).toBe("completed");
       expect(play.page.globals.__LAST_SCENE_IMPORT__.readState).toMatchObject({
         sceneUuid: "Scene.scene-1",
       });
+      expect(play.page.globals.__ARCANE_CLI_READ_REFS__).toHaveLength(0);
+    });
+  });
+
+  it("scopes in-page readRefs by world and evicts them on partial write errors after dispatch", async () => {
+    await withFakeCdp([], async server => {
+      const play = addPlay(server);
+
+      // Foreign-world entry in page cache must not satisfy implicit lookup or explicit --read-ref.
+      play.page.globals.__ARCANE_CLI_READ_REFS__ = [
+        {
+          readRef: "rr-otherworld01",
+          actorUuid: "Actor.actor-1",
+          sceneUuid: null,
+          world: { origin: server.origin, id: "other-world" },
+          readState: {
+            actorUuid: "Actor.actor-1",
+            world: { origin: server.origin, id: "other-world" },
+            fields: { name: "Fake Actor" },
+            include: [],
+          },
+          savedAt: Date.now(),
+        },
+      ];
+
+      const implicitForeign = await run(server, [
+        "actor-edit",
+        "--actor-uuid",
+        "Actor.actor-1",
+        "--json",
+        JSON.stringify({ changes: { name: "Blocked" } }),
+        "--yes",
+      ]);
+      expect(implicitForeign.json.error.code).toBe("INPUT_INVALID");
+
+      const explicitForeign = await run(server, [
+        "actor-edit",
+        "--actor-uuid",
+        "Actor.actor-1",
+        "--json",
+        JSON.stringify({ changes: { name: "Blocked" } }),
+        "--read-ref",
+        "rr-otherworld01",
+        "--yes",
+      ]);
+      expect(explicitForeign.json.error.code).toBe("WORLD_CHANGED");
+
+      // Partial runtime write error after dispatch evicts the active world's cached readRef.
+      const read = await run(server, ["actor-read", "--actor-uuid", "Actor.actor-1"]);
+      const activeRef = read.json.data.readRef;
+      expect(activeRef).toMatch(/^rr-[0-9a-f]{12}$/);
+
+      const original = play.page.globals.__MT_AGENT_RUNTIME__;
+      play.page.globals.__MT_AGENT_RUNTIME__ = async (
+        action: string,
+        args: Record<string, any>,
+        options: unknown
+      ) => {
+        if (action === "actorEdit") {
+          return {
+            status: "partial",
+            code: "PARTIAL_WRITE",
+            message: "Actor partially mutated",
+          };
+        }
+        return original(action, args, options);
+      };
+
+      const partial = await run(server, [
+        "actor-edit",
+        "--actor-uuid",
+        "Actor.actor-1",
+        "--json",
+        JSON.stringify({ changes: { name: "Partial" } }),
+        "--read-ref",
+        activeRef,
+        "--yes",
+      ]);
+      expect(partial.code).toBe(1);
+      expect(partial.json.error.code).toBe("PARTIAL_WRITE");
+      expect(partial.json.error.retry).toBe(false);
+      expect(
+        play.page.globals.__ARCANE_CLI_READ_REFS__.some((entry: any) => entry.readRef === activeRef)
+      ).toBe(false);
     });
   });
 });

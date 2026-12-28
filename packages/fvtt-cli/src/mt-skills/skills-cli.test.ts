@@ -95,7 +95,7 @@ describe("setup and skill list", () => {
       source: missingBaseUrl(),
       latestRevision: null,
       bundledRevision: 5,
-      minCliVersion: "0.3.1",
+      minCliVersion: "0.4.0",
       pullAllowed: false,
     });
     expect(typeof result.json.data.skills.reason).toBe("string");
@@ -124,7 +124,7 @@ describe("setup and skill list", () => {
     ]);
     for (const skill of result.json.data.skills) {
       expect(skill.revision).toBe(5);
-      expect(skill.requiresCli).toBe(">=0.3.1");
+      expect(skill.requiresCli).toBe(">=0.4.0");
       expect(skill.description.length).toBeGreaterThan(0);
     }
   });
@@ -151,7 +151,7 @@ describe("setup and skill list", () => {
       source: server.url,
       latestRevision: 5,
       bundledRevision: 5,
-      minCliVersion: "0.3.1",
+      minCliVersion: "0.4.0",
       updateAvailable: true,
       pullAllowed: true,
     });
@@ -171,7 +171,7 @@ describe("skill pull", () => {
     expect(result.json.data).toMatchObject({
       source: "baseline",
       revision: 5,
-      minCliVersion: "0.3.1",
+      minCliVersion: "0.4.0",
       out: "installed",
     });
     expect(result.json.data.files).toHaveLength(18);

@@ -299,7 +299,7 @@ describe("setup skills read model", () => {
       installedValid: true,
       latestRevision: null,
       bundledRevision: 5,
-      minCliVersion: "0.3.1",
+      minCliVersion: "0.4.0",
       updateAvailable: false,
       pullAllowed: false,
     });
