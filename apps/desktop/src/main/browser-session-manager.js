@@ -99,6 +99,7 @@ function viewUsable(view) {
  * @property {(client: any, context: any) => any} [disposeLobbyClient]
  * @property {(input: {sessionId: string, generation: number, context: any, url: string, profileId: string, crashRebuild?: boolean, reuse?: boolean}) => Promise<any>|any} [loadPage]
  * @property {(input: {sessionId: string, generation: number, context: any, url: string, profileId: string}) => boolean|Promise<boolean>} [shouldReusePage]
+ * @property {(url: string) => string} [normalizeUrl]
  * @property {(url: string) => any} [resolveProfile]
  * @property {(context: any, profileId: string) => any} [onProfileEnter]
  * @property {() => {x:number,y:number,width:number,height:number}|null} [computeDefaultBounds]
@@ -227,7 +228,7 @@ export class BrowserSessionManager {
         // instead of silently replacing a tool's page under it.
         return { ok: false, code: "STALE_GENERATION", sessionId: id, generation: context.generation };
       }
-      const explicitTarget = exactHttpUrl(fallbackUrl);
+      const explicitTarget = this.#normalizeUrl(fallbackUrl);
       if (context && this.#isUsableContext(context)) {
         if (context.pageLoadFailed) {
           // A failed hidden page stays available for an explicit retry, but an
@@ -270,7 +271,7 @@ export class BrowserSessionManager {
       if (expectedGeneration != null && !context) {
         return { ok: false, code: "STALE_GENERATION", sessionId: id, expectedGeneration };
       }
-      const target = explicitTarget ?? this.lastUrlFor(id);
+      const target = explicitTarget ?? this.#normalizeUrl(this.lastUrlFor(id));
       const created = this.#createContext(id, { url: target, profileId });
       this.contexts.set(id, created);
       this.#applyPresentation(created);
@@ -294,10 +295,10 @@ export class BrowserSessionManager {
     if (this.tombstones.has(id)) return { ok: false, code: "SESSION_DELETED", sessionId: id };
     const result = await this.#serializeSession(id, async () => {
       if (this.tombstones.has(id)) return { ok: false, code: "SESSION_DELETED", sessionId: id };
-      const target = exactHttpUrl(url)
-        ?? exactHttpUrl(fallbackUrl)
-        ?? this.lastUrlFor(id)
-        ?? exactHttpUrl(this.hooks.readFallbackUrl?.(id));
+      const target = this.#normalizeUrl(url)
+        ?? this.#normalizeUrl(fallbackUrl)
+        ?? this.#normalizeUrl(this.lastUrlFor(id))
+        ?? this.#normalizeUrl(this.hooks.readFallbackUrl?.(id));
       if (!target) return { ok: false, code: "NO_TARGET", sessionId: id };
 
       let context = this.contexts.get(id);
@@ -1365,6 +1366,13 @@ export class BrowserSessionManager {
       if (this.lifecycle.get(sessionId) === tracked) this.lifecycle.delete(sessionId);
     });
     return next;
+  }
+
+  #normalizeUrl(url) {
+    const exact = exactHttpUrl(url);
+    if (!exact) return null;
+    if (typeof this.hooks.normalizeUrl !== "function") return exact;
+    return exactHttpUrl(this.hooks.normalizeUrl(exact)) ?? exact;
   }
 
   #newGeneration(sessionId) {

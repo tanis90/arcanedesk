@@ -754,6 +754,7 @@ export function createMainBrowserAdapter(options = {}) {
     },
     loadPage: (input) => loadPageImpl(input),
     shouldReusePage,
+    normalizeUrl: (url) => normalizeMtCompatEntryUrl(url),
     resolveProfile: (url) => resolveExplicitProfile(url),
     onProfileEnter: (context, profileId) => {
       if (profileId !== PAGE_PROFILES.mtcompat.id) return undefined;

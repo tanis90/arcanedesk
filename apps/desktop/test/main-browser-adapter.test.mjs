@@ -1018,3 +1018,21 @@ test("adapter reloadFoundry recovery respects projectionEpoch and does not steal
   assert.equal(h.adapter.manager.projectedSessionId, "A");
   assert.equal(h.adapter.manager.getViewForSession("A").visible, true, "switching back shows the recovered view");
 });
+
+test("adapter binding.openMyFoundry normalizes trusted mtcompat entry URLs to compat lobby", async () => {
+  const h = makeHarness();
+  await h.adapter.activateSession("A");
+  const binding = h.adapter.manager.forSession("A");
+
+  const opened = await binding.openMyFoundry("https://arcanemap.com/");
+  assert.equal(opened.ok, true);
+  assert.equal(opened.profile, "mtcompat");
+  const view = h.adapter.manager.getViewForSession("A");
+  assert.equal(view.calls.loads[0], "https://arcanemap.com/user-files/compat/lobby.html");
+
+  const repeated = await binding.openMyFoundry("https://arcanemap.com/lobby.html?from=agent#top");
+  assert.equal(repeated.ok, true);
+  assert.equal(repeated.profile, "mtcompat");
+  assert.equal(repeated.reused, true);
+  assert.equal(view.calls.loads.length, 1, "normalized repeat lobby open reuses the existing mtcompat page");
+});

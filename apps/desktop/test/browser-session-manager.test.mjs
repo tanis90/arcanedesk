@@ -1215,3 +1215,70 @@ test("openFoundry clears a previous ensure failure marker after an explicit succ
   assert.equal(ensured.created, false);
   assert.equal(h.loads.length, 2);
 });
+
+test("openFoundry and binding.openMyFoundry normalize target URL before resolving profile and loading", async () => {
+  const seenReuseUrls = [];
+  const h = harness({
+    resolveProfile: (url) => (/\/user-files\/compat\/lobby\.html(?:\?|#|$)/.test(String(url)) ? { id: "mtcompat" } : { id: "foundry" }),
+    hooks: {
+      normalizeUrl: (url) => {
+        const parsed = new URL(url);
+        if (parsed.origin === "https://arcanemap.com" && (parsed.pathname === "/" || parsed.pathname === "/lobby.html")) {
+          const next = new URL("/user-files/compat/lobby.html", parsed.origin);
+          next.search = parsed.search;
+          next.hash = parsed.hash;
+          return next.href;
+        }
+        return url;
+      },
+      shouldReusePage: ({ url, profileId }) => {
+        seenReuseUrls.push({ url, profileId });
+        return url.startsWith("https://arcanemap.com/user-files/compat/lobby.html") && profileId === "mtcompat";
+      },
+    },
+  });
+  const binding = h.manager.forSession("A");
+  const opened = await binding.openMyFoundry("https://arcanemap.com/");
+  assert.equal(opened.ok, true);
+  assert.equal(opened.profile, "mtcompat");
+  assert.equal(h.views[0].profileId, "mtcompat");
+  assert.equal(h.loads[0].url, "https://arcanemap.com/user-files/compat/lobby.html");
+  assert.equal(h.loads[0].profileId, "mtcompat");
+  assert.equal(h.persisted.A, "https://arcanemap.com/user-files/compat/lobby.html");
+
+  const repeated = await binding.openMyFoundry("https://arcanemap.com/lobby.html?from=agent#top");
+  assert.equal(repeated.ok, true);
+  assert.equal(repeated.reused, true);
+  assert.equal(repeated.profile, "mtcompat");
+  assert.deepEqual(seenReuseUrls, [{
+    url: "https://arcanemap.com/user-files/compat/lobby.html?from=agent",
+    profileId: "mtcompat",
+  }]);
+  assert.equal(h.loads[1].url, "https://arcanemap.com/user-files/compat/lobby.html?from=agent");
+  assert.equal(h.loads[1].profileId, "mtcompat");
+});
+
+test("ensure normalizes explicit and persisted URLs before creating view context", async () => {
+  const h = harness({
+    persisted: { B: "https://arcanemap.com/" },
+    resolveProfile: (url) => (/\/user-files\/compat\/lobby\.html(?:\?|#|$)/.test(String(url)) ? { id: "mtcompat" } : { id: "foundry" }),
+    hooks: {
+      normalizeUrl: (url) => {
+        const parsed = new URL(url);
+        if (parsed.origin === "https://arcanemap.com" && (parsed.pathname === "/" || parsed.pathname === "/lobby.html")) {
+          return new URL("/user-files/compat/lobby.html", parsed.origin).href;
+        }
+        return url;
+      },
+    },
+  });
+  const first = await h.manager.ensure("A", { fallbackUrl: "https://arcanemap.com/lobby.html" });
+  assert.equal(first.ok, true);
+  assert.equal(h.views[0].profileId, "mtcompat");
+  assert.equal(h.loads[0].url, "https://arcanemap.com/user-files/compat/lobby.html");
+
+  const second = await h.manager.ensure("B");
+  assert.equal(second.ok, true);
+  assert.equal(h.views[1].profileId, "mtcompat");
+  assert.equal(h.loads[1].url, "https://arcanemap.com/user-files/compat/lobby.html");
+});
