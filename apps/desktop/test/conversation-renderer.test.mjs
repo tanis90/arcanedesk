@@ -83,8 +83,23 @@ test("history restore preserves a running tool, marks missing results unknown an
     resetConversation() {}, showWelcome() {}, closeWorkBlock() {}, addMessage() {}, renderThinkingHistory() {},
     showRetry(value) { restoredRetry = value; },
     setBusy() {}, t: key => key, toolCards: cards, messages: { querySelectorAll: () => [] },
+    workBlock: null,
     ensureToolCard(id) {
-      if (!cards.has(id)) cards.set(id, { startAt: 999, card: { classList: { remove() {} }, querySelector: () => ({ textContent: "" }) }, state: {} });
+      if (!cards.has(id)) {
+        const classes = new Set(["card", "tool", "running"]);
+        cards.set(id, {
+          startAt: 999,
+          card: {
+            dataset: {},
+            classList: {
+              add(name) { classes.add(name); },
+              remove(name) { classes.delete(name); },
+              contains(name) { return classes.has(name); },
+            },
+            querySelector: () => ({ textContent: "" }),
+          },
+        });
+      }
       return cards.get(id);
     },
     finishToolCard: (...args) => finished.push(args),
@@ -100,7 +115,11 @@ test("history restore preserves a running tool, marks missing results unknown an
     streaming: [{ key: "m", text: "partial" }], retry: { attempt: 1, maxAttempts: 2 } }, true);
   assert.deepEqual(restoredRetry, { attempt: 1, maxAttempts: 2 });
   assert.equal(cards.get("running").startAt, 42);
-  assert.equal(cards.get("unknown").state.textContent, "chat.card.unknown");
+  assert.equal(cards.get("running").card.classList.contains("running"), true);
+  assert.equal(cards.get("running").card.dataset.receipt, undefined);
+  assert.equal("state" in cards.get("unknown"), false);
+  assert.equal(cards.get("unknown").card.classList.contains("running"), false);
+  assert.equal(cards.get("unknown").card.dataset.receipt, "indeterminate");
   assert.equal(finished.length, 1);
   assert.equal(finished[0][0], "done");
   assert.equal(bubbles.get("m").textContent, "partial");

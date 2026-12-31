@@ -60,7 +60,7 @@ class FakeScreen extends EventEmitter {
   getDisplayNearestPoint() { return this.getAllDisplays()[0]; }
 }
 
-function harness({ platform = "win32" } = {}) {
+function harness({ platform = "win32", openExternal, log } = {}) {
   const created = [];
   const events = [];
   const menus = [];
@@ -88,6 +88,8 @@ function harness({ platform = "win32" } = {}) {
     petHtmlPath: "/fake/pet.html",
     preloadPath: "/fake/preload-pet.cjs",
     onEvent: (event) => events.push(event),
+    openExternal,
+    log,
   });
   return { manager, created, events, menus, screen };
 }
@@ -101,8 +103,8 @@ test("creates fixed transparent icon and independent borderless bubble windows",
   assert.equal(icon.options.height, 72);
   assert.equal(icon.options.x, 300);
   assert.equal(icon.options.y, 200);
-  assert.equal(bubble.options.width, 360);
-  assert.equal(bubble.options.height, 510);
+  assert.equal(bubble.options.width, 364);
+  assert.equal(bubble.options.height, 516);
   for (const win of [icon, bubble]) {
     assert.equal(win.options.transparent, true);
     assert.equal(win.options.frame, false);
@@ -128,9 +130,9 @@ test("showing the bubble never resizes or moves the icon window", () => {
   const [icon, bubble] = h.created;
   h.manager.showIcon({ focus: false });
   assert.equal(icon.visible, true);
-  h.manager.showBubble({ bounds: { x: 100, y: 50, width: 360, height: 510 }, focus: true });
+  h.manager.showBubble({ bounds: { x: 100, y: 50, width: 364, height: 516 }, focus: true });
   assert.equal(bubble.visible, true);
-  assert.deepEqual(bubble.bounds, { x: 100, y: 50, width: 360, height: 510 });
+  assert.deepEqual(bubble.bounds, { x: 100, y: 50, width: 364, height: 516 });
   assert.deepEqual(icon.bounds, { x: 300, y: 200, width: 84, height: 72 });
   h.manager.setIconPosition({ x: 400, y: 250 });
   assert.deepEqual(icon.bounds, { x: 400, y: 250, width: 84, height: 72 });
@@ -164,7 +166,38 @@ test("denies navigation, new windows and webviews, and forwards lifecycle events
   assert.equal(h.events[2].reason, "crashed");
 });
 
-test("context menu has the four required actions and uses default cursor anchor", () => {
+test("bubble window-open handler opens only HTTP(S) URLs externally and always denies", () => {
+  const opened = [];
+  const h = harness({ openExternal: (url) => opened.push(url) });
+  h.manager.create({ position: { x: 10, y: 20 } });
+  const handler = h.created[1].webContents.windowOpenHandler;
+  for (const url of ["https://example.com", "http://example.com", "file:///etc/passwd", "javascript:alert(1)"]) {
+    assert.deepEqual(handler({ url }), { action: "deny" });
+  }
+  assert.deepEqual(opened, ["https://example.com", "http://example.com"]);
+});
+
+test("bubble window-open failures are logged without unhandled rejections", async () => {
+  const logs = [];
+  const h = harness({
+    openExternal: (url) => {
+      if (url.endsWith("/sync")) throw new Error("sync failed");
+      return Promise.reject(new Error("async failed"));
+    },
+    log: (...args) => logs.push(args),
+  });
+  h.manager.create({ position: { x: 10, y: 20 } });
+  const handler = h.created[1].webContents.windowOpenHandler;
+  assert.deepEqual(handler({ url: "https://example.com/sync" }), { action: "deny" });
+  assert.deepEqual(handler({ url: "https://example.com/async" }), { action: "deny" });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(logs, [
+    ["[pet-window] openExternal failed:", "sync failed"],
+    ["[pet-window] openExternal failed:", "async failed"],
+  ]);
+});
+
+test("context menu has three actions and a separator and uses default cursor anchor", () => {
   const h = harness();
   const actions = [];
   h.manager.create({ position: { x: 10, y: 20 } });
@@ -176,10 +209,15 @@ test("context menu has the four required actions and uses default cursor anchor"
   assert.equal("x" in menu.popupOptions, false);
   assert.equal("y" in menu.popupOptions, false);
   assert.equal(menu.template[0].label, "Open full chat");
-  assert.equal(menu.template[2].type, "checkbox");
-  assert.equal(menu.template[2].checked, true);
-  for (const item of menu.template.filter((entry) => typeof entry.click === "function")) item.click();
-  assert.deepEqual(actions, ["expand", "bubble", "dnd", "exit"]);
+  assert.equal(menu.template[1].type, "checkbox");
+  assert.equal(menu.template[1].checked, true);
+  assert.equal(menu.template[2].type, "separator");
+  const actionable = menu.template.filter((entry) => typeof entry.click === "function");
+  assert.equal(menu.template.length, 4);
+  assert.equal(actionable.length, 3);
+  assert.equal(menu.template.filter((entry) => entry.type === "separator").length, 1);
+  for (const item of actionable) item.click();
+  assert.deepEqual(actions, ["expand", "dnd", "exit"]);
   assert.deepEqual(h.events.filter((event) => event.type === "pet_menu"), [{ type: "pet_menu", open: true }]);
   menu.popupOptions.callback();
   assert.deepEqual(h.events.filter((event) => event.type === "pet_menu").at(-1), { type: "pet_menu", open: false });

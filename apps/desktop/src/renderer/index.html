@@ -55,6 +55,12 @@
       --fs-micro: 10.5px;
       --fs-meta: 11.5px;
       --fs-ui: 12.5px;
+      /* 工具与工作过程弱化灰阶(对齐 Kimi Code Web turn-fold / tool-line 的 faint/muted 层级) */
+      --tool-fg: color-mix(in srgb, var(--text) 50%, var(--bg));
+      --tool-faint: color-mix(in srgb, var(--text) 38%, var(--bg));
+      --tool-hover: color-mix(in srgb, var(--text) 76%, var(--bg));
+      --tool-guide: color-mix(in srgb, var(--text) 14%, var(--bg));
+      --tool-dot: color-mix(in srgb, var(--text) 24%, var(--bg));
     }
     :root[data-theme="light"] {
       color-scheme: light;
@@ -85,6 +91,11 @@
       --pet: #7d6036;
       --pet-deep: #664d29;
       --pet-halo: rgba(125, 96, 54, 0.15);
+      --tool-fg: color-mix(in srgb, var(--text) 48%, var(--bg));
+      --tool-faint: color-mix(in srgb, var(--text) 36%, var(--bg));
+      --tool-hover: color-mix(in srgb, var(--text) 74%, var(--bg));
+      --tool-guide: color-mix(in srgb, var(--text) 14%, var(--bg));
+      --tool-dot: color-mix(in srgb, var(--text) 22%, var(--bg));
     }
     * { box-sizing: border-box; margin: 0; padding: 0; }
     html, body { height: 100%; }
@@ -563,7 +574,140 @@
       user-select: none;
     }
 
-    /* thinking:弱化的一行小字(faint 档,缩进从属于下一条消息/卡片),点击展开。
+    /* 工具脚注:工作过程块里的工具卡片降级为紧凑低对比度灰字条目(对齐 Kimi Code Web tool-line / turn-fold) */
+    .card.tool {
+      border: 0;
+      border-radius: 0;
+      background: transparent;
+      overflow: visible;
+      font-size: 11px;
+      animation: none;
+    }
+    .card.tool.located { border-radius: 6px; }
+    .card.tool .head {
+      display: inline-flex;
+      max-width: 100%;
+      align-items: center;
+      gap: 5px;
+      min-height: 18px;
+      line-height: 18px;
+      padding: 0 2px;
+      border-radius: 4px;
+      cursor: pointer;
+      user-select: none;
+      background: transparent;
+    }
+    .card.tool .head:hover { background: transparent; color: var(--tool-hover); }
+    .card.tool .head:hover .tool-name,
+    .card.tool .head:hover .chev { color: var(--tool-hover); opacity: 1; }
+    .card.tool .dot {
+      width: 4.5px;
+      height: 4.5px;
+      border-radius: 50%;
+      background: var(--tool-dot);
+      box-shadow: none;
+      flex: none;
+    }
+    .card.tool.running .dot {
+      background: var(--warn);
+      box-shadow: none;
+      animation: pulse 1.1s infinite;
+    }
+    .card.tool.ok .dot { background: var(--tool-dot); }
+    .card.tool.err .dot { background: var(--err); }
+    .card.tool[data-receipt="partial"] .dot,
+    .card.tool.partial .dot {
+      background: var(--warn);
+      box-shadow: none;
+      animation: none;
+    }
+    .card.tool[data-receipt="indeterminate"] .dot,
+    .card.tool.indeterminate .dot {
+      background: transparent;
+      border: 1px solid var(--tool-faint);
+      box-shadow: none;
+      animation: none;
+    }
+    .card.tool[data-hidden-receipt="true"] .dot,
+    .card.tool.hidden-receipt .dot {
+      background: transparent;
+      border: 1px dashed var(--tool-faint);
+      box-shadow: none;
+      animation: none;
+    }
+    .card.tool .tool-name {
+      font: 400 11px/18px var(--mono);
+      color: var(--tool-fg);
+      flex: none;
+      transition: color 0.14s ease;
+    }
+    .card.tool.err .tool-name { color: color-mix(in srgb, var(--err) 75%, var(--tool-fg)); }
+    .card.tool .arg-summary {
+      font: 400 11px/18px var(--mono);
+      color: var(--tool-faint);
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      flex: 0 1 auto;
+      min-width: 0;
+    }
+    .card.tool .arg-summary:empty { display: none; }
+    .card.tool .chev {
+      color: var(--tool-faint);
+      opacity: 0.78;
+      font-size: 8px;
+      transition: transform 0.15s ease, color 0.14s ease, opacity 0.14s ease;
+      flex: none;
+    }
+    .card.tool .body {
+      display: none;
+      border-top: 0;
+      border-left: 1px solid var(--tool-guide);
+      margin: 2px 0 5px 2px;
+      padding-left: 8px;
+    }
+    .card.tool.open .body {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+    .card.tool .tool-meta-note {
+      display: none;
+      align-items: center;
+      gap: 6px;
+      font: 10.5px/1.4 var(--mono);
+      color: var(--tool-faint);
+    }
+    .card.tool .tool-meta-note:not([hidden]):has(> :not(:empty)),
+    .card.tool .tool-meta-note:not([hidden]):not(:has(> *)):not(:empty) {
+      display: flex;
+    }
+    .card.tool .io-row {
+      display: grid;
+      grid-template-columns: 12px minmax(0, 1fr);
+      gap: 4px;
+      align-items: start;
+    }
+    .card.tool .io-arrow {
+      font: 9px/18px var(--mono);
+      color: var(--tool-faint);
+      user-select: none;
+    }
+    .card.tool .body pre {
+      margin: 0;
+      padding: 5px 8px;
+      max-height: 240px;
+      overflow-y: auto;
+      white-space: pre-wrap;
+      word-break: break-word;
+      font: 10.5px/1.5 var(--mono);
+      color: var(--tool-fg);
+      background: color-mix(in srgb, var(--code-bg) 42%, transparent);
+      border: 1px solid var(--tool-guide);
+      border-radius: 6px;
+    }
+
+    /* thinking:弱化的一行小字(tool-faint 档,缩进从属于下一条消息/卡片),点击展开。
        负 margin 抵消 .messages 的 14px gap,让思考行贴近下面的卡片/气泡 */
     .think { margin: -8px 0 -10px; }
     .think .think-head {
@@ -573,14 +717,14 @@
       background: none;
       border: none;
       padding: 1px 0;
-      color: var(--faint);
-      font-size: var(--fs-micro);
-      line-height: 1.4;
+      color: var(--tool-faint);
+      font: 400 11px/18px var(--font-ui);
       cursor: pointer;
       user-select: none;
+      transition: color 0.14s ease;
     }
-    .think .think-head:hover { color: color-mix(in srgb, var(--text) 70%, transparent); }
-    .think .chev { font-size: 7px; color: var(--faint); transition: transform 0.15s ease; }
+    .think .think-head:hover { color: var(--tool-hover); }
+    .think .chev { font-size: 7.5px; color: var(--tool-faint); opacity: 0.78; transition: transform 0.15s ease, color 0.14s ease; }
     .think.open .chev { transform: rotate(90deg); }
     .think .think-body {
       display: none;
@@ -588,40 +732,73 @@
       word-break: break-word;
       max-height: 220px;
       overflow-y: auto;
-      color: var(--muted);
-      font-size: var(--fs-meta);
+      color: var(--tool-fg);
+      font-size: 11px;
       line-height: 1.6;
-      padding: 4px 8px;
+      padding: 3px 8px;
       margin-top: 2px;
-      border-left: 2px solid var(--border-soft);
+      border-left: 1px solid var(--tool-guide);
     }
     .think.open .think-body { display: block; }
-    /* 工作过程折叠块:一轮的 thinking+工具卡片收成一块 */
-    .work-process { margin: 2px 0; }
+    /* 工作过程折叠块:一轮的 thinking+工具卡片收成一行低对比度灰字脚注(对齐 Kimi Code Web turn-fold) */
+    .work-process { margin: -2px 0 -6px; }
+    .msg.assistant + .work-process { margin-top: -8px; }
+    .work-process + .msg.assistant { margin-top: -4px; }
     .work-process > summary {
       cursor: pointer;
       user-select: none;
       list-style: none;
-      font-size: var(--fs-micro);
-      color: var(--faint);
-      padding: 2px 0;
-      transition: color 0.15s;
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      font: 400 11px/18px var(--font-ui);
+      color: var(--tool-faint);
+      padding: 0;
+      transition: color 0.14s ease;
     }
     .work-process > summary::-webkit-details-marker { display: none; }
-    .work-process > summary::before { content: "▸ "; font-size: 8px; }
-    .work-process[open] > summary::before { content: "▾ "; }
-    .work-process > summary:hover { color: color-mix(in srgb, var(--text) 70%, transparent); }
+    .work-process > summary::before {
+      content: "▸";
+      font-size: 8px;
+      display: inline-block;
+      color: var(--tool-faint);
+      opacity: 0.82;
+      transition: transform 0.15s ease, color 0.14s ease;
+    }
+    .work-process[open] > summary::before { transform: rotate(90deg); }
+    .work-process.is-active > summary { color: var(--tool-fg); }
+    .work-process.is-active > summary::after {
+      content: "";
+      width: 4.5px;
+      height: 4.5px;
+      border-radius: 50%;
+      background: var(--warn);
+      animation: pulse 1.1s infinite;
+      flex: none;
+    }
+    .work-process > summary:hover,
+    .work-process > summary:hover::before { color: var(--tool-hover); opacity: 1; }
     .work-process .wp-body {
-      border-left: 1px solid var(--border-soft);
-      margin-left: 4px;
-      padding-left: 8px;
+      border-left: 1px solid var(--tool-guide);
+      margin: 2px 0 2px 3px;
+      padding-left: 9px;
       display: flex;
       flex-direction: column;
-      gap: 6px;
-      padding-bottom: 4px;
+      gap: 1px;
+      padding-bottom: 1px;
     }
-    .card.err { border-color: color-mix(in srgb, var(--err) 35%, transparent); }
-    .card.err .tool-name { color: var(--err); }
+    .wp-body .think { margin: 0; }
+    .wp-body .think .think-head {
+      font: 400 11px/18px var(--font-ui);
+      color: var(--tool-faint);
+    }
+    .wp-body .think .think-head:hover { color: var(--tool-hover); }
+    .wp-body .think .chev {
+      font-size: 7.5px;
+      color: var(--tool-faint);
+    }
+    .card:not(.tool).err { border-color: color-mix(in srgb, var(--err) 35%, transparent); }
+    .card:not(.tool).err .tool-name { color: var(--err); }
 
     /* ---------- approval card ---------- */
     .card.approval { border-color: color-mix(in srgb, var(--warn) 45%, transparent); background: color-mix(in srgb, var(--warn) 4%, transparent); }

@@ -39,21 +39,21 @@
       "state.dragging": "拖拽中",
       "session.fallback": "当前会话",
       "session.switchAria": "在有活动 Foundry 的会话间切换",
-      "session.selectTitle": "切换已打开 Foundry 的会话（换绑后可直接切回原会话）",
+      "session.selectTitle": "切换会话",
       "btn.pin": "钉住",
-      "btn.pinTitle": "钉住气泡：点击下方 Foundry 时不会自动收起",
+      "btn.pinTitle": "钉住气泡",
       "btn.dnd": "勿扰",
-      "btn.dndTitle": "勿扰：停止小桌动效，把跨会话提示聚合为角标；不会停止任务",
-      "btn.expand": "展开完整对话 ↗",
-      "btn.expandTitle": "恢复完整分栏对话（不依赖双击）",
+      "btn.dndTitle": "勿扰",
+      "btn.expand": "展开完整对话",
+      "btn.expandTitle": "展开完整对话",
       "btn.close": "收起气泡",
       "btn.menu": "更多操作",
       "btn.send": "发送",
-      "btn.sendTitle": "发送（Enter）",
+      "btn.sendTitle": "发送",
       "btn.stop": "停止任务",
-      "btn.stopTitle": "中止当前任务",
+      "btn.stopTitle": "停止任务",
       "btn.addImage": "添加图片",
-      "input.placeholder": "轻聊一句…（可附图，Enter 发送）",
+      "input.placeholder": "轻聊一句…",
       "input.aria": "轻聊输入",
       "attach.remove": "移除附件 {name}",
       "attach.chip": "📎 {name} ✕",
@@ -86,6 +86,9 @@
       "attention.waiting": "任务正在等待你的回答",
       "tool.locateTitle": "在完整对话中定位这条工具卡",
       "tool.open": "↗",
+      "tool.groupSummary": "{count} 步工具调用",
+      "tool.groupRunning": "{count} 步 · {name}",
+      "tool.expandAria": "展开或收起工具详情：{name}",
       "queued.title": "等待执行槽位",
       "queued.steer": "立即发送",
       "failed.title": "任务失败",
@@ -93,7 +96,7 @@
       "failed.retryTitle": "用上一条消息重试",
       "dnd.aggregatedTitle": "勿扰期间聚合的提示",
       "empty.messages": "还没有消息，直接说一句吧。",
-      "foundry.degraded": "Foundry 连接状态：{status}",
+      "foundry.degraded": "{status}",
       "connection.ok": "正常",
       "connection.lost": "连接已断开",
       "connection.recovering": "正在恢复",
@@ -112,6 +115,10 @@
       "error.imagePickFailed": "选择图片失败：{message}",
       "error.imageFormat": "仅支持图片文件",
       "tray.hint": "主窗口已收进托盘，小桌继续陪伴；右键小桌或托盘可退出",
+      "md.copy": "复制",
+      "md.copied": "已复制",
+      "md.mermaidSource": "查看源码",
+      "md.mermaidFailed": "流程图渲染失败",
     }),
     "en-US": Object.freeze({
       "app.title": "Arcane Mini Desk",
@@ -127,21 +134,21 @@
       "state.dragging": "Dragging",
       "session.fallback": "Current session",
       "session.switchAria": "Switch between sessions with Foundry open",
-      "session.selectTitle": "Switch to another session with Foundry open",
+      "session.selectTitle": "Switch session",
       "btn.pin": "Pin",
-      "btn.pinTitle": "Pin bubble: stays open when clicking Foundry below",
+      "btn.pinTitle": "Pin bubble",
       "btn.dnd": "Do not disturb",
-      "btn.dndTitle": "Do not disturb: stops Mini Desk animation and aggregates cross-session alerts into a badge; tasks keep running",
-      "btn.expand": "Open full chat ↗",
-      "btn.expandTitle": "Restore the full split chat without double-clicking",
+      "btn.dndTitle": "Do not disturb",
+      "btn.expand": "Open full chat",
+      "btn.expandTitle": "Open full chat",
       "btn.close": "Close bubble",
       "btn.menu": "More actions",
       "btn.send": "Send",
-      "btn.sendTitle": "Send (Enter)",
+      "btn.sendTitle": "Send",
       "btn.stop": "Stop task",
-      "btn.stopTitle": "Abort the current task",
+      "btn.stopTitle": "Stop task",
       "btn.addImage": "Add image",
-      "input.placeholder": "Quick message… (images allowed, Enter to send)",
+      "input.placeholder": "Quick message…",
       "input.aria": "Quick chat input",
       "attach.remove": "Remove attachment {name}",
       "attach.chip": "📎 {name} ✕",
@@ -174,6 +181,9 @@
       "attention.waiting": "The task is waiting for your answer",
       "tool.locateTitle": "Locate this tool card in full chat",
       "tool.open": "↗",
+      "tool.groupSummary": "{count} tool calls",
+      "tool.groupRunning": "{count} steps · {name}",
+      "tool.expandAria": "Toggle tool details: {name}",
       "queued.title": "Waiting for an execution slot",
       "queued.steer": "Send now",
       "failed.title": "Task failed",
@@ -181,7 +191,7 @@
       "failed.retryTitle": "Retry with the previous message",
       "dnd.aggregatedTitle": "Alerts aggregated while in do not disturb",
       "empty.messages": "No messages yet. Say something.",
-      "foundry.degraded": "Foundry connection: {status}",
+      "foundry.degraded": "{status}",
       "connection.ok": "OK",
       "connection.lost": "Disconnected",
       "connection.recovering": "Recovering",
@@ -200,6 +210,10 @@
       "error.imagePickFailed": "Could not pick images: {message}",
       "error.imageFormat": "Only image files are supported",
       "tray.hint": "The main window is in the tray; Mini Desk keeps running. Right-click Mini Desk or the tray to exit.",
+      "md.copy": "Copy",
+      "md.copied": "Copied",
+      "md.mermaidSource": "View source",
+      "md.mermaidFailed": "Diagram render failed",
     }),
   });
 
@@ -283,6 +297,46 @@
     return "";
   }
 
+  const TOOL_PRIMARY_ARG_KEYS = Object.freeze([
+    "path", "file_path", "filePath", "command", "cmd", "script",
+    "pattern", "query", "url", "uri", "scene", "actor", "target",
+    "name", "title", "description", "prompt", "id",
+  ]);
+
+  function summarizeToolArg(value, maxLength) {
+    const limit = Number.isFinite(maxLength) ? Math.max(8, Number(maxLength)) : 72;
+    const clip = (raw) => {
+      const clean = String(raw ?? "").split(/\r?\n/)[0].replace(/\s+/g, " ").trim();
+      if (!clean || clean === "{}" || clean === '""') return "";
+      return clean.length > limit ? `${clean.slice(0, Math.max(1, limit - 1))}…` : clean;
+    };
+    if (value == null) return "";
+    let input = value;
+    if (typeof input === "string") {
+      const trimmed = input.trim();
+      if (!trimmed || trimmed === "{}" || trimmed === '""') return "";
+      if (trimmed.startsWith("{") && trimmed.endsWith("}")) {
+        try { input = JSON.parse(trimmed); }
+        catch { return clip(trimmed); }
+      } else {
+        return clip(trimmed);
+      }
+    }
+    if (typeof input !== "object" || Array.isArray(input)) return summarizeArgs(input, limit);
+    const entries = Object.entries(input).filter(([, v]) => v != null && v !== "");
+    if (entries.length === 0) return "";
+    for (const key of TOOL_PRIMARY_ARG_KEYS) {
+      const candidate = input[key];
+      if (typeof candidate === "string" && candidate.trim()) return clip(candidate);
+      if (typeof candidate === "number" && Number.isFinite(candidate)) return String(candidate);
+    }
+    const firstString = entries.find(([, v]) => typeof v === "string" && v.trim().length > 0);
+    if (firstString) return clip(firstString[1]);
+    const firstPrimitive = entries.find(([, v]) => typeof v === "number" || typeof v === "boolean");
+    if (firstPrimitive) return clip(`${firstPrimitive[0]}=${firstPrimitive[1]}`);
+    return summarizeArgs(input, limit);
+  }
+
   function summarizeArgs(value, maxLength) {
     const limit = Number.isFinite(maxLength) ? Math.max(8, Number(maxLength)) : 72;
     let text = "";
@@ -296,6 +350,25 @@
       }
     }
     text = text.replace(/\s+/g, " ").trim();
+    if (!text || text === "{}" || text === '""') return "";
+    return text.length > limit ? `${text.slice(0, Math.max(1, limit - 1))}…` : text;
+  }
+
+  function summarizeDetail(value, maxLength) {
+    const limit = Number.isFinite(maxLength) ? Math.max(8, Number(maxLength)) : 240;
+    let text = "";
+    if (typeof value === "string") text = value;
+    else if (value == null) text = "";
+    else {
+      try {
+        const serialized = JSON.stringify(value, null, 2);
+        text = typeof serialized === "string" ? serialized : String(value);
+      } catch {
+        text = String(value);
+      }
+    }
+    text = text.replace(/\r\n?/g, "\n").trim();
+    if (!text || text === "{}" || text === '""') return "";
     return text.length > limit ? `${text.slice(0, Math.max(1, limit - 1))}…` : text;
   }
 
@@ -333,8 +406,10 @@
         text,
         tool: {
           name: String(toolName ?? "tool"),
-          arg: summarizeArgs(argsValue),
+          arg: summarizeToolArg(argsValue),
+          argDetail: summarizeDetail(argsValue, 240),
           output: summarizeArgs(output, 120),
+          outputDetail: summarizeDetail(output, 400),
           status,
           duration: source.dur ?? source.duration ?? "",
           hidden: Boolean(source.hidden ?? toolObject?.hidden),
@@ -405,15 +480,18 @@
       const images = imageCount > 0
         ? Array.from({ length: imageCount }, (_, i) => ({ name: `image-${i + 1}`, mimeType: "image/*" }))
         : undefined;
-      out.push(normalizeMessage({
-        id: source.key ?? source.id ?? `h-${index}`,
-        role: source.role ?? "assistant",
-        text: source.text ?? "",
-        error: source.error,
-        images,
-        key: source.key,
-      }, index));
       const calls = Array.isArray(source.toolCalls) ? source.toolCalls : [];
+      const hasBody = Boolean(String(source.text ?? "").trim() || source.error || imageCount > 0 || calls.length === 0);
+      if (hasBody) {
+        out.push(normalizeMessage({
+          id: source.key ?? source.id ?? `h-${index}`,
+          role: source.role ?? "assistant",
+          text: source.text ?? "",
+          error: source.error,
+          images,
+          key: source.key,
+        }, index));
+      }
       calls.forEach((call, callIndex) => {
         const item = call && typeof call === "object" ? call : {};
         out.push(normalizeMessage({
@@ -642,6 +720,44 @@
     const list = Array.isArray(messages) ? messages : [];
     const max = Number.isFinite(limit) ? Math.max(1, Math.floor(limit)) : GESTURE.RECENT_MESSAGE_LIMIT;
     return list.slice(-max);
+  }
+
+  function groupRenderableMessages(messages) {
+    const list = (Array.isArray(messages) ? messages : []).filter((m) => m && m.role !== "attention");
+    const groups = [];
+    let index = 0;
+    while (index < list.length) {
+      const current = list[index];
+      if (current.role !== "tool") {
+        groups.push({ kind: "message", key: "msg:" + current.id, message: current });
+        index += 1;
+        continue;
+      }
+      const run = [];
+      while (index < list.length && list[index].role === "tool") {
+        run.push(list[index]);
+        index += 1;
+      }
+      if (run.length === 1) {
+        groups.push({ kind: "tool", key: "tool:" + run[0].id, message: run[0] });
+        continue;
+      }
+      const activeTool = [...run].reverse().find((t) => t.tool?.status === "running")
+        ?? run[run.length - 1];
+      groups.push({
+        kind: "tool-group",
+        key: "tgrp:" + run[0].id,
+        tools: run,
+        count: run.length,
+        status: run.some((t) => t.tool?.status === "running")
+          ? "running"
+          : run.some((t) => t.tool?.status === "err")
+            ? "err"
+            : "ok",
+        activeToolName: activeTool?.tool?.name || "tool",
+      });
+    }
+    return groups;
   }
 
   function aggregateNotifications(notifications, options) {
@@ -1629,7 +1745,9 @@
     normalizeStatus,
     normalizeNotificationKind,
     extractText,
+    summarizeToolArg,
     summarizeArgs,
+    summarizeDetail,
     normalizeMessage,
     normalizeAttention,
     normalizeSession,
@@ -1641,6 +1759,7 @@
     computeDeskGazeOffset,
     statusTone,
     selectRecentMessages,
+    groupRenderableMessages,
     aggregateNotifications,
     shouldHoldBubbleOnBlur,
     createBlurCloseArbiter,
@@ -1662,4 +1781,16 @@
   });
 
   root.ArcanePetUtils = UTILS;
+
+  if (!root.ArcaneI18n) {
+    root.ArcaneI18n = {
+      t: (key, params) => {
+        const rawLocale = typeof document !== "undefined" && document.documentElement
+          ? document.documentElement.dataset.locale
+          : "zh-CN";
+        const locale = rawLocale === "en-US" ? "en-US" : "zh-CN";
+        return translate(locale, key, params);
+      },
+    };
+  }
 })(typeof globalThis !== "undefined" ? globalThis : this);

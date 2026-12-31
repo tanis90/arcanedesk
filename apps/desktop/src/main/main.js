@@ -738,9 +738,11 @@ app.whenReady().then(async () => {
   // (未选目录 → undefined → 目录 chip 出"选择目录"虚线请柬态)。
   const prepFallbackResolved = path.resolve(prepFallbackWorkspace);
   const combatWorkspaceResolved = path.resolve(combatWorkspace);
+  const internalWorkspaceKeys = new Set([projectKey(prepFallbackResolved), projectKey(combatWorkspaceResolved)]);
+  const isInternalWorkspace = dir => typeof dir === "string" && dir.trim() !== "" && internalWorkspaceKeys.has(projectKey(dir));
   const prepDisplayCwd = host => {
     const cwd = host.cwd();
-    return [prepFallbackResolved, combatWorkspaceResolved].includes(path.resolve(cwd)) ? undefined : cwd;
+    return isInternalWorkspace(cwd) ? undefined : cwd;
   };
 
   const configuredCapacity = Number(process.env.ARCANE_TASK_CONCURRENCY ?? 2);
@@ -924,6 +926,7 @@ app.whenReady().then(async () => {
 
   petIntegration = createPetIntegration({
     electron: { BrowserWindow, screen, Menu, dialog },
+    openExternal: (url) => shell.openExternal(url),
     ipcMain,
     uiFile: configPath("ui.json"),
     petHtmlPath: path.join(__dirname, "..", "renderer", "pet.html"),
@@ -973,7 +976,7 @@ app.whenReady().then(async () => {
     errorText: key => err(key),
     getMenuLabels: () => {
       const dict = globalThis.ARCANE_MESSAGES[resolveLocale()];
-      return { expand: dict["pet.menu.expand"], bubble: dict["pet.menu.bubble"], dnd: dict["pet.menu.dnd"], exit: dict["pet.menu.exit"] };
+      return { expand: dict["pet.menu.expand"], dnd: dict["pet.menu.dnd"], exit: dict["pet.menu.exit"] };
     },
     applyTheme: theme => {
       if (mainWindow && !mainWindow.isDestroyed()) {
@@ -1141,7 +1144,7 @@ app.whenReady().then(async () => {
     } catch (error) {
       return { ok: false, code: "PROJECT_UNAVAILABLE", error: error.message };
     }
-    if (path.resolve(dir) === prepFallbackResolved) {
+    if (isInternalWorkspace(dir)) {
       return { ok: false, code: "PREP_FALLBACK_DIR", error: "Internal workspace is not a project directory" };
     }
     let cwd;
@@ -1160,15 +1163,17 @@ app.whenReady().then(async () => {
 
   // Navigation spans modes; commands resolve an owned session rather than the selected view.
   async function navigationRows() {
-    const internalWorkspaces = new Set([prepFallbackResolved, path.resolve(combatWorkspace)]);
-    return (await registry.listSessions()).map(row => ({
-      ...row,
-      mode: "prep",
-      sourceMode: row.sourceMode ?? row.mode,
-      projectKey: projectKey(row.cwd),
-      internal: typeof row.cwd === "string" && internalWorkspaces.has(path.resolve(row.cwd)),
-      activity: activityCenter.get(row.id),
-    }));
+    return (await registry.listSessions()).map(row => {
+      const internal = isInternalWorkspace(row.cwd);
+      return {
+        ...row,
+        mode: "prep",
+        sourceMode: row.sourceMode ?? row.mode,
+        projectKey: internal ? "" : projectKey(row.cwd),
+        internal,
+        activity: activityCenter.get(row.id),
+      };
+    });
   }
   async function navigationTarget(id) {
     const row = (await navigationRows()).find(row => row.id === id);
@@ -1263,6 +1268,9 @@ app.whenReady().then(async () => {
       directory = String(request.cwd);
       try { if (!path.isAbsolute(directory) || !statSync(directory).isDirectory()) throw new Error("Project directory is unavailable"); }
       catch (error) { return { ok: false, code: "PROJECT_UNAVAILABLE", error: error.message }; }
+      if (isInternalWorkspace(directory)) {
+        return { ok: false, code: "PREP_FALLBACK_DIR", error: "Internal workspace is not a project directory" };
+      }
     }
     let nextHost;
     try {

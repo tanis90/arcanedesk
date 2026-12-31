@@ -288,7 +288,7 @@ function makeProjector(panels) {
   return projector;
 }
 
-function createHarness({ uiInitial = null, useRealNotifications = false } = {}) {
+function createHarness({ uiInitial = null, useRealNotifications = false, openExternal = null } = {}) {
   const dir = mkdtempSync(path.join(os.tmpdir(), "arcane-pet-integration-"));
   const uiFile = path.join(dir, "config", "ui.json");
   const cwd = dir;
@@ -354,6 +354,8 @@ function createHarness({ uiInitial = null, useRealNotifications = false } = {}) 
   const dialog = {
     async showOpenDialog(...args) { dialogCalls.push(args); return dialogState.result; },
   };
+  const openExternalCalls = [];
+  const recordOpenExternal = (url) => { openExternalCalls.push(url); };
   const ipcHandlers = new Map();
   const ipcMain = {
     handle(channel, handler) { ipcHandlers.set(channel, handler); },
@@ -476,7 +478,14 @@ function createHarness({ uiInitial = null, useRealNotifications = false } = {}) 
     mainWindow.minimized = false;
   };
   const deps = {
-    electron: { BrowserWindow, screen, Menu, dialog },
+    electron: {
+      BrowserWindow,
+      screen,
+      Menu,
+      dialog,
+      ...(openExternal === "shell" ? { shell: { openExternal: recordOpenExternal } } : {}),
+    },
+    ...(openExternal === "direct" ? { openExternal: recordOpenExternal } : {}),
     ipcMain,
     uiFile,
     petHtmlPath: "/fake/pet.html",
@@ -503,7 +512,7 @@ function createHarness({ uiInitial = null, useRealNotifications = false } = {}) 
     rawEmitMain,
     resolveLocale: () => "en-US",
     errorText: (key) => `err:${key}`,
-    getMenuLabels: () => ({ expand: "Open full chat", bubble: "Open chat", dnd: "Do not disturb", exit: "Exit pet" }),
+    getMenuLabels: () => ({ expand: "Open full chat", dnd: "Do not disturb", exit: "Exit pet" }),
     applyTheme: (theme) => calls.applyTheme.push(theme),
     applyLocale: (resolved, pref) => calls.applyLocale.push({ resolved, pref }),
     setPetLayoutMode: (payload) => calls.layoutModes.push(payload),
@@ -555,6 +564,7 @@ function createHarness({ uiInitial = null, useRealNotifications = false } = {}) 
     dialog,
     dialogState,
     dialogCalls,
+    openExternalCalls,
     petWindows,
     ipcHandlers,
     rawMainEvents,
@@ -693,6 +703,18 @@ test("installs the full Pet API, unified UiStore adapters and main-frame IPC", a
 
   const untrusted = await h.ipcHandlers.get(PET_IPC_CHANNELS.snapshot)({ sender: {}, senderFrame: { frameTreeNodeId: 1 } }, {});
   assert.equal(untrusted.code, "UNTRUSTED_CALLER");
+});
+
+test("bubble external links use direct or Electron shell openExternal and deny window creation", async () => {
+  for (const source of ["direct", "shell"]) {
+    const h = createHarness({ openExternal: source });
+    await h.integration.toggle("topbar");
+    const handler = h.petWc("bubble").windowOpenHandler;
+    assert.equal(typeof handler, "function", `${source} openExternal did not install a bubble handler`);
+    const url = `https://example.com/${source}`;
+    assert.deepEqual(handler({ url }), { action: "deny" });
+    assert.deepEqual(h.openExternalCalls, [url]);
+  }
 });
 
 test("enter/exit uses ActivePanelProjector, registry binding, scheduler, notifications and restores same-session surface", async () => {

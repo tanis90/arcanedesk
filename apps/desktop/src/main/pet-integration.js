@@ -43,8 +43,12 @@ export function createPetIntegration(deps = {}) {
     screen: deps.screen,
     Menu: deps.Menu,
     dialog: deps.dialog,
+    shell: deps.shell,
   };
-  const { BrowserWindow, screen, Menu, dialog } = electron ?? {};
+  const { BrowserWindow, screen, Menu, dialog, shell } = electron ?? {};
+  const openExternal = typeof deps.openExternal === "function"
+    ? deps.openExternal
+    : (typeof shell?.openExternal === "function" ? (url) => shell.openExternal(url) : undefined);
   const ipcMain = deps.ipcMain;
   if (!ipcMain || typeof ipcMain.handle !== "function") {
     throw new TypeError("deps.ipcMain with handle() is required");
@@ -495,6 +499,7 @@ export function createPetIntegration(deps = {}) {
     BrowserWindow,
     screen,
     Menu,
+    openExternal,
     petHtmlPath,
     preloadPath,
     platform,

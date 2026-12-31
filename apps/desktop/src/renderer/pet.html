@@ -6,8 +6,11 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Arcane Mini Desk</title>
   <script src="theme-init.js"></script>
+  <link rel="stylesheet" href="markdown.css">
   <link rel="stylesheet" href="pet.css">
   <script src="pet-renderer-utils.js" defer></script>
+  <script src="../../generated/renderer-assets/marked/lib/marked.umd.js" defer></script>
+  <script src="markdown.js" defer></script>
   <script src="pet.js" defer></script>
 </head>
 <body>
@@ -165,58 +168,111 @@
         </svg>
         <span id="dnd-badge" class="badge-pill dnd-pill" hidden></span>
         <span id="notif-dot" class="notif-dot" hidden></span>
-        <span id="onboarding-dot" class="onboarding-dot" hidden>?</span>
+        <span id="onboarding-dot" class="onboarding-dot" hidden>
+          <svg class="pet-ico-xs" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true" style="margin:2px auto"><path d="M8 2.2 L9.4 6.6 L13.8 8 L9.4 9.4 L8 13.8 L6.6 9.4 L2.2 8 L6.6 6.6 Z"></path></svg>
+        </span>
       </button>
       <span id="icon-live" class="sr-only" role="status" aria-live="polite"></span>
     </div>
 
     <div id="popover-view" class="popover-view" hidden>
       <section id="popover" class="bubble" role="dialog" aria-labelledby="b-session">
-        <span class="b-tail" aria-hidden="true"></span>
         <header class="b-head">
+          <span id="b-status-dot" class="b-status-dot" data-tone="ok" aria-hidden="true"></span>
           <div class="b-title-wrap">
-            <span id="b-session" class="b-session"></span>
-            <select id="b-session-switch" class="b-session-switch" hidden></select>
+            <button id="b-session-trigger" class="b-session-trigger" type="button" data-switchable="false" aria-haspopup="listbox" aria-expanded="false">
+              <span id="b-session" class="b-session"></span>
+              <svg id="b-session-chev" class="pet-ico-sm b-session-chev" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" hidden>
+                <path d="M4.5 6.25 L8 9.75 L11.5 6.25"></path>
+              </svg>
+            </button>
+            <div id="b-session-list" class="b-session-list" role="listbox" hidden></div>
           </div>
-          <span id="b-state" class="state-chip b-state" data-state="idle"></span>
-          <span class="sp"></span>
-          <button id="b-pin" class="b-btn ghost" type="button" aria-pressed="false"></button>
-          <button id="b-dnd" class="b-btn ghost" type="button" aria-pressed="false"></button>
-          <button id="b-menu" class="b-btn ghost" type="button" aria-haspopup="menu" aria-expanded="false">⋯</button>
-          <button id="b-expand" class="b-btn" type="button"></button>
-          <button id="b-close" class="b-btn ghost" type="button">✕</button>
+          <button id="b-expand" class="b-ibtn" type="button">
+            <svg class="pet-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M9.5 2.5 H13.5 V6.5 M13.2 2.8 L8.8 7.2 M6.5 13.5 H2.5 V9.5 M2.8 13.2 L7.2 8.8"></path>
+            </svg>
+          </button>
+          <button id="b-pin" class="b-ibtn" type="button" aria-pressed="false">
+            <svg class="pet-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M5.5 2.5 H10.5 L9.8 6.5 L11.8 8.5 V9.8 H4.2 V8.5 L6.2 6.5 Z M8 9.8 V13.8"></path>
+            </svg>
+          </button>
+          <button id="b-dnd" class="b-ibtn" type="button" aria-pressed="false">
+            <svg class="pet-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M12.8 9.8 A5.2 5.2 0 1 1 6.2 3.2 A4.1 4.1 0 0 0 12.8 9.8 Z"></path>
+            </svg>
+          </button>
+          <button id="b-close" class="b-ibtn" type="button">
+            <svg class="pet-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M4.2 4.2 L11.8 11.8 M11.8 4.2 L4.2 11.8"></path>
+            </svg>
+          </button>
         </header>
 
         <div id="foundry-status" class="foundry-status" role="status" hidden></div>
         <div id="b-toasts" class="b-toasts" aria-live="polite" hidden></div>
 
+        <div id="b-body" class="b-body"></div>
+        <span id="b-live" class="sr-only" role="status" aria-live="polite"></span>
+
         <div id="b-onboarding" class="pet-onboarding" role="note" hidden>
-          <button id="b-onb-ack" class="b-onb-ack" type="button"></button>
-          <p id="b-onb-text" class="b-onb-text"></p>
-          <p id="b-onb-version" class="b-onb-version"></p>
+          <div class="onb-steps" aria-hidden="true">
+            <span class="onb-step">
+              <svg class="pet-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M8 2.2 V13.8 M2.2 8 H13.8 M6.2 4 L8 2.2 L9.8 4 M6.2 12 L8 13.8 L9.8 12 M4 6.2 L2.2 8 L4 9.8 M12 6.2 L13.8 8 L12 9.8"></path>
+              </svg>
+            </span>
+            <span class="onb-sep"></span>
+            <span class="onb-step">
+              <svg class="pet-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round">
+                <circle cx="7" cy="6.5" r="2.6"></circle>
+                <path d="M7 9.2 V13.5 M5.2 11.5 L7 9.5 L8.8 11.5"></path>
+              </svg>
+            </span>
+            <span class="onb-sep"></span>
+            <span class="onb-step">
+              <svg class="pet-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round">
+                <circle cx="6.5" cy="6.5" r="2"></circle>
+                <circle cx="6.5" cy="6.5" r="4.2" stroke-dasharray="2 1.8"></circle>
+                <path d="M10.5 10.5 L13.5 13.5 M11.2 13.5 H13.5 V11.2"></path>
+              </svg>
+            </span>
+          </div>
+          <button id="b-onb-ack" class="b-onb-ack" type="button">
+            <svg class="pet-ico-sm" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M3.5 8.4 L6.6 11.5 L12.6 4.8"></path>
+            </svg>
+          </button>
         </div>
 
-        <div id="b-body" class="b-body" aria-live="polite"></div>
-
-        <div id="b-attach-strip" class="b-attach-strip" hidden></div>
+        <div id="b-error" class="b-error" role="alert" hidden></div>
 
         <footer class="b-foot">
           <input id="b-file" type="file" accept="image/*" multiple hidden>
-          <button id="b-plus" class="plus" type="button">+</button>
-          <textarea id="b-input" rows="1"></textarea>
-          <button id="b-stop" class="stop" type="button" hidden>■</button>
-          <button id="b-send" class="send" type="button">↑</button>
+          <div id="b-composer" class="composer">
+            <div id="b-thumbs" class="composer-thumbs" hidden></div>
+            <div class="composer-row">
+              <button id="b-plus" class="plus" type="button">
+                <svg class="pet-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M12.4 7.6 L7.6 12.4 A3.1 3.1 0 0 1 3.2 8 L8.4 2.8 A2 2 0 0 1 11.2 5.6 L6.2 10.6 A1 1 0 0 1 4.8 9.2 L9.4 4.6"></path>
+                </svg>
+              </button>
+              <textarea id="b-input" rows="1"></textarea>
+              <button id="b-stop" class="stop" type="button" hidden>
+                <svg class="pet-ico" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+                  <rect x="4.2" y="4.2" width="7.6" height="7.6" rx="1.6"></rect>
+                </svg>
+              </button>
+              <button id="b-send" class="send" type="button">
+                <svg class="pet-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M8 12.5 V3.8 M4.5 7.2 L8 3.5 L11.5 7.2"></path>
+                </svg>
+              </button>
+            </div>
+          </div>
         </footer>
-        <div id="b-error" class="b-error" role="alert" hidden></div>
       </section>
-    </div>
-
-    <div id="pet-menu" class="pet-menu" role="menu" aria-label="Mini Desk menu" hidden>
-      <button type="button" role="menuitem" data-action="restore"></button>
-      <button type="button" role="menuitem" data-action="chat"></button>
-      <button type="button" role="menuitem" data-action="dnd" aria-checked="false"></button>
-      <div class="sep" role="separator"></div>
-      <button type="button" role="menuitem" data-action="exit"></button>
     </div>
   </div>
 </body>

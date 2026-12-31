@@ -14,7 +14,6 @@ const DEFAULT_PRELOAD_PATH = path.join(__dirname, "preload-pet.cjs");
 
 const DEFAULT_LABELS = {
   expand: "展开完整对话",
-  bubble: "打开轻聊",
   dnd: "勿扰",
   exit: "退出小桌",
 };
@@ -32,6 +31,7 @@ export class PetWindowManager {
    *   isDev?: boolean,
    *   onEvent?: (event: any) => void,
    *   onWebContents?: (contents: any, target: string) => void,
+   *   openExternal?: (url: string) => any,
    *   log?: (...args: any[]) => void,
    * }} deps
    */
@@ -96,7 +96,20 @@ export class PetWindowManager {
     const contents = win?.webContents;
     if (!contents) return;
     if (typeof contents.setWindowOpenHandler === "function") {
-      contents.setWindowOpenHandler(() => ({ action: "deny" }));
+      contents.setWindowOpenHandler((/** @type {any} */ details) => {
+        try {
+          const url = details?.url;
+          if (typeof url === "string" && /^https?:\/\//i.test(url)) {
+            const opened = this.deps.openExternal?.(url);
+            if (opened && typeof opened.catch === "function") {
+              opened.catch((error) => this.log("[pet-window] openExternal failed:", error?.message ?? error));
+            }
+          }
+        } catch (error) {
+          this.log("[pet-window] openExternal failed:", error?.message ?? error);
+        }
+        return { action: "deny" };
+      });
     }
     contents.on?.("will-navigate", (event) => {
       event?.preventDefault?.();
@@ -384,7 +397,6 @@ export class PetWindowManager {
     const text = { ...DEFAULT_LABELS, ...labels };
     const template = [
       { label: text.expand, click: () => onAction("expand") },
-      { label: text.bubble, click: () => onAction("bubble") },
       { label: text.dnd, type: "checkbox", checked: Boolean(dnd), click: () => onAction("dnd") },
       { type: "separator" },
       { label: text.exit, click: () => onAction("exit") },

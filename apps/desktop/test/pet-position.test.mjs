@@ -143,6 +143,9 @@ test("dragging uses screen cursor DIP and supports moving to another display", (
 });
 
 test("bubble placement prefers above, falls back below, then side, and clamps to work area", () => {
+  assert.equal(PET_BUBBLE_SIZE.width, 364);
+  assert.equal(PET_BUBBLE_SIZE.height, 516);
+
   const workArea = { x: 0, y: 0, width: 1920, height: 1040 };
   const above = computeBubbleBounds({
     iconBounds: { x: 1800, y: 900, width: 84, height: 72 },
@@ -150,8 +153,10 @@ test("bubble placement prefers above, falls back below, then side, and clamps to
     workArea,
   });
   assert.equal(above.placement, "above");
-  assert.equal(above.x, 1920 - PET_BUBBLE_SIZE.width - 8);
-  assert.equal(above.y, 900 - 12 - PET_BUBBLE_SIZE.height);
+  assert.equal(above.x, 1920 - 364 - 8);
+  assert.equal(above.y, 900 - 6 - 516);
+  assert.equal(above.width, 364);
+  assert.equal(above.height, 516);
 
   const below = computeBubbleBounds({
     iconBounds: { x: 800, y: 20, width: 84, height: 72 },
@@ -159,7 +164,10 @@ test("bubble placement prefers above, falls back below, then side, and clamps to
     workArea,
   });
   assert.equal(below.placement, "below");
-  assert.equal(below.y, 20 + 72 + 12);
+  assert.equal(below.x, 800 + 84 / 2 - 364 / 2);
+  assert.equal(below.y, 20 + 72 + 6);
+  assert.equal(below.width, 364);
+  assert.equal(below.height, 516);
 
   const sideWorkArea = { x: 0, y: 0, width: 800, height: 600 };
   const side = computeBubbleBounds({
@@ -178,4 +186,16 @@ test("bubble placement prefers above, falls back below, then side, and clamps to
   });
   assert.ok(tiny.width <= 320 - 16);
   assert.ok(tiny.height <= 400 - 16);
+});
+
+test("bubble gap accepts finite overrides and defaults non-finite values to 6", () => {
+  const options = {
+    iconBounds: { x: 800, y: 900, width: 84, height: 72 },
+    workArea: { x: 0, y: 0, width: 1920, height: 1040 },
+  };
+
+  assert.equal(computeBubbleBounds({ ...options, gap: 20 }).y, 900 - 20 - 516);
+  assert.equal(computeBubbleBounds({ ...options, gap: 0 }).y, 900 - 516);
+  assert.equal(computeBubbleBounds({ ...options, gap: Number.NaN }).y, 900 - 6 - 516);
+  assert.equal(computeBubbleBounds({ ...options, gap: Number.POSITIVE_INFINITY }).y, 900 - 6 - 516);
 });

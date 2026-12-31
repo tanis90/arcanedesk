@@ -58,10 +58,11 @@ function saveInboxImages(host, images, commandId) {
 }
 
 const summarizeValue = (value, max = 300) => {
+  if (value == null) return "";
   let text;
-  try { text = typeof value === "string" ? value : JSON.stringify(value ?? ""); }
+  try { text = typeof value === "string" ? value : JSON.stringify(value); }
   catch { text = String(value ?? ""); }
-  if (!text) return "";
+  if (!text || text === "{}" || text === '""') return "";
   return text.length > max ? `${text.slice(0, max)}…` : text;
 };
 

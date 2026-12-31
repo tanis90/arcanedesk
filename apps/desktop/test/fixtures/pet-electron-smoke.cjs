@@ -241,6 +241,10 @@ function createFakeHost(sessionId, cwd) {
     finishTaskForTest() {
       finishTask("completed");
     },
+    seedHistoryForTest(rows) {
+      history.splice(0, history.length, ...structuredClone(rows));
+      emit({ type: "message", role: "assistant", text: rows.at(-1)?.text ?? "" });
+    },
     resetForTest() {
       clearTimer();
       task = null;
@@ -404,7 +408,8 @@ async function sendDoubleClick(win, selector) {
 }
 async function capture(win, name) {
   try {
-    await sleep(140);
+    await win.webContents.executeJavaScript("new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))").catch(() => {});
+    await sleep(160);
     const image = await Promise.race([win.webContents.capturePage(), sleep(4000).then(() => null)]);
     if (!image || image.isEmpty?.()) {
       report.screenshotsSkipped.push({ name, reason: "empty capture" });
@@ -552,7 +557,7 @@ void app.whenReady().then(async () => {
       desktopNotifications,
       resolveLocale: () => "zh-CN",
       errorText: (key) => key,
-      getMenuLabels: () => ({ expand: "展开完整对话", bubble: "打开轻聊", dnd: "勿扰", exit: "退出小桌" }),
+      getMenuLabels: () => ({ expand: "展开完整对话", dnd: "勿扰", exit: "退出小桌" }),
       applyTheme: () => {},
       applyLocale: () => {},
       setPetLayoutMode: (payload) => layoutModes.push(payload),
@@ -588,8 +593,8 @@ void app.whenReady().then(async () => {
       if (iconBounds.width !== 84 || iconBounds.height !== 72) {
         throw new Error(`icon must be fixed 84x72, got ${JSON.stringify(iconBounds)}`);
       }
-      if (bubbleBounds.width !== 360 || bubbleBounds.height !== 510) {
-        throw new Error(`bubble must be 360x510, got ${JSON.stringify(bubbleBounds)}`);
+      if (bubbleBounds.width !== 364 || bubbleBounds.height !== 516) {
+        throw new Error(`bubble must be 364x516, got ${JSON.stringify(bubbleBounds)}`);
       }
       if (icon.isAlwaysOnTop() !== true) throw new Error("icon must be always-on-top");
       if (icon.isResizable() !== false) throw new Error("icon must not be resizable");
@@ -734,7 +739,7 @@ void app.whenReady().then(async () => {
         throw new Error(`icon bounds changed when bubble opened: before=${JSON.stringify(iconBefore)} after=${JSON.stringify(iconAfter)}`);
       }
       const bubbleBounds = bubble.getBounds();
-      if (bubbleBounds.width !== 360 || bubbleBounds.height !== 510) {
+      if (bubbleBounds.width !== 364 || bubbleBounds.height !== 516) {
         throw new Error(`bubble bounds changed: ${JSON.stringify(bubbleBounds)}`);
       }
       const snapBefore = await bubble.webContents.executeJavaScript("window.arcanePet.snapshot()");
@@ -786,6 +791,108 @@ void app.whenReady().then(async () => {
         stoppedTaskState: snapStopped.task?.state ?? null,
         hostTaskState: host.task?.state ?? null,
       };
+    });
+
+    // 3b) Real Chromium CSP + Markdown (**ok**) + collapsed tool group + single-row 40px header + dual-skin capture.
+    await step("mini desk renders markdown, collapsed tool footnotes, single-row 40px header and dual-skin matte palette under sandbox CSP", async () => {
+      const bubble = bubbleWin;
+      const cspOrPageErrors = [];
+      const onConsole = (_event, level, message) => {
+        if (level >= 3 || /Content Security Policy|Refused to/i.test(String(message ?? ""))) {
+          cspOrPageErrors.push(String(message));
+        }
+      };
+      bubble.webContents.on("console-message", onConsole);
+      try {
+        host.seedHistoryForTest([
+          { key: "u-md-1", role: "user", ts: Date.now() - 3000, text: "检查鸦巢酒馆状态并回复确认" },
+          {
+            key: "a-tools-1",
+            role: "assistant",
+            ts: Date.now() - 2000,
+            text: "",
+            toolCalls: [
+              { id: "tc-1", name: "foundry_scene_get", hasResult: true, isError: false, args: { scene: "鸦巢酒馆" }, resultText: "{\n  \"tokens\": 4,\n  \"lighting\": \"dim\"\n}" },
+              { id: "tc-2", name: "foundry_actor_get", hasResult: true, isError: false, args: { actor: "守门人" }, resultText: "HP 24 / AC 16" },
+              { id: "tc-3", name: "foundry_world_info", hasResult: true, isError: false, args: {}, resultText: "Curse of Strahd" },
+            ],
+          },
+          {
+            key: "a-md-1",
+            role: "assistant",
+            ts: Date.now() - 1000,
+            text: "**ok**，鸦巢酒馆已就绪：\n\n- 守门人状态：`HP 24 / AC 16`\n- 场景手册：[规则摘要](https://example.com/rules)\n\n```json\n{\n  \"scene\": \"鸦巢酒馆\",\n  \"ready\": true\n}\n```",
+          },
+        ]);
+        await until(async () => {
+          return bubble.webContents.executeJavaScript(`(() => {
+            const strong = document.querySelector(".b-body .msg strong");
+            const group = document.querySelector("details.tool-group");
+            return Boolean(strong && strong.textContent === "ok" && group);
+          })()`);
+        }, "markdown bold ok and grouped tool footnote rendered", 10000);
+
+        const metrics = await bubble.webContents.executeJavaScript(`(() => {
+          const head = document.querySelector(".b-head");
+          const buttons = Array.from(document.querySelectorAll(".b-head .b-ibtn")).map((b) => Math.round(b.getBoundingClientRect().top));
+          const strong = document.querySelector(".b-body .msg strong");
+          const group = document.querySelector("details.tool-group");
+          const link = document.querySelector(".b-body .msg a");
+          return {
+            hasArcaneMd: typeof window.arcaneMd?.render === "function",
+            headHeight: Math.round(head.getBoundingClientRect().height),
+            buttonTops: buttons,
+            singleRowHeader: new Set(buttons).size === 1,
+            strongText: strong?.textContent ?? null,
+            strongWeight: strong ? Number.parseInt(getComputedStyle(strong).fontWeight, 10) : 0,
+            groupDefaultOpen: Boolean(group?.open),
+            toolNotesCount: document.querySelectorAll(".tool-note").length,
+            hasLegacyMenu: Boolean(document.getElementById("pet-menu") || document.getElementById("b-menu") || document.getElementById("b-state")),
+            linkHref: link?.getAttribute("href") ?? null,
+          };
+        })()`);
+        if (!metrics.hasArcaneMd) throw new Error("window.arcaneMd missing under sandbox CSP");
+        if (metrics.headHeight !== 40 || !metrics.singleRowHeader) {
+          throw new Error(`header must be 40px single-row, got ${JSON.stringify(metrics)}`);
+        }
+        if (metrics.strongText !== "ok" || !(metrics.strongWeight >= 600)) {
+          throw new Error(`markdown **ok** did not render bold: ${JSON.stringify(metrics)}`);
+        }
+        if (metrics.groupDefaultOpen !== false || metrics.toolNotesCount !== 3) {
+          throw new Error(`tool group must default collapsed with 3 notes: ${JSON.stringify(metrics)}`);
+        }
+        if (metrics.hasLegacyMenu) throw new Error("legacy duplicate menu/state DOM still present");
+        if (cspOrPageErrors.length > 0) throw new Error(`CSP/console errors: ${cspOrPageErrors.join("; ")}`);
+
+        await bubble.webContents.executeJavaScript('document.documentElement.dataset.theme = "dark"; true');
+        await capture(bubble, "03-pet-bubble-dark-markdown.png");
+
+        // Expand tool group & first tool detail for visual & DOM verification
+        await bubble.webContents.executeJavaScript(`(() => {
+          const summary = document.querySelector("details.tool-group > summary");
+          if (summary) summary.click();
+          const firstHead = document.querySelector(".tool-note-head");
+          if (firstHead) firstHead.click();
+          return true;
+        })()`);
+        await until(async () => bubble.webContents.executeJavaScript('Boolean(document.querySelector("details.tool-group")?.open && document.querySelector(".tool-note-body pre"))'), "tool group and L2 detail expanded", 5000);
+        await capture(bubble, "04-pet-bubble-dark-tools-open.png");
+
+        // Switch to light skin ("月之亮面") and collapse tool group to capture clean light palette
+        await bubble.webContents.executeJavaScript(`(() => {
+          const firstHead = document.querySelector(".tool-note-head");
+          if (firstHead) firstHead.click();
+          const summary = document.querySelector("details.tool-group > summary");
+          if (summary) summary.click();
+          document.documentElement.dataset.theme = "light";
+          return true;
+        })()`);
+        await until(async () => bubble.webContents.executeJavaScript('document.documentElement.dataset.theme === "light" && !document.querySelector("details.tool-group")?.open'), "light theme applied", 5000);
+        await capture(bubble, "05-pet-bubble-light-markdown.png");
+        return metrics;
+      } finally {
+        bubble.webContents.removeListener("console-message", onConsole);
+      }
     });
 
     // 4) Double-click restores full chat and restores/shows/focuses a hidden main window.

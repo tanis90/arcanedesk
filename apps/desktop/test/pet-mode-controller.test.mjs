@@ -354,8 +354,8 @@ test("expand/collapse keeps the icon window fixed and toggles the independent bu
   assert.equal(h.petWindow.bubbleVisible, true);
   assert.equal(h.petWindow.showBubbleCalls.length, 1);
   const bubbleBounds = h.petWindow.showBubbleCalls[0].bounds;
-  assert.equal(bubbleBounds.width, 360);
-  assert.equal(bubbleBounds.height, 510);
+  assert.equal(bubbleBounds.width, 364);
+  assert.equal(bubbleBounds.height, 516);
   assert.deepEqual(h.petWindow.getIconBounds(), { x: 988, y: 704, width: 84, height: 72 });
 
   const collapsed = await h.controller.setExpanded(false);

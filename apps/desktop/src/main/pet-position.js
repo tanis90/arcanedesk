@@ -2,7 +2,7 @@
 // display records and passes them in, so the whole model is unit-testable.
 
 export const PET_ICON_SIZE = Object.freeze({ width: 84, height: 72 });
-export const PET_BUBBLE_SIZE = Object.freeze({ width: 360, height: 510 });
+export const PET_BUBBLE_SIZE = Object.freeze({ width: 364, height: 516 });
 export const PET_MAX_OUTSIDE_RATIO = 0.25;
 export const PET_DEFAULT_ANCHOR = Object.freeze({ corner: "rb", nx: 0.07, ny: 0.12 });
 
@@ -313,9 +313,9 @@ export function computeBubbleBounds(options = {}) {
     iconBounds,
     bubbleSize = PET_BUBBLE_SIZE,
     workArea,
-    gap = 12,
     padding = 8,
   } = options ?? {};
+  const gap = Number.isFinite(options?.gap) ? options.gap : 6;
   if (!validRect(iconBounds) || !validRect(workArea)) return null;
   const width = Math.max(180, Math.min(bubbleSize.width, workArea.width - padding * 2));
   const height = Math.max(160, Math.min(bubbleSize.height, workArea.height - padding * 2));

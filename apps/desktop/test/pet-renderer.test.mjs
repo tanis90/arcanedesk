@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import vm from "node:vm";
+import { createMiniDom } from "./fixtures/mini-dom.mjs";
 
 const root = new URL("../src/renderer/", import.meta.url);
 const utilsSource = readFileSync(new URL("pet-renderer-utils.js", root), "utf8");
@@ -619,32 +620,63 @@ test("pet icon and popover markup, styles and scripts satisfy the product contra
   assert.match(htmlSource, /Content-Security-Policy/);
   assert.match(htmlSource, /default-src 'none'/);
   assert.match(htmlSource, /script-src 'self'/);
-  assert.match(htmlSource, /<link rel="stylesheet" href="pet\.css">/);
-  assert.match(htmlSource, /<script src="pet-renderer-utils\.js" defer><\/script>/);
-  assert.match(htmlSource, /<script src="pet\.js" defer><\/script>/);
-  assert.doesNotMatch(htmlSource, /https?:\/\//, "pet page loads only local assets");
-  assert.match(htmlSource, /id="pet-button"/);
-  assert.match(htmlSource, /<svg class="pet-svg"/);
-  assert.match(htmlSource, /id="dnd-badge"/);
-  assert.match(htmlSource, /id="popover-view"/);
-  assert.match(htmlSource, /id="b-session-switch"/);
-  assert.match(htmlSource, /id="b-pin"/);
-  assert.match(htmlSource, /id="b-dnd"/);
-  assert.match(htmlSource, /id="b-expand"/);
-  assert.match(htmlSource, /id="b-close"/);
-  assert.match(htmlSource, /id="b-onboarding"/);
-  assert.match(htmlSource, /id="b-toasts"/);
-  assert.match(htmlSource, /id="b-attach-strip"/);
-  assert.match(htmlSource, /id="b-file" type="file" accept="image\/\*"/);
-  assert.match(htmlSource, /id="b-stop"/);
-  assert.match(htmlSource, /id="b-send"/);
-  assert.match(htmlSource, /id="pet-menu"/);
-  for (const action of ["restore", "chat", "dnd", "exit"]) {
-    assert.match(htmlSource, new RegExp(`data-action="${action}"`));
+  const markdownCssAt = htmlSource.indexOf('<link rel="stylesheet" href="markdown.css">');
+  const petCssAt = htmlSource.indexOf('<link rel="stylesheet" href="pet.css">');
+  assert.ok(markdownCssAt >= 0, "markdown.css must be linked");
+  assert.ok(petCssAt >= 0, "pet.css must be linked");
+  assert.ok(markdownCssAt < petCssAt, "markdown.css must load before pet.css");
+  let previousScriptAt = -1;
+  for (const src of [
+    "pet-renderer-utils.js",
+    "../../generated/renderer-assets/marked/lib/marked.umd.js",
+    "markdown.js",
+    "pet.js",
+  ]) {
+    const tag = `<script src="${src}" defer></script>`;
+    const at = htmlSource.indexOf(tag);
+    assert.ok(at >= 0, `pet.html must load ${src}`);
+    assert.ok(at > previousScriptAt, `${src} must load in product order`);
+    previousScriptAt = at;
   }
-  assert.match(htmlSource, /role="dialog"/);
-  assert.match(htmlSource, /role="menu"/);
-  assert.match(htmlSource, /aria-live="polite"/);
+  assert.doesNotMatch(htmlSource, /https?:\/\//, "pet page loads only local assets");
+  for (const fragment of [
+    'id="pet-button"',
+    '<svg class="pet-svg"',
+    'id="dnd-badge"',
+    'id="popover-view"',
+    'id="b-status-dot"',
+    'id="b-session-trigger"',
+    'id="b-session"',
+    'id="b-session-list"',
+    'role="listbox"',
+    'id="b-pin"',
+    'id="b-dnd"',
+    'id="b-expand"',
+    'id="b-close"',
+    'id="b-onboarding"',
+    'id="b-toasts"',
+    'id="b-live"',
+    'id="b-composer"',
+    'id="b-thumbs"',
+    'id="b-file" type="file" accept="image/*"',
+    'id="b-stop"',
+    'id="b-send"',
+    'role="dialog"',
+    'aria-live="polite"',
+  ]) {
+    assert.ok(htmlSource.includes(fragment), `pet.html must include ${fragment}`);
+  }
+  for (const fragment of [
+    'id="pet-menu"',
+    'id="b-menu"',
+    'id="b-state"',
+    'id="b-session-switch"',
+    'id="b-attach-strip"',
+    'id="b-onb-version"',
+    'class="b-tail"',
+  ]) {
+    assert.ok(!htmlSource.includes(fragment), `pet.html must not include legacy markup ${fragment}`);
+  }
 
   assert.match(cssSource, /html\[data-role="icon"\], html\[data-role="icon"\] body\s*\{[^}]*width:\s*84px;[^}]*height:\s*72px;/s);
   assert.match(cssSource, /\.pet-button\s*\{[^}]*width:\s*84px;[^}]*height:\s*72px;/s);
@@ -653,8 +685,16 @@ test("pet icon and popover markup, styles and scripts satisfy the product contra
   for (const state of ["idle", "running", "thinking", "queued", "waiting", "completed", "failed", "dragging"]) {
     assert.match(cssSource, new RegExp(`data-state="${state}"`), `missing state style ${state}`);
   }
-  assert.match(cssSource, /\.pet-menu/);
-  assert.match(cssSource, /\.b-tool/);
+  for (const token of ["--bubble-bg", "--bubble-frame", "--bubble-shadow", "--hairline", "--info", "--note-name", "--note-faint", "--note-hover", "--note-guide"]) {
+    assert.ok(cssSource.includes(token), `pet.css must define paper-ink token ${token}`);
+  }
+  assert.equal(U.summarizeToolArg({ scene: "鸦巢酒馆" }), "鸦巢酒馆");
+  assert.equal(U.summarizeToolArg('{"actor":"守门人"}'), "守门人");
+  for (const selector of [".tool-group", ".tool-note", ".tool-note-body", ".composer", ".composer-thumbs", ".b-body .msg strong"]) {
+    assert.ok(cssSource.includes(selector), `pet.css must style ${selector}`);
+  }
+  assert.doesNotMatch(cssSource, /\.pet-menu\b/, "pet.css should remove legacy menu styling");
+  assert.doesNotMatch(cssSource, /\.b-tool\b/, "pet.css should remove legacy b-tool styling");
 
   assert.match(jsSource, /resolvePetRole\(location\.search\)/);
   assert.match(jsSource, /createPetBridge\(/);
@@ -691,6 +731,164 @@ test("pet icon and popover markup, styles and scripts satisfy the product contra
   assert.doesNotMatch(jsSource, /\beval\s*\(/);
   assert.doesNotMatch(jsSource, /require\s*\(/);
   assert.doesNotMatch(jsSource, /nodeIntegration/);
+});
+
+test("groupRenderableMessages groups consecutive tool calls and preserves L1/L2 tool details", () => {
+  const longInput = {
+    scene: "鸦巢酒馆二层",
+    actor: "守门人",
+    payload: {
+      lines: Array.from({ length: 4 }, (_, index) => `参数行 ${index}: ${"值".repeat(10)}`),
+    },
+  };
+  const longOutput = Array.from({ length: 6 }, (_, index) => `输出行 ${index}: ${"结果".repeat(12)}`).join("\n");
+  assert.ok(JSON.stringify(longInput, null, 2).length > 100, "fixture input must exercise L1/L2 truncation");
+  assert.ok(longOutput.length > 150, "fixture output must exercise L1/L2 truncation");
+
+  const detailTool = U.normalizeMessage({
+    id: "t-detail",
+    role: "tool",
+    tool: { name: "foundry_scene_get", args: longInput, output: longOutput, state: "ok" },
+  }, 0);
+  assert.equal(detailTool.tool.name, "foundry_scene_get");
+  assert.equal(detailTool.tool.arg.includes("\n"), false, "L1 arg is single-line");
+  assert.ok(detailTool.tool.arg.length <= 72, `L1 arg too long: ${detailTool.tool.arg.length}`);
+  assert.ok(detailTool.tool.argDetail.includes("\n"), "L2 argDetail preserves newlines");
+  assert.ok(detailTool.tool.argDetail.length <= 240, `L2 argDetail too long: ${detailTool.tool.argDetail.length}`);
+  assert.equal(detailTool.tool.output.includes("\n"), false, "L1 output is single-line");
+  assert.ok(detailTool.tool.output.length <= 120, `L1 output too long: ${detailTool.tool.output.length}`);
+  assert.ok(detailTool.tool.outputDetail.includes("\n"), "L2 outputDetail preserves newlines");
+  assert.ok(detailTool.tool.outputDetail.length <= 400, `L2 outputDetail too long: ${detailTool.tool.outputDetail.length}`);
+
+  const userMessage = U.normalizeMessage({ id: "u1", role: "user", text: "看看酒馆" }, 0);
+  const isolatedTool = U.normalizeMessage({
+    id: "t-iso",
+    role: "tool",
+    tool: { name: "foundry_scene_get", args: { scene: "酒馆" }, output: "ok", state: "ok" },
+  }, 1);
+  const assistantMessage = U.normalizeMessage({ id: "a1", role: "assistant", text: "已读取。" }, 2);
+  const tool1 = U.normalizeMessage({
+    id: "t1",
+    role: "tool",
+    tool: { name: "tool_one", args: { a: 1 }, output: "1", state: "ok" },
+  }, 3);
+  const tool2 = U.normalizeMessage({
+    id: "t2",
+    role: "tool",
+    tool: { name: "tool_two", args: { b: 2 }, output: "2", state: "running" },
+  }, 4);
+  const tool3 = U.normalizeMessage({
+    id: "t3",
+    role: "tool",
+    tool: { name: "tool_three", args: { c: 3 }, output: "boom", state: "failed" },
+  }, 5);
+  const attention = U.normalizeMessage({ id: "att1", role: "attention", question: "继续？" }, 6);
+
+  const groups = Array.from(U.groupRenderableMessages([
+    userMessage,
+    isolatedTool,
+    assistantMessage,
+    tool1,
+    tool2,
+    tool3,
+    attention,
+  ]));
+  assert.deepEqual(plain(groups.map((group) => group.kind)), ["message", "tool", "message", "tool-group"]);
+  assert.equal(groups.some((group) => group.message?.role === "attention" || group.key === "msg:att1"), false, "attention rows are filtered out");
+  assert.equal(groups[1].kind, "tool");
+  assert.equal(groups[1].message.id, "t-iso");
+  const runningGroup = groups[3];
+  assert.equal(runningGroup.kind, "tool-group");
+  assert.equal(runningGroup.count, 3);
+  assert.equal(runningGroup.status, "running");
+  assert.equal(runningGroup.activeToolName, tool2.tool.name);
+  assert.deepEqual(plain(runningGroup.tools.map((tool) => tool.id)), ["t1", "t2", "t3"]);
+
+  const tool2Done = U.normalizeMessage({
+    id: "t2",
+    role: "tool",
+    tool: { name: "tool_two", args: { b: 2 }, output: "2", state: "ok" },
+  }, 4);
+  const errorGroup = Array.from(U.groupRenderableMessages([tool1, tool2Done, tool3]))[0];
+  assert.equal(errorGroup.kind, "tool-group");
+  assert.equal(errorGroup.count, 3);
+  assert.equal(errorGroup.status, "err");
+
+  const tool3Done = U.normalizeMessage({
+    id: "t3",
+    role: "tool",
+    tool: { name: "tool_three", args: { c: 3 }, output: "done", state: "ok" },
+  }, 5);
+  const okGroup = Array.from(U.groupRenderableMessages([tool1, tool2Done, tool3Done]))[0];
+  assert.equal(okGroup.kind, "tool-group");
+  assert.equal(okGroup.count, 3);
+  assert.equal(okGroup.status, "ok");
+});
+
+test("mini desk markdown pipeline renders bold, inline code and codeblocks via lightweight ArcaneI18n bridge", () => {
+  const dom = createMiniDom({ canOpenNotes: false });
+  delete dom.window.ArcaneI18n;
+  vm.runInContext(utilsSource, dom.context, { filename: "pet-renderer-utils.js" });
+  assert.equal(typeof dom.context.ArcaneI18n?.t, "function", "pet-renderer-utils installs the lightweight i18n bridge");
+  dom.window.ArcaneI18n = dom.context.ArcaneI18n;
+  assert.equal(dom.window.arcane, undefined, "mini desk page does not expose window.arcane.openMdReader");
+
+  const markedSource = readFileSync(
+    new URL("../../generated/renderer-assets/marked/lib/marked.umd.js", root),
+    "utf8",
+  );
+  vm.runInContext(markedSource, dom.context, { filename: "marked.umd.js" });
+  dom.window.marked = dom.context.marked;
+  const markdownSource = readFileSync(new URL("markdown.js", root), "utf8");
+  vm.runInContext(markdownSource, dom.context, { filename: "markdown.js" });
+
+  const { document, context, window } = dom;
+  document.documentElement.dataset.locale = "zh-CN";
+  assert.equal(context.ArcaneI18n.t("md.copy"), "复制");
+  document.documentElement.dataset.locale = "en-US";
+  assert.equal(context.ArcaneI18n.t("md.copy"), "Copy");
+  document.documentElement.dataset.locale = "zh-CN";
+  const arcaneMd = window.arcaneMd;
+  assert.equal(typeof arcaneMd?.render, "function");
+
+  const container = document.createElement("div");
+  document.body.appendChild(container);
+  arcaneMd.render(container, "**ok** 和 `inline`");
+  const strong = container.querySelector("strong");
+  assert.ok(strong, "bold markdown renders a strong node");
+  assert.equal(strong.textContent, "ok");
+  const inlineCode = container.querySelector("code");
+  assert.ok(inlineCode, "inline markdown renders a code node");
+  assert.equal(inlineCode.textContent, "inline");
+  assert.equal(strong.parentElement?.tagName, "P");
+  assert.equal(container.textContent.includes("**ok**"), false, "bold markers must not leak as plain text");
+
+  const codeContainer = document.createElement("div");
+  document.body.appendChild(codeContainer);
+  arcaneMd.render(codeContainer, "```json\n{\n  \"ok\": true\n}\n```");
+  const codeblock = codeContainer.querySelector(".md-codeblock");
+  assert.ok(codeblock, "fenced codeblock renders .md-codeblock");
+  assert.equal(codeblock.querySelector(".md-codeblock-lang")?.textContent, "json");
+  const copyButton = codeblock.querySelector(".md-codeblock-copy");
+  assert.ok(copyButton, "codeblock renders a copy button");
+  assert.equal(copyButton.textContent, "复制");
+  const pre = codeblock.querySelector("pre.md-code");
+  assert.ok(pre, "codeblock renders pre.md-code");
+  const codeEl = pre.querySelector("code");
+  assert.ok(codeEl, "codeblock renders a code element");
+  assert.match(codeEl.textContent, /"ok": true/);
+  assert.equal(codeblock.querySelector("code.hljs"), null, "without hljs the code stays plain text");
+
+  const degradeContainer = document.createElement("div");
+  document.body.appendChild(degradeContainer);
+  arcaneMd.render(degradeContainer, "公式 $x$ 见 notes/a.md\n\n```mermaid\ngraph TD; A-->B;\n```");
+  const math = degradeContainer.querySelector(".md-katex");
+  assert.ok(math, "math degrades into a .md-katex node when KaTeX is absent");
+  assert.equal(math.textContent, "$x$");
+  assert.equal(degradeContainer.querySelectorAll("a.md-path").length, 0, "note paths stay plain without openMdReader");
+  assert.match(degradeContainer.textContent, /notes\/a\.md/);
+  assert.equal(degradeContainer.querySelector("div.md-mermaid"), null, "mermaid degrades when the library is absent");
+  assert.match(degradeContainer.querySelector("pre.md-code")?.textContent ?? "", /graph TD; A-->B;/);
 });
 
 test("mini desk comic mascot layers, dual-skin matte palette and naming copy replace blue placeholder", () => {

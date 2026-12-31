@@ -998,26 +998,51 @@ function streamBubble(key) {
 // ---------- thinking(思考过程一行折叠,参考 kimi code web 的 turn-fold) ----------
 
 // ---- 工作过程折叠块:一轮里的 thinking + 工具卡片收进一个 <details>;
-// 流式期间展开,turn 结束自动折叠。统一助手对所有会话启用。
-let workBlock = null; // { root, summary, body, steps, firstAt, lastAt }
+// 默认折叠,摘要行显示实时活动,turn 结束写入耗时。统一助手对所有会话启用。
+let workBlock = null; // { root, summary, body, steps, firstAt, lastAt, activeTools, thinkingActive }
 
 /** thinking / 工具卡片的挂载点 = 工作过程块。 */
 function workTarget() {
   if (!workBlock) {
     const root = el("details", "work-process");
-    root.open = true; // 流式期间展开,结束时 closeWorkBlock 折叠
+    root.open = false; // 默认折叠,摘要行实时显示步骤与当前活动
     const summary = el("summary", null, t("chat.workProcess"));
     const body = el("div", "wp-body");
     root.append(summary, body);
     messages.appendChild(root);
-    workBlock = { root, summary, body, steps: 0, firstAt: Date.now(), lastAt: Date.now() };
+    workBlock = {
+      root,
+      summary,
+      body,
+      steps: 0,
+      firstAt: Date.now(),
+      lastAt: Date.now(),
+      activeTools: new Map(),
+      thinkingActive: false,
+    };
   }
   return workBlock.body;
+}
+
+/** 刷新工作过程摘要行:步数 + 最近活动工具/思考提示,并同步活动态 class。 */
+function updateWorkSummary() {
+  if (!workBlock) return;
+  const stepPart = workBlock.steps > 0 ? t("chat.workSteps", { count: workBlock.steps }) : "";
+  let livePart = "";
+  if (workBlock.activeTools.size > 0) {
+    const active = [...workBlock.activeTools.values()];
+    livePart = ` · ${active[active.length - 1]}`;
+  } else if (workBlock.thinkingActive) {
+    livePart = ` · ${t("chat.thinking")}`;
+  }
+  workBlock.summary.textContent = `${t("chat.workProcess")}${stepPart}${livePart}`;
+  workBlock.root.classList.toggle("is-active", workBlock.activeTools.size > 0 || workBlock.thinkingActive);
 }
 
 /** 收尾并折叠当前工作过程块(新消息/turn 结束/历史分组时调用)。 */
 function closeWorkBlock(timed = true) {
   if (!workBlock) return;
+  workBlock.root.classList.remove("is-active");
   const secs = Math.max(0.1, (workBlock.lastAt - workBlock.firstAt) / 1000).toFixed(1);
   const stepPart = workBlock.steps > 0 ? t("chat.workSteps", { count: workBlock.steps }) : "";
   workBlock.summary.textContent = `${t("chat.workProcess")}${stepPart}${timed ? ` · ${secs}s` : ""}`;
@@ -1039,8 +1064,12 @@ function thinkBlock(key) {
   block.append(head, body);
   head.addEventListener("click", () => block.classList.toggle("open"));
   workTarget().appendChild(block);
-  if (workBlock) workBlock.root.dataset.itemKey ||= "work:" + key;
-  if (workBlock && workBlock.body.contains(block)) workBlock.lastAt = Date.now();
+  if (workBlock) {
+    workBlock.root.dataset.itemKey ||= "work:" + key;
+    if (workBlock.body.contains(block)) workBlock.lastAt = Date.now();
+    workBlock.thinkingActive = true;
+    updateWorkSummary();
+  }
   entry = { block, label, body, startAt: Date.now() };
   thinkBlocks.set(key, entry);
   return entry;
@@ -1053,6 +1082,10 @@ function settleThinkBlock(key, thinking) {
   const secs = ((Date.now() - entry.startAt) / 1000).toFixed(1);
   entry.label.textContent = t("chat.thinkingDone", { secs });
   entry.block.classList.add("settled");
+  if (workBlock) {
+    workBlock.thinkingActive = false;
+    updateWorkSummary();
+  }
 }
 
 /** 历史回放用:无计时的已定稿思考块。 */
@@ -1061,9 +1094,74 @@ function renderThinkingHistory(key, thinking) {
   entry.body.textContent = thinking;
   entry.label.textContent = t("chat.thinkingSettled");
   entry.block.classList.add("settled");
+  if (workBlock) {
+    workBlock.thinkingActive = false;
+    updateWorkSummary();
+  }
 }
 
 // ---------- tool cards ----------
+
+const PRIMARY_ARG_KEYS = [
+  "path", "file_path", "filePath", "command", "cmd", "script",
+  "pattern", "query", "url", "uri", "scene", "actor", "target",
+  "name", "title", "description", "prompt", "id",
+];
+
+function compactLine(value, limit = 80) {
+  const clean = String(value ?? "").split(/\r?\n/)[0].replace(/\s+/g, " ").trim();
+  if (!clean) return "";
+  return clean.length > limit ? `${clean.slice(0, limit - 1)}…` : clean;
+}
+
+function summarizePrimaryParam(rawArgs, limit = 80) {
+  if (rawArgs == null) return "";
+  let input = rawArgs;
+  if (typeof input === "string") {
+    const trimmed = input.trim();
+    if (!trimmed || trimmed === "{}" || trimmed === '""') return "";
+    if (trimmed.startsWith("{") && trimmed.endsWith("}")) {
+      try { input = JSON.parse(trimmed); }
+      catch { return compactLine(trimmed, limit); }
+    } else {
+      return compactLine(trimmed, limit);
+    }
+  }
+  if (typeof input !== "object" || Array.isArray(input)) {
+    return typeof input === "number" || typeof input === "boolean" ? String(input) : "";
+  }
+  const record = /** @type {Record<string, any>} */ (input);
+  const entries = Object.entries(record).filter(([, v]) => v != null && v !== "");
+  if (entries.length === 0) return "";
+
+  const filePath = record.path ?? record.file_path ?? record.filePath;
+  if (typeof filePath === "string" && filePath.trim()) {
+    const pattern = typeof record.pattern === "string" && record.pattern.trim() ? record.pattern.trim() : "";
+    if (pattern) return compactLine(`${pattern} · ${filePath.trim()}`, limit);
+    const start = Number.isFinite(Number(record.offset ?? record.start_line ?? record.line_start))
+      ? Number(record.offset ?? record.start_line ?? record.line_start)
+      : null;
+    const len = Number.isFinite(Number(record.limit ?? record.length))
+      ? Number(record.limit ?? record.length)
+      : null;
+    const end = Number.isFinite(Number(record.end_line ?? record.line_end))
+      ? Number(record.end_line ?? record.line_end)
+      : (start != null && len != null && len > 0 ? start + len - 1 : null);
+    const suffix = start != null && end != null ? `:${start}-${end}` : start != null ? `:${start}` : "";
+    return compactLine(`${filePath.trim()}${suffix}`, limit);
+  }
+
+  for (const key of PRIMARY_ARG_KEYS) {
+    const val = record[key];
+    if (typeof val === "string" && val.trim()) return compactLine(val, limit);
+    if (typeof val === "number" && Number.isFinite(val)) return String(val);
+  }
+  const firstString = entries.find(([, v]) => typeof v === "string" && v.trim().length > 0);
+  if (firstString) return compactLine(firstString[1], limit);
+  const firstPrimitive = entries.find(([, v]) => typeof v === "number" || typeof v === "boolean");
+  if (firstPrimitive) return compactLine(`${firstPrimitive[0]}=${firstPrimitive[1]}`, limit);
+  return "";
+}
 
 function summarizeArgs(toolName, args) {
   if (!args) return "";
@@ -1095,7 +1193,7 @@ function summarizeArgs(toolName, args) {
         return url.length > 100 ? `${url.slice(0, 100)}…` : url;
       }
       default:
-        return "";
+        return summarizePrimaryParam(args);
     }
   } catch {
     return "";
@@ -1162,27 +1260,29 @@ function ensureToolCard(toolCallId, toolName, args) {
   if (entry) return entry;
   dismissWelcome();
 
-  const card = el("div", "card running open");
+  const card = el("div", "card tool running");
   card.dataset.itemKey = "tool:" + toolCallId;
   const head = el("div", "head");
   const dot = el("span", "dot");
   const name = el("span", "tool-name", toolName);
   const summary = el("span", "arg-summary", summarizeArgs(toolName, args));
-  const meta = el("span", "meta");
-  const duration = el("span", "duration");
-  const state = el("span", "state-chip running", t("chat.card.running"));
   const chev = el("span", "chev", "▸");
-  meta.append(duration, state, chev);
-  head.append(dot, name, summary, meta);
+  head.append(dot, name, summary, chev);
   card.appendChild(head);
   head.addEventListener("click", () => card.classList.toggle("open"));
 
-  // body 建卡时就带上入参:运行中也能核对 agent 到底提交了什么
+  // body 建卡时就带上元信息与入参:运行中也能核对 agent 到底提交了什么
   const body = el("div", "body");
+  const metaNote = el("div", "tool-meta-note");
+  const duration = el("span", "duration");
+  const receiptNote = el("span", "receipt-note");
+  metaNote.append(duration, receiptNote);
+  body.appendChild(metaNote);
   const argsText = formatArgs(args);
   if (argsText) {
-    body.appendChild(el("div", "io-label", t("chat.card.input")));
-    body.appendChild(el("pre", null, argsText));
+    const row = el("div", "io-row");
+    row.append(el("span", "io-arrow", "→"), el("pre", null, argsText));
+    body.appendChild(row);
   }
   card.appendChild(body);
 
@@ -1192,9 +1292,11 @@ function ensureToolCard(toolCallId, toolName, args) {
   if (workBlock && target === workBlock.body) {
     workBlock.steps += 1;
     workBlock.lastAt = Date.now();
+    workBlock.activeTools.set(toolCallId, toolName);
+    updateWorkSummary();
   }
   scrollToEnd();
-  entry = { card, startAt: Date.now(), state };
+  entry = { card, startAt: Date.now(), receiptNote };
   toolCards.set(toolCallId, entry);
   return entry;
 }
@@ -1202,39 +1304,30 @@ function ensureToolCard(toolCallId, toolName, args) {
 function finishToolCard(toolCallId, toolName, event) {
   const entry = ensureToolCard(toolCallId, toolName);
   if (Number.isFinite(event.startedAt)) entry.startAt = event.startedAt;
-  const { card, startAt, state } = entry;
+  const { card, startAt, receiptNote } = entry;
   card.classList.remove("running");
   card.classList.add(event.isError ? "err" : "ok");
   const secs = (((Number.isFinite(event.finishedAt) ? event.finishedAt : Date.now()) - startAt) / 1000).toFixed(1);
-  card.querySelector(".duration").textContent = `${secs}s`;
+  const duration = card.querySelector(".duration");
+  if (duration) duration.textContent = `${secs}s`;
 
   const text = resultText(event.result);
   const hidden = hiddenReceipt(event, text);
   const receipt = event.isError ? null : receiptStatus(text);
-  if (hidden) {
-    card.dataset.hiddenReceipt = "true";
-    if (!card.querySelector(".hidden-flag")) {
-      const flag = el("span", "state-chip hidden-flag", t("chat.card.hiddenView"));
-      const meta = card.querySelector(".meta");
-      if (meta) meta.insertBefore(flag, meta.firstChild);
-      else card.querySelector(".head")?.appendChild(flag);
-    }
+  if (hidden) card.dataset.hiddenReceipt = "true";
+  if (receipt) card.dataset.receipt = receipt;
+  if (receiptNote) {
+    receiptNote.textContent = [hidden ? t("chat.card.hiddenView") : null, receipt].filter(Boolean).join(" · ");
   }
-  if (receipt) {
-    state.textContent = receipt;
-    state.className = `state-chip ${receipt}`;
-  } else {
-    state.textContent = event.isError ? t("chat.card.failed") : t("chat.card.done");
-    state.className = `state-chip ${event.isError ? "err" : "ok"}`;
-  }
-  if (event.isError) card.classList.add("open");
 
   let body = card.querySelector(".body");
   if (!body) {
     body = el("div", "body");
     card.appendChild(body);
   }
-  body.appendChild(el("div", "io-label", event.isError ? t("chat.card.error") : t("chat.card.output")));
+  const outRow = el("div", "io-row");
+  outRow.appendChild(el("span", "io-arrow", "←"));
+  const out = el("div", "io-out");
   if (toolName === "web_search" && !event.isError) {
     // 搜索结果以链接列表呈现(publishedAt 悬浮提示);解析失败回落 pre。
     try {
@@ -1248,32 +1341,36 @@ function finishToolCard(toolCallId, toolName, event) {
       }
       if (parsed.meta?.backend) {
         const note = [parsed.results.length, parsed.meta.cached ? "· cached" : null].filter(Boolean).join(" ");
-        body.appendChild(el("div", "ss-results-note", `${parsed.meta.backend} · ${note}`));
+        out.appendChild(el("div", "ss-results-note", `${parsed.meta.backend} · ${note}`));
       }
-      body.appendChild(list);
+      out.appendChild(list);
     } catch {
-      body.appendChild(el("pre", null, shorten(text)));
+      out.appendChild(el("pre", null, shorten(text)));
     }
   } else if (toolName === "web_fetch" && !event.isError) {
     // 抓取结果：标题链接 + 正文（卡片本身默认收起，避免 64KB 正文撑爆时间线）。
     try {
       const parsed = JSON.parse(text);
-      const head = el("div", "ss-results");
+      const titleRow = el("div", "ss-results");
       const link = el("a", "ss-result", parsed.title || parsed.url);
       link.href = parsed.url; link.target = "_blank"; link.rel = "noopener noreferrer";
-      head.appendChild(link);
+      titleRow.appendChild(link);
       const note = [parsed.meta?.backend, parsed.meta?.truncated ? "· truncated" : null].filter(Boolean).join(" ");
-      if (note) body.appendChild(el("div", "ss-results-note", note));
-      body.appendChild(head);
-      body.appendChild(el("pre", null, shorten(parsed.content ?? "")));
+      if (note) out.appendChild(el("div", "ss-results-note", note));
+      out.appendChild(titleRow);
+      out.appendChild(el("pre", null, shorten(parsed.content ?? "")));
     } catch {
-      body.appendChild(el("pre", null, shorten(text)));
+      out.appendChild(el("pre", null, shorten(text)));
     }
   } else {
-    body.appendChild(el("pre", null, shorten(text)));
+    out.appendChild(el("pre", null, shorten(text)));
   }
-  // 完成且无回执详情的卡片收起,保持时间线干净;有 receipt 或错误时保持展开。
-  if (!event.isError && !receipt) card.classList.remove("open");
+  outRow.appendChild(out);
+  body.appendChild(outRow);
+  if (workBlock) {
+    workBlock.activeTools.delete(toolCallId);
+    updateWorkSummary();
+  }
   scrollToEnd();
 }
 
@@ -2623,8 +2720,11 @@ function renderHistory(entries, inFlight = {}, running = false, page = null) {
       }
     } else {
       card.card.classList.remove("running");
-      card.state.className = "state-chip";
-      card.state.textContent = t("chat.card.unknown");
+      card.card.dataset.receipt = "indeterminate";
+      if (workBlock) {
+        workBlock.activeTools.delete(call.id);
+        updateWorkSummary();
+      }
     }
   }
   for (const entry of entries ?? []) {
@@ -2774,6 +2874,9 @@ function highlightLocated(node) {
   if (!(node instanceof HTMLElement)) return false;
   clearLocatedHighlights();
   followLatest = false;
+  const parentWork = node.closest("details.work-process");
+  if (parentWork instanceof HTMLDetailsElement) parentWork.open = true;
+  if (node.classList.contains("tool")) node.classList.add("open");
   node.classList.add("located");
   const reduced = window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches;
   node.scrollIntoView({ block: "center", behavior: reduced ? "auto" : "smooth" });

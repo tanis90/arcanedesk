@@ -10,6 +10,77 @@
 
   const $ = (id) => /** @type {any} */ (document.getElementById(id));
   const doc = document;
+  const SVG_NS = "http://www.w3.org/2000/svg";
+
+  /**
+   * @param {string} tag
+   * @param {Record<string, string | number>} attrs
+   */
+  function svgNode(tag, attrs) {
+    const node = doc.createElementNS(SVG_NS, tag);
+    for (const [name, value] of Object.entries(attrs)) node.setAttribute(name, String(value));
+    return node;
+  }
+
+  /**
+   * 纯 DOM 构建的内联 SVG 图标工厂（不用 HTML 字符串拼接）。
+   * @param {string} kind
+   * @param {string} [className]
+   */
+  function svgIcon(kind, className = "pet-ico") {
+    const isScroll = kind === "emptyScroll";
+    const svg = doc.createElementNS(SVG_NS, "svg");
+    svg.setAttribute("viewBox", isScroll ? "0 0 28 28" : "0 0 16 16");
+    if (isScroll) {
+      svg.setAttribute("width", "28");
+      svg.setAttribute("height", "28");
+    }
+    if (className) svg.setAttribute("class", className);
+    svg.setAttribute("aria-hidden", "true");
+    svg.setAttribute("focusable", "false");
+    const strokeBase = {
+      fill: "none",
+      stroke: "currentColor",
+      "stroke-linecap": "round",
+      "stroke-linejoin": "round",
+    };
+    const add = (/** @type {string} */ tag, /** @type {Record<string, string | number>} */ attrs) => {
+      const node = svgNode(tag, attrs);
+      svg.append(node);
+      return node;
+    };
+    if (kind === "expand") {
+      add("path", { ...strokeBase, "stroke-width": 1.5, d: "M9.5 2.5 H13.5 V6.5 M13.2 2.8 L8.8 7.2 M6.5 13.5 H2.5 V9.5 M2.8 13.2 L7.2 8.8" });
+    } else if (kind === "close") {
+      add("path", { ...strokeBase, "stroke-width": 1.6, d: "M4.2 4.2 L11.8 11.8 M11.8 4.2 L4.2 11.8" });
+    } else if (kind === "send") {
+      add("path", { ...strokeBase, "stroke-width": 1.7, d: "M8 12.5 V3.8 M4.5 7.2 L8 3.5 L11.5 7.2" });
+    } else if (kind === "retry") {
+      add("path", { ...strokeBase, "stroke-width": 1.5, d: "M12.5 5.2 A4.8 4.8 0 1 0 12.8 9.8 M12.6 2.6 V5.5 H9.7" });
+    } else if (kind === "chevRight") {
+      add("path", { ...strokeBase, "stroke-width": 1.7, d: "M6 4.2 L10 8 L6 11.8" });
+    } else if (kind === "spark") {
+      add("path", { d: "M8 2.2 L9.4 6.6 L13.8 8 L9.4 9.4 L8 13.8 L6.6 9.4 L2.2 8 L6.6 6.6 Z", fill: "currentColor" });
+    } else if (kind === "alert") {
+      add("circle", { ...strokeBase, "stroke-width": 1.5, cx: 8, cy: 8, r: 5.8 });
+      add("path", { ...strokeBase, "stroke-width": 1.5, d: "M8 5.2 V8.5" });
+      add("circle", { cx: 8, cy: 11, r: 0.7, fill: "currentColor", stroke: "none" });
+    } else if (kind === "image") {
+      add("rect", { ...strokeBase, "stroke-width": 1.5, x: 2.4, y: 3.2, width: 11.2, height: 9.6, rx: 1.8 });
+      add("circle", { ...strokeBase, "stroke-width": 1.5, cx: 5.8, cy: 6.4, r: 1 });
+      add("path", { ...strokeBase, "stroke-width": 1.5, d: "M3.2 11.4 L6.8 8.2 L9.4 10.4 L11.2 8.8 L13 10.8" });
+    } else if (kind === "emptyScroll") {
+      add("path", {
+        fill: "none",
+        stroke: "currentColor",
+        "stroke-width": 1.35,
+        "stroke-linecap": "round",
+        "stroke-linejoin": "round",
+        d: "M6.5 8.5 A2.5 2.5 0 0 1 9 6 H20.5 A2.5 2.5 0 0 1 20.5 11 H9 A2.5 2.5 0 0 1 6.5 8.5 Z M9 11 V19.5 A2.5 2.5 0 0 0 11.5 22 H20.5 A2.5 2.5 0 0 0 23 19.5 V9.5 M12.5 14.5 H19 M12.5 17.5 H17",
+      });
+    }
+    return svg;
+  }
 
   const role = U.resolvePetRole(location.search);
   doc.documentElement.dataset.role = role;
@@ -47,6 +118,10 @@
     dismissed: new Set(),
     menuOpen: false,
     menuAnchor: null,
+    sessionListOpen: false,
+    expandedToolIds: new Set(),
+    expandedGroupKeys: new Set(),
+    lastAnnouncedMsgKey: "",
     filePickerOpen: false,
     filePickerSource: "",
     notificationNav: false,
@@ -233,47 +308,34 @@
     doc.title = title;
     const petButton = $("pet-button");
     if (petButton && !petButton.dataset.state) petButton.dataset.state = "idle";
-    const setTitle = (id, key, ariaId) => {
+    const setTitle = (id, titleKey, ariaKey) => {
       const node = $(id);
       if (!node) return;
-      node.title = t(key);
-      if (ariaId) node.setAttribute("aria-label", t(ariaId));
+      node.title = t(titleKey);
+      if (ariaKey) node.setAttribute("aria-label", t(ariaKey));
     };
-    setTitle("b-pin", "btn.pinTitle", null);
-    $("b-pin").textContent = t("btn.pin");
-    setTitle("b-dnd", "btn.dndTitle", null);
-    $("b-dnd").textContent = t("btn.dnd");
-    setTitle("b-expand", "btn.expandTitle", null);
-    $("b-expand").textContent = t("btn.expand");
+    setTitle("b-pin", "btn.pinTitle", "btn.pin");
+    setTitle("b-dnd", "btn.dndTitle", "btn.dnd");
+    setTitle("b-expand", "btn.expandTitle", "btn.expand");
     setTitle("b-close", "btn.close", "btn.close");
-    $("b-close").title = t("btn.close");
-    setTitle("b-menu", "btn.menu", "btn.menu");
-    $("b-menu").setAttribute("aria-label", t("btn.menu"));
     setTitle("b-send", "btn.sendTitle", "btn.send");
-    $("b-send").title = t("btn.sendTitle");
     setTitle("b-stop", "btn.stopTitle", "btn.stop");
-    $("b-stop").title = t("btn.stopTitle");
     setTitle("b-plus", "btn.addImage", "btn.addImage");
+    setTitle("b-onb-ack", "onboarding.ack", "onboarding.ack");
     const input = $("b-input");
     if (input) {
       input.placeholder = t("input.placeholder");
       input.setAttribute("aria-label", t("input.aria"));
     }
-    const switcher = $("b-session-switch");
-    if (switcher) {
-      switcher.setAttribute("aria-label", t("session.switchAria"));
-      switcher.title = t("session.selectTitle");
-    }
+    const sessionList = $("b-session-list");
+    if (sessionList) sessionList.setAttribute("aria-label", t("session.switchAria"));
     const toasts = $("b-toasts");
     if (toasts) toasts.setAttribute("aria-label", t("toasts.aria"));
     const onboarding = $("b-onboarding");
-    if (onboarding) onboarding.setAttribute("aria-label", t("onboarding.aria"));
-    const onbText = $("b-onb-text");
-    if (onbText) onbText.textContent = t("onboarding.text");
-    const onbAck = $("b-onb-ack");
-    if (onbAck) onbAck.textContent = t("onboarding.ack");
-    const menu = $("pet-menu");
-    if (menu) menu.setAttribute("aria-label", t("menu.aria"));
+    if (onboarding) {
+      onboarding.setAttribute("aria-label", t("onboarding.text"));
+      onboarding.title = t("onboarding.text");
+    }
   }
 
   // ---------------------------------------------------------------------------
@@ -327,6 +389,10 @@
       state.lastSessionId = snap.sessionId;
       state.bodySig = "";
       state.bodyBuilt = false;
+      state.sessionListOpen = false;
+      state.expandedToolIds.clear();
+      state.expandedGroupKeys.clear();
+      state.lastAnnouncedMsgKey = "";
       state.respondPendingId = null;
       state.steerPendingId = null;
       state.menuOpen = false;
@@ -415,7 +481,7 @@
     if (result.menuClosed && state.menuOpen) {
       state.menuOpen = false;
       state.menuAnchor = null;
-      renderMenu();
+      if (state.role === "icon") renderIcon();
     }
     if (result.locateId && state.role === "popover") {
       state.bodySig = "";
@@ -463,7 +529,6 @@
     if (popoverView) popoverView.hidden = state.role !== "popover";
     renderIcon();
     if (state.role === "popover") renderPopover();
-    renderMenu();
     renderError();
   }
 
@@ -519,12 +584,13 @@
     if (state.role !== "popover") return;
     const snap = state.snap;
     const shown = displayState();
-    const chip = $("b-state");
-    if (chip) {
-      chip.dataset.state = shown;
-      chip.dataset.tone = U.statusTone(shown);
-      chip.textContent = t(`state.${shown}`);
+    const dot = $("b-status-dot");
+    if (dot) {
+      dot.dataset.tone = U.statusTone(shown);
+      dot.dataset.degraded = String(isFoundryDegraded());
+      dot.title = t(`state.${shown}`);
     }
+    $("popover")?.setAttribute("data-pinned", String(Boolean(state.pinned)));
 
     renderSessionHeader();
     renderFoundryStatus();
@@ -538,8 +604,6 @@
     if (onboarding) {
       const show = U.shouldShowOnboarding(state.seenVersion, snap.onboardingVersion);
       onboarding.hidden = !show;
-      const version = $("b-onb-version");
-      if (version) version.textContent = t("onboarding.version", { version: snap.onboardingVersion });
     }
 
     const aggregate = currentAggregate();
@@ -547,15 +611,17 @@
     renderBody(aggregate);
     renderAttachments();
     renderFooterState();
-    renderMenu();
     renderError();
   }
 
   function renderSessionHeader() {
     const snap = state.snap;
     const titleNode = $("b-session");
-    const switcher = $("b-session-switch");
-    if (!titleNode || !switcher) return;
+    const trigger = $("b-session-trigger");
+    const list = $("b-session-list");
+    const chev = $("b-session-chev");
+    if (titleNode) titleNode.textContent = snap.sessionTitle || t("session.fallback");
+    if (!trigger) return;
     const foundry = U.selectFoundrySessions(snap.sessions);
     const currentId = snap.sessionId;
     if (foundry.length > 1) {
@@ -568,25 +634,50 @@
           active: true,
         });
       }
-      const sig = options.map((s) => `${s.id}:${s.title}`).join("\u0001");
-      if (switcher.dataset.sig !== sig) {
-        switcher.textContent = "";
-        for (const option of options) {
-          const node = doc.createElement("option");
-          node.value = option.id;
-          node.textContent = option.title || option.id;
-          switcher.append(node);
+      trigger.dataset.switchable = "true";
+      trigger.setAttribute("aria-expanded", String(Boolean(state.sessionListOpen)));
+      trigger.title = t("session.selectTitle");
+      trigger.setAttribute("aria-label", `${snap.sessionTitle || t("session.fallback")} — ${t("session.switchAria")}`);
+      if (chev) chev.hidden = false;
+      if (list) {
+        list.hidden = !state.sessionListOpen;
+        const sig = JSON.stringify([currentId, options.map((s) => [s.id, s.title || ""])]);
+        if (list.dataset.sig !== sig) {
+          list.textContent = "";
+          for (const option of options) {
+            const button = doc.createElement("button");
+            button.type = "button";
+            button.className = "b-session-opt";
+            button.setAttribute("role", "option");
+            button.dataset.sessionId = option.id;
+            button.setAttribute("aria-selected", String(option.id === currentId));
+            const dot = doc.createElement("span");
+            dot.className = "opt-dot";
+            const label = doc.createElement("span");
+            label.className = "opt-label";
+            label.textContent = option.title || option.id;
+            button.append(dot, label);
+            button.addEventListener("click", () => chooseSession(option.id));
+            list.append(button);
+          }
+          list.dataset.sig = sig;
         }
-        switcher.dataset.sig = sig;
       }
-      switcher.hidden = false;
-      titleNode.hidden = true;
-      switcher.value = currentId || options[0].id;
     } else {
-      switcher.hidden = true;
-      titleNode.hidden = false;
-      titleNode.textContent = snap.sessionTitle || t("session.fallback");
+      state.sessionListOpen = false;
+      trigger.dataset.switchable = "false";
+      trigger.setAttribute("aria-expanded", "false");
+      trigger.removeAttribute("title");
+      trigger.removeAttribute("aria-label");
+      if (chev) chev.hidden = true;
+      if (list) list.hidden = true;
     }
+  }
+
+  function chooseSession(sessionId) {
+    state.sessionListOpen = false;
+    renderSessionHeader();
+    if (sessionId) switchSession(sessionId);
   }
 
   function translatedConnectionStatus(status) {
@@ -597,18 +688,25 @@
     return status;
   }
 
+  function isFoundryDegraded() {
+    const snap = state.snap;
+    const status = String(snap.foundryStatus || "ok").toLowerCase();
+    const healthy = status === "ok" || status === "ready" || status === "healthy" || status === "connected" || status === "open" || status === "";
+    return !healthy || Boolean(snap.foundryError);
+  }
+
   function renderFoundryStatus() {
     const node = $("foundry-status");
     if (!node) return;
     const snap = state.snap;
-    const status = String(snap.foundryStatus || "ok").toLowerCase();
-    const healthy = status === "ok" || status === "ready" || status === "healthy" || status === "connected" || status === "open" || status === "";
-    const degraded = !healthy || Boolean(snap.foundryError);
+    const degraded = isFoundryDegraded();
     node.hidden = !degraded;
     if (degraded) {
-      node.textContent = snap.foundryError
-        ? t("foundry.degraded", { status: snap.foundryError })
-        : t("foundry.degraded", { status: translatedConnectionStatus(snap.foundryStatus) });
+      node.textContent = "";
+      node.append(svgIcon("alert", "pet-ico-sm"));
+      const text = doc.createElement("span");
+      text.textContent = snap.foundryError || translatedConnectionStatus(snap.foundryStatus);
+      node.append(text);
     }
   }
 
@@ -622,49 +720,39 @@
     const node = doc.createElement("div");
     node.className = "toast" + (notification.stale ? " stale" : "");
     node.dataset.kind = notification.kind;
-    const icon = doc.createElement("span");
-    icon.className = "t-ico";
-    icon.setAttribute("aria-hidden", "true");
-    icon.textContent = notification.kind === "completed" ? "✓" : notification.kind === "failed" ? "!" : "?";
+    if (notification.note) {
+      const glyph = doc.createElement("span");
+      glyph.className = "t-glyph";
+      glyph.setAttribute("aria-hidden", "true");
+      glyph.append(svgIcon("spark", "pet-ico-sm"));
+      node.append(glyph);
+    } else {
+      const dot = doc.createElement("span");
+      dot.className = "t-dot";
+      dot.setAttribute("aria-hidden", "true");
+      node.append(dot);
+    }
     const main = doc.createElement("button");
     main.type = "button";
     main.className = "t-main";
     main.setAttribute("aria-label", `${notification.sessionTitle || t("toast.sessionDeleted")} · ${toastKindLabel(notification.kind)} · ${notification.title || ""}`);
-    const head = doc.createElement("div");
-    head.className = "t-head";
-    const session = doc.createElement("span");
-    session.className = "t-session";
-    session.textContent = notification.sessionTitle || t("toast.sessionDeleted");
-    const kind = doc.createElement("span");
-    kind.className = "t-kind";
-    kind.textContent = toastKindLabel(notification.kind) + (notification.stale ? ` · ${t("toast.sessionDeleted")}` : "");
-    head.append(session, kind);
-    main.append(head);
-    if (notification.title) {
-      const title = doc.createElement("div");
-      title.className = "t-title";
-      title.textContent = notification.title;
-      main.append(title);
+    if (!notification.note) {
+      const session = doc.createElement("span");
+      session.className = "t-session";
+      session.textContent = notification.sessionTitle || t("toast.sessionDeleted");
+      main.append(session);
     }
-    if (notification.summary) {
-      const sub = doc.createElement("div");
-      sub.className = "t-sub";
-      sub.textContent = notification.summary;
-      main.append(sub);
-    }
+    const title = doc.createElement("span");
+    title.className = "t-title";
+    title.textContent = notification.title || notification.summary || toastKindLabel(notification.kind);
+    main.append(title);
     main.addEventListener("click", () => openNotification(notification));
-    node.append(icon, main);
-    if (!notification.stale) {
-      const go = doc.createElement("span");
-      go.className = "t-go";
-      go.textContent = t("toast.view");
-      node.append(go);
-    }
+    node.append(main);
     const dismiss = doc.createElement("button");
     dismiss.type = "button";
     dismiss.className = "t-x";
-    dismiss.textContent = "✕";
     dismiss.setAttribute("aria-label", t("toast.dismiss"));
+    dismiss.append(svgIcon("close", "pet-ico-sm"));
     dismiss.addEventListener("click", (event) => {
       event.stopPropagation();
       dismissNotification(notification);
@@ -676,241 +764,280 @@
   function renderToasts(aggregate) {
     const box = $("b-toasts");
     if (!box) return;
-    const visible = aggregate.visible.filter((n) => !state.dismissed.has(n.id));
+    const visible = aggregate.visible.filter((n) => !state.dismissed.has(n.id)).slice(0, 3);
     box.textContent = "";
     box.hidden = visible.length === 0;
     for (const notification of visible) box.append(buildToastNode(notification));
   }
 
-  function bodySignature(aggregate) {
-    const snap = state.snap;
-    const messages = U.selectRecentMessages(snap.messages, U.GESTURE.RECENT_MESSAGE_LIMIT)
-      .filter((m) => m.role !== "attention")
-      .map((m) => m.role === "tool"
-        ? ["tool", m.id, m.tool.name, m.tool.arg, m.tool.output, m.tool.status]
-        : [m.role, m.id, m.text, m.images ? m.images.length : 0]);
-    const queued = snap.queued.map((q) => [q.id, q.text, q.steerable]);
-    const attention = snap.attention
-      ? [snap.attention.id, snap.attention.kind, snap.attention.question, snap.attention.options.map((o) => o.value)]
-      : null;
-    const aggregated = aggregate.aggregated
-      .filter((n) => !state.dismissed.has(n.id))
-      .map((n) => [n.id, n.kind, n.title]);
+  function itemKeyOf(node) {
+    const el = /** @type {any} */ (node);
+    return el && el.dataset && el.dataset.itemKey ? String(el.dataset.itemKey) : "";
+  }
+
+  /**
+   * 按 key/sig 复用已有节点，流式刷新时不销毁选区、滚动位置与输入焦点。
+   * @param {HTMLElement} container
+   * @param {Array<{ key: string, sig: string, build: () => HTMLElement, update?: (existing: HTMLElement) => void }>} descriptors
+   */
+  function reconcileChildren(container, descriptors) {
+    /** @type {Map<string, HTMLElement>} */
+    const existingMap = new Map();
+    for (const child of Array.from(container.children)) {
+      const key = itemKeyOf(child);
+      if (key) existingMap.set(key, /** @type {HTMLElement} */ (child));
+    }
+    const keep = new Set(descriptors.map((desc) => desc.key));
+    for (const child of Array.from(container.children)) {
+      if (!keep.has(itemKeyOf(child))) child.remove();
+    }
+    let cursor = container.firstElementChild;
+    for (const desc of descriptors) {
+      const existing = existingMap.get(desc.key);
+      let node;
+      if (existing && existing.dataset.itemSig === desc.sig) {
+        node = existing;
+      } else if (existing && typeof desc.update === "function") {
+        desc.update(existing);
+        existing.dataset.itemSig = desc.sig;
+        node = existing;
+      } else {
+        node = desc.build();
+        node.dataset.itemKey = desc.key;
+        node.dataset.itemSig = desc.sig;
+        if (existing && existing.parentNode === container) {
+          container.replaceChild(node, existing);
+          cursor = node.nextElementSibling;
+          continue;
+        }
+      }
+      if (node !== cursor) container.insertBefore(node, cursor);
+      else cursor = cursor.nextElementSibling;
+    }
+  }
+
+  function buildDndSummary(rows) {
+    const box = doc.createElement("div");
+    box.className = "b-dnd-summary";
+    for (const notification of rows) box.append(buildToastNode(notification));
+    return box;
+  }
+
+  function renderAssistantMarkdown(node, text) {
+    const md = /** @type {any} */ (globalThis).arcaneMd;
+    if (md && typeof md.render === "function") md.render(node, text);
+    else node.textContent = text;
+    node.querySelectorAll("img.md-img").forEach((img) => {
+      const src = img.getAttribute("src") || "";
+      if (/^https?:\/\//i.test(src)) {
+        const a = doc.createElement("a");
+        a.href = src;
+        a.target = "_blank";
+        a.rel = "noopener noreferrer";
+        a.textContent = img.getAttribute("alt") || src;
+        img.replaceWith(a);
+      }
+    });
+  }
+
+  function buildMessageNode(message, isStreamingTail, located) {
+    const node = doc.createElement("div");
+    node.dataset.mid = message.id;
+    if (!message.text && message.images && message.images.length > 0) {
+      node.className = "b-msg " + message.role + (located ? " located" : "");
+      const media = doc.createElement("span");
+      media.className = "b-msg-media";
+      media.append(svgIcon("image", "pet-ico-sm"), doc.createTextNode("×" + message.images.length));
+      node.append(media);
+    } else if (message.role === "assistant" && !isStreamingTail) {
+      node.className = "b-msg assistant msg" + (located ? " located" : "");
+      renderAssistantMarkdown(node, message.text || "");
+    } else {
+      node.className = "b-msg " + message.role + (located ? " located" : "");
+      node.textContent = message.text || "";
+    }
+    return node;
+  }
+
+  function buildToolIoRow(arrow, text) {
+    const row = doc.createElement("div");
+    row.className = "tool-io-row";
+    const marker = doc.createElement("span");
+    marker.className = "tool-io-arrow";
+    marker.setAttribute("aria-hidden", "true");
+    marker.textContent = arrow;
+    const pre = doc.createElement("pre");
+    pre.textContent = text;
+    row.append(marker, pre);
+    return row;
+  }
+
+  function buildToolNote(message, isOpen, groupKey = "") {
+    const tool = message.tool;
+    const root = doc.createElement("div");
+    root.className = "tool-note" + (isLocated(message.id) ? " located" : "");
+    root.dataset.status = tool.status;
+    root.dataset.mid = message.id;
+    if (tool.hidden) root.dataset.hidden = "true";
+
+    const row = doc.createElement("div");
+    row.className = "tool-note-row";
+    const head = doc.createElement("button");
+    head.type = "button";
+    head.className = "tool-note-head";
+    head.setAttribute("aria-expanded", String(Boolean(isOpen)));
+    head.setAttribute("aria-label", t("tool.expandAria", { name: tool.name }));
+    const dot = doc.createElement("span");
+    dot.className = "dot";
+    const name = doc.createElement("span");
+    name.className = "name";
+    name.textContent = tool.name;
+    const arg = doc.createElement("span");
+    arg.className = "arg";
+    arg.textContent = tool.arg || tool.output || "";
+    head.append(dot, name, arg);
+    head.addEventListener("click", () => {
+      const parentGroup = root.closest("details.tool-group");
+      if (parentGroup instanceof HTMLDetailsElement && parentGroup.open && groupKey) {
+        state.expandedGroupKeys.add(groupKey);
+      }
+      if (state.expandedToolIds.has(message.id)) state.expandedToolIds.delete(message.id);
+      else state.expandedToolIds.add(message.id);
+      state.bodySig = "";
+      renderBody(currentAggregate());
+    });
+
+    const locate = doc.createElement("button");
+    locate.type = "button";
+    locate.className = "tool-note-locate";
+    locate.title = t("tool.locateTitle");
+    locate.setAttribute("aria-label", `${t("tool.locateTitle")}: ${tool.name}`);
+    locate.append(svgIcon("expand", "pet-ico-xs"));
+    locate.addEventListener("click", (event) => {
+      event.stopPropagation();
+      openToolDetail(message);
+    });
+
+    row.append(head, locate);
+    root.append(row);
+
+    if (isOpen) {
+      const bodyBox = doc.createElement("div");
+      bodyBox.className = "tool-note-body";
+      const inText = tool.argDetail || tool.arg || "";
+      const outText = tool.outputDetail || tool.output || "";
+      if (inText) bodyBox.append(buildToolIoRow("→", inText));
+      if (outText) bodyBox.append(buildToolIoRow("←", outText));
+      if (!inText && !outText) {
+        const statusKey = tool.status === "running" ? "running" : tool.status === "err" ? "failed" : "completed";
+        bodyBox.append(buildToolIoRow("⋯", t(`state.${statusKey}`)));
+      }
+      root.append(bodyBox);
+    }
+    return root;
+  }
+
+  function toolGroupSig(group, groupOpen) {
     return JSON.stringify([
-      snap.sessionId, snap.state, snap.running, snap.waiting, snap.error, snap.taskTitle,
-      messages, queued, attention, snap.requiresFullChat, state.dnd, aggregated, state.locale,
-      state.respondPendingId, state.steerPendingId, state.locateId,
+      Boolean(groupOpen), group.status, group.activeToolName, state.locale,
+      group.tools.map((tm) => [
+        tm.id, tm.tool.name, tm.tool.arg, tm.tool.argDetail, tm.tool.output, tm.tool.outputDetail,
+        tm.tool.status, tm.tool.hidden, state.expandedToolIds.has(tm.id) || isLocated(tm.id), isLocated(tm.id),
+      ]),
     ]);
   }
 
-  function renderBody(aggregate) {
-    const body = $("b-body");
-    if (!body) return;
-    const sig = bodySignature(aggregate);
-    if (state.bodyBuilt && sig === state.bodySig) return;
-    const nearBottom = !state.bodyBuilt || body.scrollHeight - body.scrollTop - body.clientHeight < 48;
-    state.bodySig = sig;
-    state.bodyBuilt = true;
-    body.textContent = "";
-
-    const snap = state.snap;
-    if (state.dnd && aggregate.aggregated.length > 0) renderDndSummary(body, aggregate);
-
-    const recent = U.selectRecentMessages(snap.messages, U.GESTURE.RECENT_MESSAGE_LIMIT)
-      .filter((m) => m.role !== "attention");
-    for (const message of recent) renderMessage(body, message);
-
-    if (snap.queued.length > 0 || snap.state === "queued") renderQueued(body, snap);
-    if (snap.state === "failed" || snap.error) renderFailed(body, snap);
-    if (snap.attention) renderAttention(body, snap.attention);
-    else if (snap.requiresFullChat) renderFullChatRequired(body);
-    else if (snap.state === "waiting") renderWaitingFallback(body);
-
-    if (body.childElementCount === 0) {
-      const empty = doc.createElement("div");
-      empty.className = "b-empty";
-      empty.textContent = t("empty.messages");
-      body.append(empty);
+  function buildToolGroup(group, groupOpen) {
+    const anyLocated = group.tools.some((tm) => isLocated(tm.id));
+    const details = doc.createElement("details");
+    details.className = "tool-group" + (anyLocated ? " located" : "");
+    details.dataset.status = group.status;
+    details.open = Boolean(groupOpen);
+    const summary = doc.createElement("summary");
+    summary.append(svgIcon("chevRight", "pet-ico-xs tg-chev"));
+    const dot = doc.createElement("span");
+    dot.className = "tg-dot";
+    summary.append(dot);
+    const label = doc.createElement("span");
+    label.className = "tg-label";
+    label.textContent = group.status === "running"
+      ? t("tool.groupRunning", { count: group.count, name: group.activeToolName })
+      : t("tool.groupSummary", { count: group.count });
+    summary.append(label);
+    const bodyBox = doc.createElement("div");
+    bodyBox.className = "tool-group-body";
+    for (const tm of group.tools) {
+      bodyBox.append(buildToolNote(tm, state.expandedToolIds.has(tm.id) || isLocated(tm.id), group.key));
     }
-    if (nearBottom) body.scrollTop = body.scrollHeight;
+    details.append(summary, bodyBox);
+    details.addEventListener("toggle", () => {
+      if (details.open) state.expandedGroupKeys.add(group.key);
+      else state.expandedGroupKeys.delete(group.key);
+      details.dataset.itemSig = toolGroupSig(group, details.open);
+    });
+    return details;
   }
 
-  function renderDndSummary(body, aggregate) {
-    const box = doc.createElement("div");
-    box.className = "b-dnd-summary";
-    const title = doc.createElement("div");
-    title.className = "d-title";
-    title.textContent = t("dnd.aggregatedTitle");
-    box.append(title);
-    const rows = aggregate.aggregated.filter((n) => !state.dismissed.has(n.id));
-    for (const notification of rows) {
-      const row = doc.createElement("button");
-      row.type = "button";
-      row.className = "b-tool";
-      row.dataset.status = notification.kind === "failed" ? "err" : notification.kind === "waiting" ? "running" : "ok";
-      const dot = doc.createElement("span");
-      dot.className = "dot";
-      const name = doc.createElement("span");
-      name.className = "name";
-      name.textContent = `${notification.sessionTitle || t("toast.sessionDeleted")} · ${toastKindLabel(notification.kind)}`;
-      const arg = doc.createElement("span");
-      arg.className = "arg";
-      arg.textContent = notification.title || "";
-      const go = doc.createElement("span");
-      go.className = "go";
-      go.textContent = t("toast.view");
-      row.append(dot, name, arg, go);
-      row.addEventListener("click", () => openNotification(notification));
-      box.append(row);
-    }
-    if (box.childElementCount > 1) body.append(box);
-  }
-
-  function renderMessage(body, message) {
-    if (message.role === "tool") {
-      const card = doc.createElement("button");
-      card.type = "button";
-      card.className = "b-tool" + (isLocated(message.id) ? " located" : "");
-      card.dataset.status = message.tool.status;
-      card.dataset.mid = message.id;
-      card.title = t("tool.locateTitle");
-      card.setAttribute("aria-label", `${t("tool.locateTitle")}: ${message.tool.name} ${message.tool.arg || ""}`.trim());
-      const dot = doc.createElement("span");
-      dot.className = "dot";
-      const name = doc.createElement("span");
-      name.className = "name";
-      name.textContent = message.tool.name;
-      const arg = doc.createElement("span");
-      arg.className = "arg";
-      arg.textContent = message.tool.arg || message.tool.output || "";
-      const go = doc.createElement("span");
-      go.className = "go";
-      go.textContent = t("tool.open");
-      card.append(dot, name, arg, go);
-      card.addEventListener("click", () => openToolDetail(message));
-      body.append(card);
-      return;
-    }
-    const node = doc.createElement("div");
-    node.className = `b-msg ${message.role}` + (isLocated(message.id) ? " located" : "");
-    node.dataset.mid = message.id;
-    let text = message.text || "";
-    if (!text && message.images && message.images.length > 0) {
-      text = `📎 ×${message.images.length}`;
-    }
-    node.textContent = text;
-    body.append(node);
-  }
-
-  function isLocated(id) {
-    if (!state.locateId || !id) return false;
-    return String(state.locateId) === String(id) || String(state.locateId).includes(String(id));
-  }
-
-  function renderFullChatRequired(body) {
-    const card = doc.createElement("div");
-    card.className = "b-att";
-    const hint = doc.createElement("div");
-    hint.className = "hint";
-    hint.textContent = t("attention.complexHint");
-    const row = doc.createElement("div");
-    row.className = "row";
-    const back = doc.createElement("button");
-    back.type = "button";
-    back.className = "primary";
-    back.textContent = t("attention.complexButton");
-    back.addEventListener("click", () => openFullChat({
-      reason: "requires-full-chat",
-      sessionId: currentSessionId(),
-    }, "requires-full-chat"));
-    row.append(back);
-    card.append(hint, row);
-    body.append(card);
-  }
-
-  function renderQueued(body, snap) {
+  function buildQueuedBox(snap) {
     const box = doc.createElement("div");
     box.className = "b-queued";
-    const title = doc.createElement("div");
-    title.className = "q-title";
-    title.textContent = t("queued.title");
-    box.append(title);
     for (const item of snap.queued) {
       const row = doc.createElement("div");
       row.className = "q-row";
+      const dot = doc.createElement("span");
+      dot.className = "q-dot";
       const text = doc.createElement("span");
       text.className = "q-text";
       text.textContent = item.text;
-      row.append(text);
+      row.append(dot, text);
       if (item.steerable && item.id) {
         const button = doc.createElement("button");
         button.type = "button";
-        button.textContent = t("queued.steer");
+        button.className = "q-steer";
+        button.title = t("queued.steer");
+        button.setAttribute("aria-label", t("queued.steer"));
         button.disabled = state.steerPendingId === item.id;
+        button.append(svgIcon("send", "pet-ico-sm"));
         button.addEventListener("click", () => steerQueued(item));
         row.append(button);
       }
       box.append(row);
     }
-    body.append(box);
+    return box;
   }
 
-  function renderFailed(body, snap) {
+  function buildFailedCard(snap) {
     const card = doc.createElement("div");
     card.className = "b-att failed";
     const question = doc.createElement("div");
     question.className = "q";
-    question.textContent = t("failed.title");
-    const hint = doc.createElement("div");
-    hint.className = "hint";
-    hint.textContent = snap.error || snap.taskTitle || "";
-    const row = doc.createElement("div");
-    row.className = "row";
+    question.textContent = snap.error || snap.taskTitle || t("failed.title");
     const retry = doc.createElement("button");
     retry.type = "button";
-    retry.className = "primary";
-    retry.textContent = t("failed.retry");
+    retry.className = "icon-action";
     retry.title = t("failed.retryTitle");
+    retry.setAttribute("aria-label", t("failed.retry"));
+    retry.append(svgIcon("retry", "pet-ico-sm"));
     retry.addEventListener("click", retryFailed);
-    row.append(retry);
-    card.append(question, hint, row);
-    body.append(card);
+    card.append(question, retry);
+    return card;
   }
 
-  function renderAttention(body, attention) {
+  function buildAttentionCard(attention, located) {
     const card = doc.createElement("div");
-    card.className = "b-att" + (isLocated(attention.id) ? " located" : "");
+    card.className = "b-att" + (located ? " located" : "");
     card.dataset.attentionId = attention.id || "";
     const question = doc.createElement("div");
     question.className = "q";
     question.textContent = attention.question || t("attention.questionFallback");
     card.append(question);
-    if (attention.complex) {
-      const hint = doc.createElement("div");
-      hint.className = "hint";
-      hint.textContent = t("attention.complexHint");
-      const row = doc.createElement("div");
-      row.className = "row";
-      const back = doc.createElement("button");
-      back.type = "button";
-      back.className = "primary";
-      back.textContent = t("attention.complexButton");
-      back.addEventListener("click", () => openFullChat({
-        reason: "complex-attention",
-        sessionId: currentSessionId(),
-        attentionId: attention.id,
-      }, "complex-attention"));
-      row.append(back);
-      card.append(hint, row);
-      body.append(card);
-      return;
-    }
     if (attention.options.length > 0) {
       const row = doc.createElement("div");
       row.className = "row";
       for (const option of attention.options) {
         const button = doc.createElement("button");
         button.type = "button";
+        button.className = "opt-btn";
         button.textContent = option.label;
         button.disabled = Boolean(state.respondPendingId);
         button.addEventListener("click", () => submitAnswer(option.value, attention));
@@ -918,74 +1045,262 @@
       }
       card.append(row);
     }
+    const composer = doc.createElement("div");
+    composer.className = "b-att-composer";
     const textarea = doc.createElement("textarea");
-    textarea.rows = 2;
+    textarea.rows = 1;
     textarea.placeholder = t("attention.placeholder");
     textarea.setAttribute("aria-label", t("attention.aria"));
     textarea.value = state.answerDrafts[attention.id] || "";
     textarea.addEventListener("input", () => {
       state.answerDrafts[attention.id] = textarea.value;
     });
-    const row = doc.createElement("div");
-    row.className = "row";
-    const submit = doc.createElement("button");
-    submit.type = "button";
-    submit.className = "primary";
-    submit.textContent = t("attention.submit");
-    submit.disabled = Boolean(state.respondPendingId);
-    submit.addEventListener("click", () => submitAnswer(textarea.value, attention));
-    row.append(submit);
-    card.append(textarea, row);
-    body.append(card);
+    const send = doc.createElement("button");
+    send.type = "button";
+    send.className = "att-send";
+    send.disabled = Boolean(state.respondPendingId);
+    send.title = t("attention.submit");
+    send.setAttribute("aria-label", t("attention.submit"));
+    send.append(svgIcon("send", "pet-ico-sm"));
+    send.addEventListener("click", () => submitAnswer(textarea.value, attention));
+    textarea.addEventListener("keydown", (event) => {
+      if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
+        event.preventDefault();
+        submitAnswer(textarea.value, attention);
+      }
+    });
+    composer.append(textarea, send);
+    card.append(composer);
+    return card;
   }
 
-  function renderWaitingFallback(body) {
+  function buildComplexCard(question, payload, fallbackReason, located, attentionId) {
     const card = doc.createElement("div");
-    card.className = "b-att";
-    const hint = doc.createElement("div");
-    hint.className = "hint";
-    hint.textContent = t("attention.waiting");
-    const row = doc.createElement("div");
-    row.className = "row";
-    const back = doc.createElement("button");
-    back.type = "button";
-    back.className = "primary";
-    back.textContent = t("attention.complexButton");
-    back.addEventListener("click", () => openFullChat({
-      reason: "waiting-user",
-      sessionId: currentSessionId(),
-    }, "waiting-user"));
-    row.append(back);
-    card.append(hint, row);
-    body.append(card);
+    card.className = "b-att complex" + (located ? " located" : "");
+    card.setAttribute("role", "button");
+    card.tabIndex = 0;
+    if (attentionId) card.dataset.attentionId = attentionId;
+    const text = doc.createElement("div");
+    text.className = "q";
+    text.textContent = question;
+    const action = doc.createElement("span");
+    action.className = "icon-action";
+    action.setAttribute("aria-hidden", "true");
+    action.append(svgIcon("expand", "pet-ico-sm"));
+    card.append(text, action);
+    const open = () => openFullChat(payload, fallbackReason);
+    card.addEventListener("click", open);
+    card.addEventListener("keydown", (event) => {
+      if (event.key === "Enter" || event.key === " ") {
+        event.preventDefault();
+        open();
+      }
+    });
+    return card;
+  }
+
+  function renderBody(aggregate) {
+    const body = $("b-body");
+    if (!body) return;
+    const snap = state.snap;
+    const wasBuilt = state.bodyBuilt;
+    const nearBottom = !wasBuilt || body.scrollHeight - body.scrollTop - body.clientHeight < 48;
+    state.bodyBuilt = true;
+    /** @type {Array<{ key: string, sig: string, build: () => HTMLElement, update?: (existing: HTMLElement) => void }>} */
+    const descriptors = [];
+
+    if (state.dnd && aggregate.aggregated.length > 0) {
+      const rows = aggregate.aggregated.filter((n) => !state.dismissed.has(n.id));
+      if (rows.length > 0) {
+        descriptors.push({
+          key: "sys:dnd",
+          sig: JSON.stringify(rows.map((n) => [n.id, n.sessionId, n.kind, n.title, n.summary, n.sessionTitle, n.stale, n.targetId, n.taskId])),
+          build: () => buildDndSummary(rows),
+        });
+      }
+    }
+
+    const recent = U.selectRecentMessages(snap.messages, U.GESTURE.RECENT_MESSAGE_LIMIT);
+    let streamingTailId = null;
+    if (snap.running) {
+      const renderable = recent.filter((m) => m.role !== "attention");
+      const lastItem = renderable[renderable.length - 1];
+      if (lastItem && lastItem.role === "assistant") streamingTailId = lastItem.id;
+    }
+
+    for (const group of U.groupRenderableMessages(recent)) {
+      if (group.kind === "message") {
+        const m = group.message;
+        const isStreamingTail = m.role === "assistant" && m.id === streamingTailId;
+        const located = isLocated(m.id);
+        const sig = JSON.stringify([m.role, m.text, m.images ? m.images.length : 0, isStreamingTail, located, state.locale]);
+        /** @type {{ key: string, sig: string, build: () => HTMLElement, update?: (existing: HTMLElement) => void }} */
+        const desc = {
+          key: group.key,
+          sig,
+          build: () => buildMessageNode(m, isStreamingTail, located),
+        };
+        if (isStreamingTail) {
+          desc.update = (existing) => {
+            if (existing.classList.contains("assistant") && !existing.classList.contains("msg")) {
+              existing.textContent = m.text || "";
+              existing.classList.toggle("located", located);
+            }
+          };
+        }
+        descriptors.push(desc);
+      } else if (group.kind === "tool") {
+        const m = group.message;
+        const open = state.expandedToolIds.has(m.id) || isLocated(m.id);
+        const sig = JSON.stringify([m.tool.name, m.tool.arg, m.tool.argDetail, m.tool.output, m.tool.outputDetail, m.tool.status, m.tool.hidden, open, isLocated(m.id), state.locale]);
+        descriptors.push({
+          key: group.key,
+          sig,
+          build: () => buildToolNote(m, open),
+        });
+      } else if (group.kind === "tool-group") {
+        const anyLocated = group.tools.some((tm) => isLocated(tm.id));
+        const groupOpen = state.expandedGroupKeys.has(group.key) || anyLocated;
+        const sig = toolGroupSig(group, groupOpen);
+        descriptors.push({
+          key: group.key,
+          sig,
+          build: () => buildToolGroup(group, groupOpen),
+        });
+      }
+    }
+
+    if (snap.queued.length > 0) {
+      descriptors.push({
+        key: "sys:queued",
+        sig: JSON.stringify([snap.sessionId, snap.queued, state.steerPendingId, state.locale]),
+        build: () => buildQueuedBox(snap),
+      });
+    }
+
+    if (snap.state === "failed" || Boolean(snap.error)) {
+      descriptors.push({
+        key: "sys:failed",
+        sig: JSON.stringify([snap.sessionId, snap.error, snap.taskTitle, state.locale]),
+        build: () => buildFailedCard(snap),
+      });
+    }
+
+    if (snap.attention) {
+      const attention = snap.attention;
+      const located = isLocated(attention.id);
+      if (attention.complex) {
+        descriptors.push({
+          key: "att:" + (attention.id || "complex"),
+          sig: JSON.stringify([snap.sessionId, attention.id, attention.kind, attention.complex, attention.question, located, state.locale]),
+          build: () => buildComplexCard(
+            attention.question || t("attention.complexHint"),
+            { reason: "complex-attention", sessionId: currentSessionId(), attentionId: attention.id },
+            "complex-attention",
+            located,
+            attention.id,
+          ),
+        });
+      } else {
+        descriptors.push({
+          key: "att:" + (attention.id || "current"),
+          sig: JSON.stringify([
+            snap.sessionId, attention.id, attention.kind, attention.question,
+            attention.options.map((o) => [o.label, o.value]),
+            located, state.respondPendingId, state.locale,
+          ]),
+          build: () => buildAttentionCard(attention, located),
+        });
+      }
+    } else if (snap.requiresFullChat) {
+      descriptors.push({
+        key: "sys:fullchat",
+        sig: JSON.stringify([snap.sessionId, state.locale]),
+        build: () => buildComplexCard(
+          t("attention.complexHint"),
+          { reason: "requires-full-chat", sessionId: currentSessionId() },
+          "requires-full-chat",
+          false,
+        ),
+      });
+    } else if (snap.state === "waiting") {
+      descriptors.push({
+        key: "sys:waiting",
+        sig: JSON.stringify([snap.sessionId, state.locale]),
+        build: () => buildComplexCard(
+          t("attention.waiting"),
+          { reason: "waiting-user", sessionId: currentSessionId() },
+          "waiting-user",
+          false,
+        ),
+      });
+    }
+
+    if (descriptors.length === 0) {
+      descriptors.push({
+        key: "sys:empty",
+        sig: "empty",
+        build: () => {
+          const empty = doc.createElement("div");
+          empty.className = "b-empty";
+          empty.setAttribute("aria-hidden", "true");
+          empty.append(svgIcon("emptyScroll", ""));
+          return empty;
+        },
+      });
+    }
+
+    reconcileChildren(body, descriptors);
+
+    const renderableRecent = recent.filter((m) => m.role !== "attention");
+    const tailItem = renderableRecent[renderableRecent.length - 1];
+    const lastSettledAssistant = tailItem && tailItem.role === "assistant" && tailItem.id !== streamingTailId
+      ? tailItem
+      : null;
+    if (lastSettledAssistant) {
+      if (!wasBuilt) {
+        state.lastAnnouncedMsgKey = lastSettledAssistant.id;
+      } else if (lastSettledAssistant.id !== state.lastAnnouncedMsgKey) {
+        state.lastAnnouncedMsgKey = lastSettledAssistant.id;
+        const live = $("b-live");
+        if (live) live.textContent = (lastSettledAssistant.text || "").slice(0, 160);
+      }
+    }
+
+    if (nearBottom) body.scrollTop = body.scrollHeight;
+  }
+
+  function isLocated(id) {
+    if (!state.locateId || !id) return false;
+    return String(state.locateId) === String(id) || String(state.locateId).includes(String(id));
   }
 
   function renderAttachments() {
-    const strip = $("b-attach-strip");
-    if (!strip) return;
+    const thumbs = $("b-thumbs");
+    if (!thumbs) return;
     const list = currentAttachments();
-    strip.textContent = "";
-    strip.hidden = list.length === 0;
+    thumbs.textContent = "";
+    thumbs.hidden = list.length === 0;
     list.forEach((attachment, index) => {
       const chip = doc.createElement("button");
       chip.type = "button";
-      chip.className = "b-chip";
-      chip.title = t("attach.remove", { name: attachment.name });
-      chip.setAttribute("aria-label", t("attach.remove", { name: attachment.name }));
+      chip.className = "thumb-item";
+      const label = t("attach.remove", { name: attachment.name });
+      chip.title = label;
+      chip.setAttribute("aria-label", label);
       if (attachment.dataUrl) {
         const img = doc.createElement("img");
         img.src = attachment.dataUrl;
         img.alt = "";
-        img.setAttribute("aria-hidden", "true");
         chip.append(img);
+      } else {
+        chip.append(svgIcon("image", "pet-ico-sm"));
       }
-      const name = doc.createElement("span");
-      name.className = "chip-name";
-      name.textContent = `📎 ${attachment.name}`;
       const close = doc.createElement("span");
+      close.className = "thumb-x";
       close.setAttribute("aria-hidden", "true");
-      close.textContent = "✕";
-      chip.append(name, close);
+      close.append(svgIcon("close", "pet-ico-sm"));
+      chip.append(close);
       chip.addEventListener("click", () => {
         const current = currentAttachments();
         current.splice(index, 1);
@@ -993,7 +1308,7 @@
         renderFooterState();
         syncComposerState();
       });
-      strip.append(chip);
+      thumbs.append(chip);
     });
   }
 
@@ -1013,7 +1328,6 @@
     if (send) {
       const hasContent = Boolean((input && input.value || "").trim()) || currentAttachments().length > 0;
       send.disabled = state.sendPending || !hasContent;
-      send.textContent = "↑";
       send.title = t("btn.sendTitle");
       send.setAttribute("aria-label", t("btn.send"));
     }
@@ -1030,7 +1344,13 @@
     const node = $("b-error");
     if (node) {
       node.hidden = !state.error;
-      node.textContent = state.error || "";
+      node.textContent = "";
+      if (state.error) {
+        node.append(svgIcon("alert", "pet-ico-sm"));
+        const text = doc.createElement("span");
+        text.textContent = state.error;
+        node.append(text);
+      }
       node.setAttribute("role", "alert");
     }
     const live = $("icon-live");
@@ -1039,47 +1359,6 @@
     if (button) {
       button.title = state.error ? `${t("icon.title")} — ${state.error}` : t("icon.title");
     }
-  }
-
-  function renderMenu() {
-    const menu = $("pet-menu");
-    if (!menu) return;
-    const visible = state.menuOpen && state.role === "popover";
-    menu.hidden = !visible;
-    const menuButton = $("b-menu");
-    if (menuButton) menuButton.setAttribute("aria-expanded", String(Boolean(state.menuOpen)));
-    const labels = { restore: "menu.restore", chat: "menu.chat", dnd: "menu.dnd", exit: "menu.exit" };
-    menu.querySelectorAll("button[data-action]").forEach((button) => {
-      const action = button.dataset.action;
-      button.textContent = "";
-      const text = doc.createElement("span");
-      text.textContent = t(labels[action] || action);
-      button.append(text);
-      if (action === "dnd") {
-        const check = doc.createElement("span");
-        check.className = "chk";
-        check.textContent = t(state.dnd ? "menu.on" : "menu.off");
-        button.append(check);
-        button.setAttribute("aria-checked", String(Boolean(state.dnd)));
-      }
-    });
-    if (!visible) return;
-    const width = menu.offsetWidth || 168;
-    const height = menu.offsetHeight || 140;
-    let left = 8;
-    let top = 8;
-    if (state.menuAnchor && Number.isFinite(Number(state.menuAnchor.x))) {
-      left = Number(state.menuAnchor.x);
-      top = Number(state.menuAnchor.y);
-    } else if (menuButton) {
-      const rect = menuButton.getBoundingClientRect();
-      left = rect.right - width;
-      top = rect.bottom + 4;
-    }
-    left = Math.min(Math.max(4, left), Math.max(4, window.innerWidth - width - 4));
-    top = Math.min(Math.max(4, top), Math.max(4, window.innerHeight - height - 4));
-    menu.style.left = `${Math.round(left)}px`;
-    menu.style.top = `${Math.round(top)}px`;
   }
 
   // ---------------------------------------------------------------------------
@@ -1093,13 +1372,13 @@
     state.expanded = value;
     state.pendingExpandedUntil = Date.now() + 700;
     if (!value) {
+      state.sessionListOpen = false;
       blurArbiter?.cancel();
       if (state.filePickerOpen && state.filePickerSource === "fallback") {
         state.filePickerOpen = false;
         state.filePickerSource = "";
         syncFileDialog(false);
       }
-      if (state.menuOpen) closeMenu(false);
     }
     renderAll();
     try {
@@ -1169,7 +1448,6 @@
     if (state.menuOpen) {
       state.menuOpen = false;
       state.menuAnchor = null;
-      renderMenu();
     }
     try {
       await bridge.openFullChat(payload);
@@ -1220,7 +1498,7 @@
     const input = $("b-input");
     if (!input) return;
     input.style.height = "auto";
-    const height = Math.min(76, Math.max(36, input.scrollHeight || 36));
+    const height = Math.min(76, Math.max(28, input.scrollHeight || 28));
     input.style.height = `${height}px`;
   }
 
@@ -1524,28 +1802,8 @@
   }
 
   // ---------------------------------------------------------------------------
-  // 菜单
+  // 原生图标菜单
   // ---------------------------------------------------------------------------
-
-  function openMenu(anchor, viaKeyboard) {
-    if (state.role !== "popover") return;
-    state.menuOpen = true;
-    state.menuAnchor = anchor && typeof anchor === "object" ? anchor : null;
-    renderAll();
-    bridge.setMenuState(true).catch((error) => setError(errorMessage(error, "setMenuState")));
-    const menu = $("pet-menu");
-    const first = menu?.querySelector("button");
-    if (first) first.focus();
-    void viaKeyboard;
-  }
-
-  function closeMenu(notify) {
-    if (!state.menuOpen) return;
-    state.menuOpen = false;
-    state.menuAnchor = null;
-    renderMenu();
-    if (notify !== false) bridge.setMenuState(false).catch(() => {});
-  }
 
   async function requestNativeMenu(x, y, viaKeyboard) {
     state.menuOpen = true;
@@ -1748,65 +2006,62 @@
       });
     }
 
-    const switcher = $("b-session-switch");
-    switcher?.addEventListener("change", () => switchSession(switcher.value));
-
-    const menuButton = $("b-menu");
-    menuButton?.addEventListener("click", () => {
-      if (state.menuOpen) closeMenu(true);
-      else openMenu(null, false);
-    });
-
-    const menu = $("pet-menu");
-    menu?.addEventListener("click", (event) => {
-      const eventTarget = /** @type {any} */ (event.target);
-      const button = eventTarget && eventTarget.closest ? eventTarget.closest("button[data-action]") : null;
-      if (!button) return;
-      const action = button.dataset.action;
-      closeMenu(true);
-      if (action === "restore") restoreFullChat("menu");
-      else if (action === "chat") setExpanded(true, "menu");
-      else if (action === "dnd") toggleDnd();
-      else if (action === "exit") exitPet("menu");
-    });
-    menu?.addEventListener("keydown", (event) => {
-      const items = Array.from(menu.querySelectorAll("button[data-action]"));
-      const index = items.indexOf(doc.activeElement);
-      if (event.key === "ArrowDown" || event.key === "ArrowUp") {
-        event.preventDefault();
-        if (items.length === 0) return;
-        const delta = event.key === "ArrowDown" ? 1 : -1;
-        const next = items[(index + delta + items.length) % items.length];
-        next.focus();
-      } else if (event.key === "Escape") {
-        event.preventDefault();
-        event.stopPropagation();
-        closeMenu(true);
-        menuButton?.focus();
+    const trigger = $("b-session-trigger");
+    trigger?.addEventListener("click", () => {
+      if (trigger.dataset.switchable !== "true") return;
+      state.sessionListOpen = !state.sessionListOpen;
+      renderSessionHeader();
+      if (state.sessionListOpen) {
+        const list = $("b-session-list");
+        const selected = list
+          ? list.querySelector('.b-session-opt[aria-selected="true"]') || list.querySelector(".b-session-opt")
+          : null;
+        if (selected && typeof selected.focus === "function") selected.focus();
       }
     });
 
-    const popover = $("popover");
-    popover?.addEventListener("contextmenu", (event) => {
-      const target = /** @type {any} */ (event.target);
-      if (target && target.closest && target.closest("input, textarea")) return;
-      event.preventDefault();
-      openMenu({ x: event.clientX, y: event.clientY }, false);
+    const sessionList = $("b-session-list");
+    sessionList?.addEventListener("keydown", (event) => {
+      const options = Array.from(sessionList.querySelectorAll(".b-session-opt"));
+      const active = /** @type {any} */ (doc.activeElement);
+      const index = options.indexOf(active);
+      if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+        if (options.length === 0) return;
+        event.preventDefault();
+        const delta = event.key === "ArrowDown" ? 1 : -1;
+        const nextIndex = index < 0 ? 0 : (index + delta + options.length) % options.length;
+        const next = /** @type {HTMLElement} */ (options[nextIndex]);
+        next.focus();
+      } else if (event.key === "Enter" || event.key === " ") {
+        const option = index >= 0 ? /** @type {HTMLElement} */ (options[index]) : null;
+        if (!option) return;
+        event.preventDefault();
+        event.stopPropagation();
+        chooseSession(option.dataset.sessionId || "");
+      } else if (event.key === "Escape") {
+        event.preventDefault();
+        event.stopPropagation();
+        state.sessionListOpen = false;
+        renderSessionHeader();
+        $("b-session-trigger")?.focus();
+      }
     });
 
     doc.addEventListener("pointerdown", (event) => {
-      if (!state.menuOpen) return;
+      if (!state.sessionListOpen) return;
       const target = /** @type {any} */ (event.target);
-      if (target && target.closest && (target.closest("#pet-menu") || target.closest("#b-menu"))) return;
-      closeMenu(true);
+      if (target && target.closest && target.closest(".b-title-wrap")) return;
+      state.sessionListOpen = false;
+      renderSessionHeader();
     });
 
     doc.addEventListener("keydown", (event) => {
       if (event.key !== "Escape") return;
-      if (state.menuOpen) {
+      if (state.sessionListOpen) {
         event.preventDefault();
-        closeMenu(true);
-        menuButton?.focus();
+        state.sessionListOpen = false;
+        renderSessionHeader();
+        $("b-session-trigger")?.focus();
         return;
       }
       if (state.expanded) {
